@@ -1,3 +1,4 @@
+import { encodeInlineInput } from '../document/structural';
 import { encodeProseText, type DocumentFormat, type ProseWithin } from '../document';
 
 export type CodeRegion = {
@@ -54,10 +55,14 @@ export function encodeTextLeaf(
   leaf: { expected: string; code?: CodeRegion; within?: ProseWithin; tight?: boolean; around?: readonly [string, string] },
   value: string,
   format: DocumentFormat,
+  shortcut?: 'table' | 'prose',
 ): string {
   if (!leaf.code) {
     const [letter = ''] = leaf.tight ? /^[\p{L}\p{N}]/u.exec(value) ?? [] : [];
-    const text = (letter && `&#${letter.codePointAt(0)};`) + encodeProseText(value.slice(letter.length), format, leaf.within);
+    const rest = value.slice(letter.length);
+    const text = (letter && `&#${letter.codePointAt(0)};`) + (shortcut
+      ? encodeInlineInput(rest, format, shortcut === 'table')
+      : encodeProseText(rest, format, leaf.within));
     if (!leaf.around) return text;
     return text ? leaf.around.join(indented(text, /[ \t]*$/.exec(leaf.around[0])![0])) : leaf.expected;
   }

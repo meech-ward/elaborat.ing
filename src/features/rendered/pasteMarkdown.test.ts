@@ -206,3 +206,35 @@ test("frontmatter and code of the note stay, and those of the copied text are co
 test("nothing to paste is refused", async () => {
   expect(paste("a|\n", " \n\t\n", "md")).rejects.toThrow("Nothing to paste");
 });
+
+test("pasting a linked address with its paragraph break splits the destination", async () => {
+  for (const format of ["md", "mdx"] as const) {
+    const first = "Read https://example.org/page first.";
+    const source = first + "\n\nNext.\n\nPlease continue.\n";
+    const projection = await projectFluidSource(source, format);
+    const { doc } = projection;
+    // The clipboard keeps the trailing empty paragraph only in the open slice.
+    const slice = doc.slice(1, doc.firstChild!.nodeSize + 1, true);
+    const copied = { doc: doc.type.create(null, doc.firstChild!), sources: islandSources(projection), slice, words: false };
+    const at = fluidPositionForSourceOffset(projection, source.indexOf(" continue"))!;
+    const result = await pasteMarkdown({ text: source, format, revision: 1 }, projection, { from: at, to: at }, copied);
+    expect(result.projection.doc.children.map(block => block.textContent)).toEqual([first, "Next.", "Please" + first, "continue."]);
+  }
+});
+
+test("a copied paragraph starting with an address does not absorb the preceding word", async () => {
+  for (const format of ["md", "mdx"] as const) for (const address of ["a@example.org", "https://example.org/page"]) {
+    const first = address + " first.";
+    const source = first + "\n\nNext.\n\nPlease continue.\n";
+    const projection = await projectFluidSource(source, format);
+    const { doc } = projection;
+    const slice = doc.slice(1, doc.firstChild!.nodeSize + 1, true);
+    const copied = { doc: doc.type.create(null, doc.firstChild!), sources: islandSources(projection), slice, words: false };
+    const at = fluidPositionForSourceOffset(projection, source.indexOf(" continue"))!;
+    const result = await pasteMarkdown({ text: source, format, revision: 1 }, projection, { from: at, to: at }, copied);
+    const pasted = result.projection.doc;
+    expect(pasted.children.map(block => block.textContent)).toEqual([first, "Next.", "Please" + first, "continue."]);
+    expect(pasted.child(2).firstChild?.marks).toEqual([]);
+    expect(pasted.child(2).child(1).marks).toEqual(doc.firstChild!.firstChild!.marks);
+  }
+});

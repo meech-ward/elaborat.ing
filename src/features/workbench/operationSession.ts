@@ -31,6 +31,8 @@ export interface OperationSession {
   state: () => OperationState;
   freeze: () => void;
   release: () => void;
+  /** The image view has no private edits. Even a conflicted draft already lives in the file store. */
+  storedImage?: true;
   persistDraft?: () => Promise<void>;
   /** A live note: makes a version of what everyone typed so far, for what works with saved files. Rejects with a sentence for the person. */
   version?: () => Promise<void>;

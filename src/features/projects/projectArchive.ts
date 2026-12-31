@@ -2,7 +2,7 @@ import { unzipSync, Zip, ZipDeflate, ZipPassThrough } from "fflate"
 import { MAX_ENTRIES, MAX_FILE_BYTES, MAX_PROJECT_BYTES, projectPathProblem } from "@/features/project-storage/model"
 import { MAX_IMAGE_BYTES, isImagePath } from "@/features/images/types"
 import { inspectImage } from "@/features/images/format"
-import { planImport, type ImportPlan, type ImportedFile } from "./prototypeImport"
+import { importTextProblem, planImport, type ImportPlan, type ImportedFile } from "./prototypeImport"
 
 /**
  * A project as a .zip and back: the files in their folders, each exactly as
@@ -75,18 +75,66 @@ export type ArchiveEntry =
 
 export type Skipped = ImportPlan["skipped"][number]
 
+// The original ZIP code page for names without an encoding flag.
+const legacy = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ "
+
+function nameChecksum(bytes: Uint8Array): number {
+  let crc = -1
+  for (const byte of bytes) {
+    crc ^= byte
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0)
+  }
+  return ~crc >>> 0
+}
+
+/** fflate reports unflagged names as Latin-1. Follow its central directory
+ * in filter order so flagged names are never decoded a second time. */
+function zipNames(zip: Uint8Array) {
+  const data = new DataView(zip.buffer, zip.byteOffset, zip.byteLength)
+  const short = (at: number) => data.getUint16(at, true)
+  const long = (at: number) => data.getUint32(at, true)
+  let end = zip.length - 22
+  while (end >= 0 && zip.length - end <= 65558 && long(end) !== 0x06054b50) end--
+  if (end < 0 || zip.length - end > 65558) throw new Error("Missing ZIP directory")
+  const zip64 = end >= 20 && long(end - 20) === 0x07064b50 ? long(end - 12) : -1
+  let at = zip64 >= 0 && zip64 + 52 <= end && long(zip64) === 0x06064b50 ? long(zip64 + 48) : long(end + 16)
+  return (name: string) => {
+    if (at + 46 > end || long(at) !== 0x02014b50) throw new Error("Invalid ZIP directory entry")
+    const flagged = short(at + 8) & 0x800
+    const start = at + 46, extra = start + short(at + 28), until = extra + short(at + 30)
+    at = until + short(at + 32)
+    if (at > end) throw new Error("Incomplete ZIP directory entry")
+    if (flagged) return name
+    const raw = zip.subarray(start, extra)
+    // An Info-ZIP Unicode Path is authoritative only for the name it checksums.
+    for (let field = extra; field + 4 <= until;) {
+      const next = field + 4 + short(field + 2)
+      if (next > until) break
+      if (short(field) === 0x7075 && next > field + 9 && zip[field + 4] === 1 && long(field + 5) === nameChecksum(raw)) {
+        try { return decoder.decode(zip.subarray(field + 9, next)) } catch { break }
+      }
+      field = next
+    }
+    try { return decoder.decode(raw) } catch {
+      return Array.from(raw, byte => byte < 128 ? String.fromCharCode(byte) : legacy[byte - 128]).join("")
+    }
+  }
+}
+
 /**
  * What a .zip holds, from its central directory, without unpacking
  * anything. Throws when the file is not a .zip.
  */
 export function zipEntries(zip: Uint8Array): ArchiveEntry[] {
   const entries: ArchiveEntry[] = []
+  const nextName = zipNames(zip)
   unzipSync(zip, {
     filter: (info) => {
-      if (info.name.endsWith("/")) entries.push({ kind: "folder", path: info.name.slice(0, -1) })
+      const path = nextName(info.name)
+      if (path.endsWith("/")) entries.push({ kind: "folder", path: path.slice(0, -1) })
       else {
         const readable = info.compression === 0 || info.compression === 8
-        entries.push({ kind: "file", path: info.name, size: info.originalSize, ...(readable ? {} : { problem: "The file is compressed in a way this app cannot read." }) })
+        entries.push({ kind: "file", path, size: info.originalSize, ...(readable ? {} : { problem: "The file is compressed in a way this app cannot read." }) })
       }
       return false
     },
@@ -96,20 +144,36 @@ export function zipEntries(zip: Uint8Array): ArchiveEntry[] {
 
 /** Unpack these files from a .zip, taking the first entry when a name appears twice. */
 export function unzipFiles(zip: Uint8Array, paths: ReadonlySet<string>): Map<string, Uint8Array> {
-  const taken = new Set<string>()
-  const unpacked = unzipSync(zip, {
-    filter: (info) => {
-      if (!paths.has(info.name) || taken.has(info.name)) return false
-      taken.add(info.name)
-      return true
-    },
-  })
   const found = new Map<string, Uint8Array>()
-  for (const path of taken) {
-    // fflate collects files in a plain object, where the key __proto__ sets the prototype instead.
-    const bytes = path === "__proto__" ? (Object.getPrototypeOf(unpacked) as Uint8Array) : unpacked[path]
-    if (bytes instanceof Uint8Array) found.set(path, bytes)
-  }
+  const taken = new Set<string>()
+  // Two different decoded paths can have the same key in fflate (for
+  // example CP437 Θ and UTF-8 é). Extract colliding keys in separate passes.
+  let deferred: boolean
+  do {
+    deferred = false
+    const nextName = zipNames(zip)
+    const keys = new Map<string, string>()
+    const seen = new Set<string>()
+    const unpacked = unzipSync(zip, {
+      filter: (info) => {
+        const path = nextName(info.name)
+        if (!paths.has(path) || taken.has(path) || seen.has(path)) return false
+        seen.add(path)
+        if (keys.has(info.name)) {
+          deferred = true
+          return false
+        }
+        taken.add(path)
+        keys.set(info.name, path)
+        return true
+      },
+    })
+    for (const [key, path] of keys) {
+      // fflate collects files in a plain object, where the key __proto__ sets the prototype instead.
+      const bytes = key === "__proto__" ? (Object.getPrototypeOf(unpacked) as Uint8Array) : unpacked[key]
+      if (bytes instanceof Uint8Array) found.set(path, bytes)
+    }
+  } while (deferred)
   return found
 }
 
@@ -210,6 +274,11 @@ export async function planArchive(
         else content = decoder.decode(data)
       } catch (error) {
         skip(path, image && error instanceof Error ? error.message : "The file is not UTF-8 text or a supported image.")
+        continue
+      }
+      const problem = importTextProblem(content)
+      if (problem) {
+        skip(path, problem)
         continue
       }
       const file = ancestors(path).find((ancestor) => keptPaths.has(ancestor))

@@ -220,6 +220,8 @@ function pushScene(api: NativeAPI, target: DrawingScene, onError?: (message: str
     (api.updateScene as (sceneData: NativeUpdateScene) => void)({
       elements: toShownElements(target.elements),
       appState: toNativeAppState(target.appState),
+      // Make the external scene the baseline before the first authored edit.
+      captureUpdate: 'NEVER',
     });
     const fileList = toNativeFileList(target.files);
     if (fileList.length > 0) {
@@ -345,7 +347,6 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
   // is a referential no-op, never an authored edit.
   const pushedRef = useRef<DrawingScene>(scene);
   // External scene that arrived before the vendor API was ready.
-  const pendingRef = useRef<DrawingScene | null>(null);
   // The canvas has shown its first scene.
   const loadedRef = useRef(false);
   // What the canvas shows over raw (palette colours); never saved.
@@ -563,17 +564,17 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
     });
   };
 
-  // Read by the native canvas on mount only; later scenes arrive through
-  // updateScene, so this stays stable across re-renders and StrictMode.
-  const [initialData] = useState<NativeProps['initialData']>(() => {
-    const initial = presented(present, scene);
+  // The library reads initialData on mount, after installing its API. Read
+  // the latest scene then, including any save received while it was loading.
+  const initialData = useCallback(() => {
+    const initial = presented(presentRef.current, rawRef.current);
     return {
       elements: toNativeElements(initial.elements),
       appState: toNativeAppState(initialCanvasAppState(initial.appState)),
-      files: toNativeFiles(scene.files),
+      files: toNativeFiles(rawRef.current.files),
       scrollToContent: true,
     };
-  });
+  }, []);
 
   // External scene identities (agent edits, reloads) replace the raw
   // authority and reset the library baseline, so the vendor echo of the
@@ -673,8 +674,6 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
           drawingInRef.current = { arriving, sketch };
           sketchSound.set({ ...sketchSound.get(), playing: true });
         }
-      } else {
-        pendingRef.current = scene;
       }
     } else if (restyled) {
       baselineRef.current = null;
@@ -685,8 +684,6 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
       const api = apiRef.current;
       if (api) {
         pushPresentation(api, rawRef.current, presented(present, rawRef.current), onErrorRef.current ?? undefined);
-      } else {
-        pendingRef.current = rawRef.current;
       }
     }
   }, [scene, present, drawIn, compact, shownNow, sketchSound]);
@@ -781,7 +778,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
   const handleLibraryChange: NativeOnChange = (elements, appState, files) => {
     if (appState.contextMenu && props.onImageFiles && !viewOnly && props.active !== false) {
       const menu = drawingPasteMenu(appState.contextMenu, appState, () =>
-        wrapperRef.current?.isConnected && imagePasteRef.current ? { scene: rawRef.current, insert: imagePasteRef.current } : null);
+        wrapperRef.current?.isConnected && imagePasteRef.current ? { insert: imagePasteRef.current } : null);
       if (menu) apiRef.current?.updateScene({ appState: { contextMenu: menu }, captureUpdate: 'NEVER' });
     }
     ui.set(canvasUiFrom(appState, ui.get()));
@@ -996,11 +993,6 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
                 const hit = pointerDown.hit.element;
                 lastSpotRef.current = hit ? { elementId: hit.id, point: elementPoint(pinElements([hit])[0], pointerDown.origin) } : null;
               });
-              const pending = pendingRef.current;
-              if (pending !== null) {
-                pendingRef.current = null;
-                pushScene(api, presented(presentRef.current, pending), onErrorRef.current ?? undefined);
-              }
             }}
             onChange={handleLibraryChange}
             onScrollChange={(scrollX, scrollY, zoom) => {

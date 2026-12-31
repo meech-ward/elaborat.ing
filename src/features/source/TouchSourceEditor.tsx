@@ -12,7 +12,7 @@ import type { SourceHandoff, SourceSurface } from "./sourceBuffer"
 import { displayOffset, displayText, sourceOffset, touchEdit } from "./touchText"
 import type { SourceSelection } from "./renderedHistory"
 import { sourceReplacement } from "../../../shared/sourceText"
-import { mapReadingOffset } from "./readingOffset"
+import { mapReadingOffset, mapSourceSelection } from "./readingOffset"
 import { movedOffset, movedSelection } from "./movedOffset"
 import { watchComposition } from "./composition"
 import { applyChanges, textChanges } from "../../../shared/text-merge"
@@ -321,7 +321,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
       const top = mapReadingOffset(before, text, first.from)
       editor.dispatch({
         changes: sourceReplacement(before, text),
-        selection: { anchor: mapReadingOffset(before, text, selection.anchor), head: mapReadingOffset(before, text, selection.head) },
+        selection: mapSourceSelection(before, text, selection),
         // Let CodeMirror measure wrapped lines before positioning the viewport.
         // Writing scrollTop directly races its virtualized height estimates.
         effects: EditorView.scrollIntoView(top, { y: "start", yMargin: inset, x: "nearest", xMargin: 0 }),

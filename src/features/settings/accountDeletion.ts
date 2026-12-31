@@ -5,7 +5,6 @@
  */
 import { FunctionsHttpError } from "@supabase/supabase-js"
 import { z } from "zod/mini"
-import { en } from "zod/locales"
 import { signOutAfter } from "@/features/auth/useAuth"
 import { classify } from "@/features/project-storage/remote"
 import { forgetAccountOnDevice, forgetAccountSettings } from "@/features/projects/account"
@@ -37,15 +36,16 @@ export async function loadDeletionSummary(): Promise<DeletionSummary> {
 }
 
 async function deleteOnServer(email: string): Promise<void> {
-  const { data, error } = await loadedClient().functions.invoke("delete-account", { body: { email } })
+  const uncertain = "We could not confirm whether your account was deleted. Some or all of your projects may already be deleted. Reconnect and try again to finish deleting your account."
+  const { data, error } = await loadedClient().functions.invoke("delete-account", { body: { email } }).catch(() => {
+    throw new Error(uncertain)
+  })
   if (error instanceof FunctionsHttpError) {
     const body: unknown = await (error.context as Response).json().catch(() => null)
     const parsed = z.object({ error: z.string() }).safeParse(body)
-    throw new Error(parsed.success ? parsed.data.error : "Your account could not be deleted. Try again.")
+    throw new Error(parsed.success ? parsed.data.error : uncertain)
   }
-  if (error) throw new Error("Deleting your account needs a connection. Nothing was changed.")
-  // A wrong answer shows its issues, in Zod's English messages (zod/mini has none of its own).
-  z.object({ deleted: z.literal(true) }).parse(data, { error: en().localeError })
+  if (error || !z.object({ deleted: z.literal(true) }).safeParse(data).success) throw new Error(uncertain)
 }
 
 /**

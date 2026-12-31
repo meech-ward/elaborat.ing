@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DocumentSnapshot, SourcePatch } from "@/features/document";
 import type { CommentMark, NoteCommentRequest } from "@/features/comments";
 import { Banner, BannerAction, LoadingLine, type Shortcut } from "@/features/design-system";
@@ -117,9 +117,7 @@ export function SourceEditor(props: SourceEditorProps) {
   const [handoff] = useState(() => createSourceHandoff(props.initialText, props.documentId));
   // Setting the model from props also emits a change. A shared review can
   // arrive meanwhile, and must never interpret that echo as a suggestion.
-  const onChange = useCallback<SourceEditorProps["onChange"]>((...args) => {
-    if (!handoff.documentSync.replacing) changed(...args);
-  }, [changed, handoff]);
+  const onChange = useMemo<SourceEditorProps["onChange"]>(() => handoff.documentSync.editsOnly(changed), [changed, handoff]);
   useEffect(() => {
     handoff.connect({ onChange, readOnly: Boolean(readOnly), historyOwner });
   }, [handoff, onChange, readOnly, historyOwner]);

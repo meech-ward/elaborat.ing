@@ -11,8 +11,8 @@ import { COMPONENT_CATALOG } from "../features/document/componentCatalog";
 import { blockFiles, ordinary } from "../features/rendered/blockOptions";
 import type { ParentMessage, RenderMessage } from "../features/rendered/protocol";
 import { EditableCodeFence } from '../features/rendered/codeFence';
-import { hasFormatting } from '../features/document/formattingMarks';
-import { addCodeRegion, captureSourceDraft, drawingOthersChange, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, placeIn, queueRangeEdit, restoreSourceDraft, selectionOf, sendField, sendOpenField, startSourceDraft, writtenText } from './sourceDrafts';
+import { formattingAt, hasFormatting } from '../features/document/formattingMarks';
+import { addCodeRegion, captureSourceDraft, cellCorrection, drawingOthersChange, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, parkedCells, placeIn, queueRangeEdit, restoreSourceDraft, selectionOf, sendField, sendOpenField, startSourceDraft, writtenText } from './sourceDrafts';
 import { useReadOnly } from './readOnly';
 import { postToParent as post } from './parentPort';
 import { FieldSteps, formattingKey, noteStep, typeLineBreak, typeText } from './fieldHistory';
@@ -263,6 +263,19 @@ export function SourceCode(props: { from: number; to: number; expected: string; 
 /** How long a pause in the typing in a table's cell is before the note gets it, and when a cell was last typed in: others' changes, which draw it again, are no typing. */
 const CELL_PAUSE_MS = 350;
 let cellTypedAt = -Infinity;
+/** Compare actual formatting, ignoring literal punctuation in names and URLs. */
+function typedMarks(value: string) {
+  const marks: string[] = [];
+  for (let at = 0; at < value.length;) {
+    const formatting = formattingAt(value, at);
+    if (formatting) {
+      marks.push(formatting.mark);
+      at = formatting.end + formatting.mark.length;
+    } else at += value[at] === "\\" ? 2 : 1;
+  }
+  return marks.join(" ");
+}
+
 function EditableText(props: {
   value: string;
   from: number;
@@ -323,11 +336,13 @@ function EditableText(props: {
     if (!element || composing.current || waiting.current) return false;
     const value = element.textContent ?? "";
     const written = cell ? writtenText(element) : value;
-    if (action === "commit" && written === props.value) return false;
+    const corrected = cellCorrection(element);
+    if (action === "commit" && written === (corrected?.baseline ?? props.value)) return false;
     const caret = caretOffset(element);
     waiting.current = true;
     steps.sent();
-    sent.current = { revision, target: props.block ? { block: props.block } : { from: props.from, to: props.leaf?.to ?? props.from }, value };
+    const from = corrected?.from ?? props.from, to = corrected?.to ?? props.leaf?.to ?? from;
+    sent.current = { revision, target: props.block ? { block: props.block } : { from, to }, value };
     pendingDraft = { element, value, revision };
     if (props.block)
       post({
@@ -343,11 +358,11 @@ function EditableText(props: {
       const message = {
         session,
         revision,
-        from: props.from,
-        to: props.leaf.to,
-        expected: props.leaf.expected,
+        from,
+        to,
+        expected: corrected?.expected ?? props.leaf.expected,
         value: written,
-        shortcut: action === "shortcut",
+        shortcut: corrected ? typedMarks(corrected.baseline) === typedMarks(written) : action === "shortcut",
         caret,
       };
       queueRangeEdit({ kind: 'prose-edit', ...message }, value, true);
@@ -465,6 +480,13 @@ function EditableText(props: {
       aria-multiline="true"
       data-placeholder={props.block ? "Write a paragraph…" : props.literal ? 'Write text…' : undefined}
       spellCheck={false}
+      onFocus={event => {
+        const range = parkedCells.get(event.currentTarget);
+        if (!range) return;
+        parkedCells.delete(event.currentTarget);
+        const element = event.currentTarget;
+        window.getSelection()?.setBaseAndExtent(...placeIn(element, range.start), ...placeIn(element, range.end));
+      }}
       onPointerDown={(event) => {
         // Firefox can place a selection in a sandboxed editable without
         // activating it. Focus first, then let the native pointer default
@@ -487,13 +509,30 @@ function EditableText(props: {
         // Replacing this island can blur the old DOM during the new render.
         // Its text was already captured and rebased before replacement.
         if (drawingSourceDrafts() || session !== context.session || revision !== context.revision) return;
+        if (cell && !event.relatedTarget) parkedCells.set(event.currentTarget, selectionOf(event.currentTarget));
+        // Losing window focus leaves the caret in this cell. Replacing
+        // its text node now would send the next character to the start.
+        if (cell && document.activeElement === event.currentTarget && !document.hasFocus()) return;
         // Spaces around a cell's words, and line breaks at the ends of a
         // component's text, are not in the note.
         const text = event.currentTarget.textContent ?? '';
         const kept = writtenText(event.currentTarget);
         if (kept !== text && (props.literal || kept === props.value)) {
-          event.currentTarget.textContent = kept;
-          steps.shows(kept);
+          const element = event.currentTarget;
+          const trim = () => {
+            element.textContent = kept;
+            steps.shows(kept);
+          };
+          if (!cell || event.relatedTarget) trim();
+          else {
+            // When focus crosses the frame boundary the blur event comes
+            // before the document reports that it lost focus.
+            setTimeout(() => {
+              if (!element.isConnected || element.textContent !== text || element === document.activeElement || !document.hasFocus()) return;
+              parkedCells.delete(element);
+              trim();
+            }, 0);
+          }
         }
         if (props.literal || cell) captureSourceDraft(event.currentTarget);
         if (props.literal) sendLiteral();
@@ -611,6 +650,17 @@ export function BlockPicker({ blockPositionAt, follow = (position) => () => posi
   const paths = useSyncExternalStore(subscribe, getPaths);
   const { session, revision, metadata } = useSyncExternalStore(subscribe, getAuthoringContext);
   const readOnly = useReadOnly();
+  // The panel cannot inspect either insertion control in the isolated frame.
+  const [menuOpen, setMenuOpen] = useState(false);
+  if (readOnly && (open || menuOpen)) {
+    setOpen(false);
+    setMenuOpen(false);
+  }
+  useEffect(() => {
+    if (readOnly || (!open && !menuOpen) || !session) return;
+    post({ kind: "activity", session, insertDialog: true });
+    return () => { post({ kind: "activity", session, insertDialog: false }); };
+  }, [open, menuOpen, session, readOnly]);
   const stale = open && openedAt !== null && (openedAt.session !== session || openedAt.revision !== revision);
   const capturePosition = () => {
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : trigger.current;
@@ -720,6 +770,7 @@ export function BlockPicker({ blockPositionAt, follow = (position) => () => posi
         // Auto popovers light-dismiss on the right-button release that opened
         // this menu. Manual mode keeps it open; the listeners above dismiss it.
         popover="manual"
+        onToggle={event => setMenuOpen(event.currentTarget.matches(":popover-open"))}
         role="menu"
         aria-label="Insert block"
         className="authoring-block-menu"

@@ -23,7 +23,7 @@ import {
   wrapInList,
 } from "prosemirror-schema-list";
 import { awaitsText, emptyListBackspace, keepingEmptyParagraphs, quoteStartEnter } from "./fluidCommands";
-import { changeTo } from "./nearestForm";
+import { changeTo, formatCode } from "./nearestForm";
 import { baseKeymap, setBlockType, splitBlock, toggleMark } from "prosemirror-commands";
 
 const guard = "export const preserved = 7;\n\n{/* keep  this comment */}\n\n";
@@ -237,6 +237,8 @@ for (const format of ["md", "mdx"] as const) {
     ["See [our site](https://a.com) now\n", "See our", { code: "`See our`[ site](https://a.com) now\n" }],
     // Beside bold text that a letter follows.
     ["a **b**c\n", "a b", { em: "*a **b***c\n", strike: "~~a **b**~~&#99;\n" }],
+    ["Open [`file`](readme.md) ![icon](icon.png)\n", "@", { strong: "Open [`file`](readme.md) **![icon](icon.png)**\n" }],
+    ["a [![photo](a.png)](details.md) z\n", "a @ z", { code: "`a `[![photo](a.png)](details.md)` z`\n" }],
     // An image keeps its source; code holds none.
     ["a ![i](i.png) b\n", "a @ b", { strong: "**a ![i](i.png) b**\n", code: "`a `![i](i.png)` b`\n" }],
     ["a ![i](i.png) b\n", "@", { em: "a *![i](i.png)* b\n", code: "a ![i](i.png) b\n" }],
@@ -246,6 +248,7 @@ for (const format of ["md", "mdx"] as const) {
     for (const [mark, source] of Object.entries(written))
       test(`${mark} over ${JSON.stringify(selected)} in ${JSON.stringify(text)} is written, in ${format}`, async () => {
         const projection = await projectFluidSource(text, format);
+        projection.doc.check();
         let shown = "";
         const at: number[] = [];
         projection.doc.descendants((node, pos) => {
@@ -263,6 +266,31 @@ for (const format of ["md", "mdx"] as const) {
         expect(next.projection.doc.textContent).toBe(mark === "code" ? projection.doc.textContent.replace("\n", " ") : projection.doc.textContent);
         expect((await projectFluidSource(next.text, format)).doc.eq(next.projection.doc)).toBe(true);
       });
+
+  test(`confirming Code on linked bold text leaves the caret inside it, in ${format}`, async () => {
+    const text = "[**plan**](draft.md)";
+    const projection = await projectFluidSource(text, format);
+    const state = EditorState.create({ doc: projection.doc, selection: TextSelection.create(projection.doc, 1, 5) });
+    let tr!: Transaction;
+    toggleMark(fluidSchema.marks.code)(state, (made) => { tr = made; });
+    formatCode(tr, tr.steps);
+    const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, tr.steps.map((step) => step.toJSON()));
+    expect(next.text).toBe("`plan`");
+    expect(changeTo(tr.doc, next.projection.doc).mapping.map(3)).toBe(3);
+    expect(tr.doc.eq(next.projection.doc)).toBe(true);
+  });
+
+  test(`Code agrees with the writer across all selected paragraphs, in ${format}`, async () => {
+    const text = "[**plan**](draft.md)\n\nmore";
+    const projection = await projectFluidSource(text, format);
+    const state = EditorState.create({ doc: projection.doc, selection: TextSelection.create(projection.doc, 1, projection.doc.content.size - 1) });
+    let tr!: Transaction;
+    toggleMark(fluidSchema.marks.code)(state, (made) => { tr = made; });
+    formatCode(tr);
+    const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, tr.steps.map((step) => step.toJSON()));
+    expect(changeTo(tr.doc, next.projection.doc).mapping.map(3)).toBe(3);
+    expect(tr.doc.eq(next.projection.doc)).toBe(true);
+  });
 
   test(`a line break in a link's text leaves one link, in ${format}`, async () => {
     const text = "See [**one** two](https://a.com) x\n";
@@ -1486,4 +1514,72 @@ test("undo of an edit in or beside a table selects the table, and of one in text
   expect(fluidSourceSelection(projection, whole)).toEqual({ anchor: from, head: to });
   expect(fluidSourceSelection(projection, { anchor: 4, head: 1 })).toEqual({ anchor: 5, head: 2 });
   expect(fluidSourceSelection(projection, { anchor: 5, head: 5 })).toBeNull();
+});
+
+test("formatting trailing punctuation cannot rewrite an existing bare link as a bracketed link", async () => {
+  const note = "See www.example.com.\n\nMore text.\n";
+  const period = note.indexOf(".\n") + 1;
+  const step = new AddMarkStep(period, period + 1, fluidSchema.marks.strong.create());
+  await expect(edit(note, [step.toJSON()])).rejects.toThrow("Source projection differs");
+});
+
+test.each(["Call <tel:+15551234>", "See <https://example.com>を参照", "<http://my_host/x>"])("indenting keeps the autolink in %s", async (line) => {
+  const text = "- one\n- " + line + "\n";
+  const projection = await projectFluidSource(text, "md");
+  const state = EditorState.create({ doc: projection.doc, selection: TextSelection.create(projection.doc, projection.doc.content.size - 3) });
+  let transaction: Transaction | undefined;
+  expect(sinkListItem(fluidSchema.nodes.list_item)(state, (tr) => (transaction = tr))).toBe(true);
+  const next = await prepareFluidTransaction({ text, revision: 3, format: "md" }, projection, transaction!.steps.map((step) => step.toJSON()));
+  expect(next.text).toBe("- one\n  - " + line + "\n");
+  expect(next.projection.doc.eq(transaction!.doc)).toBe(true);
+});
+
+test("a final heading keeps a literal hash followed by a space after typing and deletion", async () => {
+  const text = "## Songs in";
+  const { doc } = await projectFluidSource(text, "mdx");
+  const at = doc.content.size - 1;
+  const typed = new Transform(doc).insert(at, fluidSchema.text(" C # "));
+  const next = await edit(text, typed.steps.map((step) => step.toJSON()));
+  expect(next.projection.doc.textContent.trimEnd()).toBe("Songs in C #");
+  const longer = await projectFluidSource(text + " C # m", "mdx");
+  const end = longer.doc.content.size - 1;
+  const deleted = new Transform(longer.doc).delete(end - 1, end);
+  expect((await edit(longer.text, deleted.steps.map((step) => step.toJSON()))).text).toBe(next.text);
+});
+
+test.each(["1.5 kg", "-5", "#tag", "+plus", "1)word"])("splitting before %s does not quote a non-marker", async (word) => {
+  const text = "Buy " + word + "\n";
+  const { doc } = await projectFluidSource(text, "mdx");
+  const state = EditorState.create({ doc, selection: TextSelection.create(doc, 4) });
+  let transaction: Transaction | undefined;
+  expect(splitBlock(state, (tr) => (transaction = tr))).toBe(true);
+  expect((await edit(text, transaction!.steps.map((step) => step.toJSON()))).text).toBe("Buy\n\n" + word + "\n");
+});
+
+test("formatting one of two identical addresses uses that address's own link syntax", async () => {
+  const text = "**www.example.com**\n\n[www.example.com](http://www.example.com)**/docs**\n";
+  const strong = fluidSchema.marks.strong.create();
+  expect((await edit(text, [new AddMarkStep(18, 33, strong).toJSON()])).text)
+    .toBe("**www.example.com**\n\n**[www.example.com](http://www.example.com)/docs**\n");
+  const punctuation = "See [www.example.com](http://www.example.com).\n\nSee www.example.com.\n\nMore text.\n";
+  await expect(edit(punctuation, [new AddMarkStep(42, 43, strong).toJSON()])).rejects.toThrow("Source projection differs");
+});
+
+test("indenting a repeated address preserves its own delimiters", async () => {
+  const line = "https://example.com <https://example.com>**/docs**";
+  const text = "- one\n- " + line + "\n";
+  const projection = await projectFluidSource(text, "md");
+  const state = EditorState.create({ doc: projection.doc, selection: TextSelection.create(projection.doc, projection.doc.content.size - 3) });
+  let transaction: Transaction | undefined;
+  expect(sinkListItem(fluidSchema.nodes.list_item)(state, (tr) => (transaction = tr))).toBe(true);
+  const next = await prepareFluidTransaction({ text, revision: 3, format: "md" }, projection, transaction!.steps.map((step) => step.toJSON()));
+  expect(next.text).toBe("- one\n  - " + line + "\n");
+});
+
+test("deleting after a hyphen and colon cannot turn the paragraph into a table", async () => {
+  const text = "Title\n---:x\n";
+  const { doc } = await projectFluidSource(text, "mdx");
+  const end = doc.content.size - 1;
+  const next = await edit(text, new Transform(doc).delete(end - 1, end).steps.map((step) => step.toJSON()));
+  expect(next.text).toBe("Title\n\\---:\n");
 });

@@ -10,6 +10,17 @@ import { kindForPath } from "./session";
 /** What the name field creates. */
 export type NewEntryKind = "note" | "mdx" | "drawing" | "diagram" | "folder";
 
+function nameTaken(path: string, used: ReadonlySet<string>): boolean {
+  const lower = path.toLowerCase();
+  return used.has(lower) || companionPaths(lower).some((mate) => used.has(mate));
+}
+
+/** Even a layout imported as a text draft would be read by its diagram. */
+export function importNameTaken(path: string, taken: { files: readonly string[]; dirs: readonly string[] }): boolean {
+  return companionPaths(path.toLowerCase()).length > 0 &&
+    nameTaken(path, new Set([...taken.files, ...taken.dirs].map((entry) => entry.toLowerCase())));
+}
+
 /** The kind's extension; a folder has none. */
 export function newEntryExtension(kind: NewEntryKind): string {
   return kind === "note" ? ".md" : kind === "mdx" ? ".mdx" : kind === "drawing" ? ".excalidraw" : kind === "diagram" ? ".d2" : "";
@@ -30,7 +41,7 @@ export function proposedName(kind: NewEntryKind, dir: string, taken: readonly st
   const extension = newEntryExtension(kind);
   for (let n = 1; ; n++) {
     const name = `untitled${n === 1 ? "" : `-${n}`}${extension}`;
-    if (!used.has(joinFolder(dir, name).toLowerCase())) return name;
+    if (!nameTaken(joinFolder(dir, name), used)) return name;
   }
 }
 
@@ -46,7 +57,7 @@ export function duplicatePath(path: string, taken: readonly string[]): string {
   const stem = path.slice(0, path.length - extension.length);
   for (let n = 1; ; n++) {
     const copy = `${stem} copy${n === 1 ? "" : ` ${n}`}${extension}`;
-    if ([copy, ...companionPaths(copy)].every((entry) => !used.has(entry.toLowerCase()))) return copy;
+    if (!nameTaken(copy, used)) return copy;
   }
 }
 
@@ -81,9 +92,10 @@ export function newFilePath(
   if (validateWorkspacePath(path) !== path || !path.toLowerCase().endsWith(extension) || kindForPath(path) !== wanted) {
     return { error: `A ${newEntryNoun(kind)}'s name ends with ${extension}.` };
   }
-  const lower = path.toLowerCase();
-  if (taken.files.some((file) => file.toLowerCase() === lower) || taken.dirs.some((folder) => folder.toLowerCase() === lower)) {
-    return { error: `${full} already exists here. Choose another name.` };
+  const used = new Set([...taken.files, ...taken.dirs].map((entry) => entry.toLowerCase()));
+  if (nameTaken(path, used)) {
+    const reason = used.has(path.toLowerCase()) ? `${full} already exists here.` : "A drawing or diagram already uses this name.";
+    return { error: `${reason} Choose another name.` };
   }
   return { path };
 }

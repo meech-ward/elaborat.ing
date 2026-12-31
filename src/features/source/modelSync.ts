@@ -30,7 +30,13 @@ export function createModelDocumentSync(initial: ModelDocumentState) {
   const pending: string[] = []
   let replacing = false
   return {
-    get replacing() { return replacing },
+    // A new saved document can arrive while the parent is opening a
+    // review. Its setValue events are not suggestions from this editor.
+    editsOnly<Args extends unknown[]>(publish: (...args: Args) => void) {
+      return (...args: Args) => {
+        if (!replacing) publish(...args)
+      }
+    },
     emitted(text: string) {
       if (!replacing) pending.push(text)
     },

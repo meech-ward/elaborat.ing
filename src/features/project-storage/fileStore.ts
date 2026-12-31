@@ -102,14 +102,15 @@ export type ConflictCopies = {
  * server revision or belong to a replacement file.
  */
 export type LocalChange =
-  | { kind: "write"; path: string; content: string; expectedRevision: string | null; expectedIdentity?: string; requireClean?: boolean; expectedServer?: { id: string; version: number } | null }
-  | { kind: "asset"; path: string; asset: ImageAsset; expectedRevision: string | null; requireClean?: boolean; expectedServer?: { id: string; version: number } | null }
-  | { kind: "move"; from: string; to: string; expectedRevision: string; content?: string; asset?: ImageAsset }
-  | { kind: "delete"; path: string; expectedRevision: string }
+  | ({ kind: "write"; path: string; content: string; expectedRevision: string | null; expectedIdentity?: string; reserveCompanions?: boolean } & RestoreGuard)
+  | ({ kind: "asset"; path: string; asset: ImageAsset; expectedRevision: string | null } & RestoreGuard)
+  | ({ kind: "move"; from: string; to: string; expectedRevision: string; content?: string; asset?: ImageAsset } & RestoreGuard)
+  | ({ kind: "delete"; path: string; expectedRevision: string } & RestoreGuard)
   /** Explicit folders, made or removed in the same save as files (a folder move). */
   | { kind: "mkdir"; path: string }
   | { kind: "rmdir"; path: string }
 
+type RestoreGuard = { restoreDiagramBefore?: number; requireClean?: boolean; expectedServer?: { id: string; version: number } | null }
 type FileChange = Extract<LocalChange, { kind: "write" | "asset" | "move" | "delete" }>
 const isFileChange = (change: LocalChange): change is FileChange => change.kind !== "mkdir" && change.kind !== "rmdir"
 
@@ -563,18 +564,46 @@ export class ProjectFileStore {
         if ((source?.content ?? null) !== (before[index]?.content ?? null) || (source?.asset?.id ?? null) !== (before[index]?.asset?.id ?? null)) {
           throw new LocalConflictError(sourcePaths[index], "", source?.content ?? null)
         }
-        if (change.kind === "write" || change.kind === "asset") {
-          if (change.expectedServer !== undefined && ((source?.base?.id ?? null) !== (change.expectedServer?.id ?? null)
-            || (source?.base?.version ?? null) !== (change.expectedServer?.version ?? null))) {
-            throw new LocalConflictError(change.path, "", source?.content ?? null)
+        // Restoring just the source may reunite it with its original canvas.
+        // Recheck even untouched paths here, after the UI's last listing.
+        if (change.restoreDiagramBefore !== undefined) {
+          const target = change.kind === "move" ? change.to : change.path
+          for (const mate of companionPaths(target)) {
+            const other = originals.get(mate)
+            if ((other && (!other.base || other.base.version > change.restoreDiagramBefore || other.draft || other.conflict || isDirty(other)))
+              || folders.has(mate) || files.some((file) => (file.content !== null || file.draft) && file.path.startsWith(`${mate}/`))) {
+              throw new FileStoreError(`Another file is at ${mate} now.`)
+            }
           }
-          // A history restore must not consume a draft or local save that
-          // arrived after its UI checked the file. Check in this same write
-          // transaction, before replacing content or clearing any draft.
-          if (change.requireClean && source && (source.draft || source.conflict || (source.base === null
-            ? source.content !== null
-            : source.content !== source.base.content || source.path !== source.base.path || (source.asset?.id ?? null) !== (source.base.asset?.id ?? null)))) {
-            throw new FileStoreError(`Save or discard unsynced edits in ${change.path} before restoring a version.`)
+        }
+        if (change.expectedServer !== undefined && ((source?.base?.id ?? null) !== (change.expectedServer?.id ?? null)
+          || (source?.base?.version ?? null) !== (change.expectedServer?.version ?? null))) {
+          throw new LocalConflictError(sourcePaths[index], "", source?.content ?? null)
+        }
+        // A history restore must not consume a draft or local save that
+        // arrived after its UI checked the file. Check in this same write
+        // transaction, before replacing content or clearing any draft.
+        if (change.requireClean && source && (source.draft || source.conflict || (source.base === null
+          ? source.content !== null
+          : source.content !== source.base.content || source.path !== source.base.path || (source.asset?.id ?? null) !== (source.base.asset?.id ?? null)))) {
+          throw new FileStoreError(`Save or discard unsynced edits in ${sourcePaths[index]} before restoring a version.`)
+        }
+        if (change.kind === "write" || change.kind === "asset") {
+          // An independent creation or import must never adopt another file
+          // as its canvas. Diagram saves explicitly write their set together.
+          if (change.kind === "write" && change.reserveCompanions) {
+            const path = change.path.toLowerCase()
+            const mates = companionPaths(path)
+            if (mates.length) {
+              const names = [path, ...mates]
+              const overlaps = (entry: string) => {
+                const lower = entry.toLowerCase()
+                return names.some((name) => lower === name || lower.startsWith(`${name}/`))
+              }
+              if (files.some((file) => (file.content !== null || (file.draft && (file.path !== change.path || file.draft.content !== change.content))) && overlaps(file.path)) || [...folders].some(overlaps)) {
+                throw new FileStoreError("A drawing or diagram already uses this name. Choose another name.")
+              }
+            }
           }
           if (change.kind === "write" && source?.kind === "image") throw new FileStoreError(`${change.path} is an image and cannot be overwritten with text.`)
           if (change.kind === "asset" && source && source.kind !== "image") throw new FileStoreError(`${change.path} is a text file and cannot be overwritten with an image.`)

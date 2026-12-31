@@ -253,6 +253,18 @@ async function keepPressing(page: Page, key: string) {
   }
 }
 
+test("a hidden editor dialog does not prevent following the next saved note", async ({ page }) => {
+  const { fake, id, app, html } = await followingPanel(page, { "notes/plan.md": PLAN }, "notes/plan.md")
+  await html.evaluate(() => {
+    const closed = document.createElement("div")
+    closed.setAttribute("aria-hidden", "true")
+    closed.innerHTML = '<div role="dialog">Find</div>'
+    document.body.append(closed)
+  })
+  await agentSaves(fake, id, "notes/new.md", "# New\n")
+  await expect(app.getByRole("tab", { name: "notes/new.md" })).toHaveAttribute("aria-selected", "true", { timeout: 15_000 })
+})
+
 test("in the panel a drawing an agent makes opens in place of the note on screen, and its elements are sketched in, with nothing to save", async ({ page }) => {
   const { fake, id, app, html } = await followingPanel(page, { "notes/plan.md": PLAN }, "notes/plan.md")
   // Records each element the canvas sketches in, by id.
@@ -341,7 +353,7 @@ test("in the panel a note an agent changes does not open over unsaved edits, or 
 
 /** One of the person's agents saves `path` while they turn the wheel over the drawing on screen, so the panel stays where it is; once the panel has looked at the save. */
 async function agentSavesWhileDrawing(page: Page, app: FrameLocator, fake: FakeSupabase, id: string, path: string, content: string) {
-  const canvas = (await app.locator("[data-canvas-stage]").boundingBox())!
+  const canvas = (await app.locator("[data-canvas-stage]:visible").boundingBox())!
   await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2)
   const looks = agentLooks(fake)
   await agentSaves(fake, id, path, content)
@@ -481,4 +493,307 @@ test("opened on its own, /embed goes to the same page on the site, without the p
   const id = crypto.randomUUID()
   await page.goto(new URL(`embed/projects/${id}#pass=${"a".repeat(64)}`, APP_URL).href)
   await expect(page).toHaveURL(new URL(`projects/${id}`, APP_URL).href)
+})
+
+test("the panel follows the next note after a diagram finishes loading", async ({ page }) => {
+  const { fake, id, app } = await followingPanel(page, { "notes/plan.md": PLAN }, "notes/plan.md")
+  let release!: () => void
+  const blocked = new Promise<void>(resolve => { release = resolve })
+  let loading = false
+  await page.context().route(/\/assets\/d2-[^/]+\.wasm$/, async route => {
+    loading = true
+    await blocked
+    await route.continue()
+  })
+  await agentSaves(fake, id, "notes/map.d2", "a -> b\n")
+  try {
+    await expect.poll(() => loading).toBe(true)
+    const looks = agentLooks(fake)
+    await agentSaves(fake, id, "notes/next.md", "# Next\n")
+    await expect.poll(() => agentLooks(fake)).toBeGreaterThan(looks)
+    await expect(app.getByRole("button", { name: "notes/next.md", exact: true })).toBeVisible()
+    await expect(app.getByRole("tab", { name: "notes/map.d2" })).toHaveAttribute("aria-selected", "true")
+  } finally {
+    release()
+  }
+  await expect(app.getByRole("tab", { name: "notes/next.md" })).toHaveAttribute("aria-selected", "true", { timeout: 15_000 })
+})
+
+test("a drawing followed before the canvas loads still paints the saved shapes", async ({ page }) => {
+  let release!: () => void
+  const loaded = new Promise<void>((resolve) => { release = resolve })
+  await page.route("**/assets/prod-*.js", async (route) => {
+    await loaded
+    await route.continue()
+  })
+  const { fake, id, app } = await followingPanel(page, { "notes/plan.md": PLAN }, "notes/plan.md")
+  const saves = saveCalls(fake)
+  await agentSaves(fake, id, "notes/flow.excalidraw", FLOW)
+  await expect(app.getByLabel("Loading drawing canvas")).toBeVisible({ timeout: 15_000 })
+  // Wait for the panel to accept the saved scene while the native canvas is still loading.
+  await expect(app.locator(".wb-native-view [aria-live]").first()).toContainText("2 elements", { timeout: 20_000 })
+  release()
+  const canvas = app.locator(".excalidraw canvas").first()
+  await expect(canvas).toBeVisible()
+  await expect.poll(() => canvas.evaluate((element: HTMLCanvasElement) => {
+    const { data } = element.getContext("2d")!.getImageData(0, 0, element.width, element.height)
+    for (let at = 0; at < data.length; at += 4) {
+      if (data[at] === 224 && data[at + 1] === 49 && data[at + 2] === 49) return true
+    }
+    return false
+  })).toBe(true)
+  expect(saveCalls(fake)).toBe(saves)
+})
+
+test("a drawing in Split sketches each new shape after the source updates", async ({ page }) => {
+  const path = "notes/flow.excalidraw"
+  const { fake, id, app, html } = await followingPanel(page, { [path]: FLOW }, path)
+  await app.getByRole("button", { name: "Split", exact: true }).click()
+  const source = app.locator(".monaco-editor:visible .view-lines").first()
+  await expect(source).toContainText("client")
+  await expect(app.locator(".excalidraw canvas").first()).toBeVisible()
+  await html.evaluate(() => {
+    const ids = new Set<string>()
+    Object.assign(window, { ids })
+    new MutationObserver(() => {
+      for (const element of document.querySelectorAll<SVGElement>("[data-sketch] [data-sketch-id]")) ids.add(element.dataset.sketchId!)
+    }).observe(document.body, { childList: true, subtree: true })
+  })
+  const saves = saveCalls(fake)
+  await agentSaves(fake, id, path, drawing(shape("client", "a0", 0, "#e03131"), shape("store", "a1", 240, "#1971c2"),
+    shape("queue", "a2", 480, "#2f9e44"), shape("worker", "a3", 720, "#e03131")))
+  await expect(app.locator(".wb-native-view [aria-live]").first()).toContainText("4 elements", { timeout: 15_000 })
+  await expect.poll(() => html.evaluate(() => [...(window as unknown as { ids: Set<string> }).ids].sort())).toEqual(["queue", "worker"])
+  await expect(app.locator("[data-sketch]")).toHaveCount(0)
+  expect(saveCalls(fake)).toBe(saves)
+})
+
+test("undoing the first edit of a followed drawing keeps the saved shapes", async ({ page }) => {
+  const { fake, id, app } = await followingPanel(page, { "start.md": PLAN }, "start.md")
+  await agentSaves(fake, id, "flow.excalidraw", FLOW)
+  const status = app.locator(".wb-native-view [aria-live]").first()
+  await expect(status).toContainText("2 elements", { timeout: 15_000 })
+  await expect(app.locator("[data-sketch]")).toHaveCount(0, { timeout: 15_000 })
+  const box = (await app.locator(".excalidraw canvas").first().boundingBox())!
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2 + 90
+  await page.mouse.click(x, y)
+  await page.keyboard.press("2")
+  await page.mouse.down()
+  await page.mouse.move(x + 80, y + 40, { steps: 8 })
+  await page.mouse.up()
+  await expect(status).toContainText("3 elements")
+  await app.getByRole("button", { name: "More tools" }).click()
+  await app.getByRole("menuitem", { name: "Undo" }).click()
+  await expect(status).toContainText("2 elements")
+  expect(fake.server.content(id, "flow.excalidraw")).toBe(FLOW)
+})
+
+test("an agent save to the current note brings it back from the narrow file list", async ({ page }) => {
+  const path = "notes/plan.md"
+  const { fake, id, app } = await followingPanel(page, { [path]: PLAN }, path)
+  await app.getByRole("button", { name: "Rendered", exact: true }).click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  const back = app.getByRole("button", { name: "Back to files and projects" })
+  await back.click()
+  await expect(app.locator(".wb-body")).toHaveAttribute("inert", "")
+  await page.waitForTimeout(3_200)
+  await agentSaves(fake, id, path, PLAN + "\nA later revision.\n")
+  await expect(app.locator(".wb-body")).not.toHaveAttribute("inert")
+  await expect(app.frameLocator('iframe[title="Isolated document preview"]').getByText("A later revision.")).toBeVisible()
+})
+
+for (const surface of ["Insert block", "drawing menu"] as const) {
+  test(`following a save leaves an open ${surface} in place`, async ({ page }) => {
+    const note = surface === "Insert block"
+    const path = note ? "notes/plan.mdx" : "notes/flow.excalidraw"
+    const { fake, id, app } = await followingPanel(page, { [path]: note ? PLAN : FLOW }, path)
+    const frame = app.frameLocator('iframe[title="Isolated document preview"]')
+    if (note) await app.getByRole("button", { name: "Rendered", exact: true }).click()
+    if (note) await frame.getByRole("button", { name: "+ Insert block" }).click()
+    else {
+      await expect(app.locator(".wb-native-view [aria-live]").first()).toContainText("2 elements")
+      const canvas = app.locator(".excalidraw canvas.interactive").first()
+      await expect(canvas).toBeVisible()
+      const box = (await canvas.boundingBox())!
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height - 105, { button: "right" })
+    }
+    const active = note ? frame.getByRole("dialog", { name: "Insert block" }) : app.locator(".excalidraw .context-menu")
+    await expect(active).toBeVisible()
+    await page.waitForTimeout(3_200)
+    const before = agentLooks(fake)
+    await agentSaves(fake, id, "next.md", "# Next\n")
+    await expect.poll(() => agentLooks(fake)).toBeGreaterThan(before)
+    await expect(app.getByRole("button", { name: "next.md", exact: true })).toBeVisible()
+    await quiet(fake)
+    await expect(active).toBeVisible()
+    await expect(app.getByRole("tab", { name: path })).toHaveAttribute("aria-selected", "true")
+    await page.keyboard.press("Escape")
+    await expect(active).toBeHidden()
+    await page.waitForTimeout(3_200)
+    await agentSaves(fake, id, "notes/last.md", "# Last\n")
+    await expect(app.getByRole("tab", { name: "notes/last.md" })).toHaveAttribute("aria-selected", "true")
+  })
+}
+
+for (const nested of [false, true]) {
+  test(`an open insertion control in ${nested ? "an embedded document" : "the note menu"} prevents following`, async ({ page }) => {
+    const path = "notes/parent.mdx"
+    const { fake, id, app } = await followingPanel(page, {
+      [path]: PLAN + '\n<Document src="notes/details.md" />\n', "notes/details.md": "# Details\n\nChild note.\n",
+    }, path)
+    await app.getByRole("button", { name: "Rendered", exact: true }).click()
+    const frame = app.frameLocator('iframe[title="Isolated document preview"]')
+    const child = frame.locator('[data-document-embed="notes/details.md"]').frameLocator("iframe")
+    if (nested) await child.getByRole("button", { name: "+ Insert block" }).click()
+    else await frame.getByText("What ships on day one.").click({ button: "right" })
+    const control = nested ? child.getByRole("dialog", { name: "Insert block" }) : frame.getByRole("menu", { name: "Insert block" })
+    await expect(control).toBeVisible()
+    await page.waitForTimeout(3_200)
+    await agentSaves(fake, id, "next.md", "# Next\n")
+    await expect(app.getByRole("button", { name: "next.md", exact: true })).toBeVisible()
+    await quiet(fake)
+    await expect(control).toBeVisible()
+    await expect(app.getByRole("tab", { name: path })).toHaveAttribute("aria-selected", "true")
+    await page.keyboard.press("Escape")
+    await expect(control).toBeHidden()
+    await page.waitForTimeout(3_200)
+    await agentSaves(fake, id, "last.md", "# Last\n")
+    await expect(app.getByRole("tab", { name: "last.md" })).toHaveAttribute("aria-selected", "true")
+  })
+}
+
+test("following resumes after a project turns read-only with the block picker open", async ({ page }) => {
+  const path = "notes/plan.mdx"
+  const { fake, id, app } = await followingPanel(page, { [path]: PLAN }, path)
+  await app.getByRole("button", { name: "Rendered", exact: true }).click()
+  const frame = app.frameLocator('iframe[title="Isolated document preview"]')
+  const button = frame.getByRole("button", { name: "+ Insert block" })
+  await button.click()
+  await expect(frame.getByRole("dialog", { name: "Insert block" })).toBeVisible()
+  const remote = fake.server.remote(person.id)
+  await remote.archiveProject(id)
+  fake.signal(id, fake.server.projects.get(id)!.revision)
+  await expect(button).toBeHidden()
+  await remote.unarchiveProject(id)
+  fake.signal(id, fake.server.projects.get(id)!.revision)
+  await expect(button).toBeVisible()
+  await page.waitForTimeout(3_200)
+  await agentSaves(fake, id, "after.md", "# After\n")
+  await expect(app.getByRole("tab", { name: "after.md" })).toHaveAttribute("aria-selected", "true")
+})
+
+test("the panel waits for the latest version before offering actions on a background note", async ({ page }) => {
+  const path = "notes/plan.md"
+  const { fake, id, app } = await followingPanel(page, { [path]: PLAN, "notes/flow.excalidraw": FLOW }, path)
+  await app.getByRole("button", { name: "Rendered", exact: true }).click()
+  await expect(app.frameLocator('iframe[title="Isolated document preview"]').getByRole("heading", { name: "Plan" })).toBeVisible()
+  const tab = app.getByRole("tab", { name: path })
+  await app.getByRole("button", { name: "notes/flow.excalidraw", exact: true }).click()
+  await expect(app.locator(".wb-native-view [aria-live]").first()).toContainText("2 elements", { timeout: 15_000 })
+  await agentSavesWhileDrawing(page, app, fake, id, path, `${PLAN}\n${SLOW}\n`)
+  await expect(tab).toHaveAttribute("aria-selected", "false")
+  await tab.click({ button: "right" })
+  for (const name of ["Export", "Format"]) await expect(app.getByRole("menuitem", { name, exact: true })).toBeDisabled()
+  await page.keyboard.press("Escape")
+  await tab.click()
+  await expect(app.frameLocator('iframe[title="Isolated document preview"]:visible').getByText(SLOW)).toBeVisible({ timeout: 15_000 })
+  await tab.click({ button: "right" })
+  for (const name of ["Export", "Format"]) await expect(app.getByRole("menuitem", { name, exact: true })).toBeEnabled()
+})
+
+test("the panel waits for a background drawing before enabling its exports", async ({ page }) => {
+  const path = "notes/flow.excalidraw"
+  const { fake, id, app } = await followingPanel(page, { [path]: FLOW, "notes/other.excalidraw": FLOW }, path)
+  const tab = app.getByRole("tab", { name: path })
+  await expect(app.locator(".excalidraw canvas").first()).toBeVisible()
+  await app.getByRole("button", { name: "notes/other.excalidraw", exact: true }).click()
+  await expect(app.getByRole("tab", { name: "notes/other.excalidraw" })).toHaveAttribute("aria-selected", "true")
+  const text = drawing(shape("new", "a0", 0, "#1971c2"))
+  await agentSavesWhileDrawing(page, app, fake, id, path, text)
+  await tab.click({ button: "right" })
+  for (const name of ["SVG", "PNG", "Excalidraw"]) await expect(app.getByRole("menuitem", { name, exact: true })).toBeDisabled()
+  await page.keyboard.press("Escape")
+  await tab.click()
+  await expect(app.getByRole("tabpanel", { name: path }).locator(".wb-native-view [aria-live]").first()).toContainText("1 elements")
+  await tab.click({ button: "right" })
+  await expect(app.getByRole("menuitem", { name: "Excalidraw", exact: true })).toBeEnabled()
+})
+
+test("a late read of a background drawing keeps edits made while waiting", async ({ page, appErrors }) => {
+  appErrors.expect("notes/flow.excalidraw was saved somewhere else while you were editing it. Your edits are still here.")
+  const path = "notes/flow.excalidraw"
+  const { fake, id, app, html } = await followingPanel(page, { [path]: FLOW, "notes/other.excalidraw": FLOW }, path)
+  const tab = app.getByRole("tab", { name: path })
+  await app.getByRole("group", { name: "Drawing view" }).getByRole("button", { name: "Code", exact: true }).click()
+  const source = app.locator(".wb-native-source .monaco-editor:visible .view-lines")
+  await expect(source).toContainText("client")
+  await app.getByRole("button", { name: "notes/other.excalidraw", exact: true }).click()
+  await expect(app.locator("[data-canvas-stage]:visible")).toBeVisible()
+  const next = drawing(shape("theirs", "a0", 0, "#1971c2"))
+  await agentSavesWhileDrawing(page, app, fake, id, path, next)
+  await html.evaluate(next => {
+    const digest = crypto.subtle.digest.bind(crypto.subtle)
+    crypto.subtle.digest = async (algorithm, data) => {
+      if (new TextDecoder().decode(data) === next) {
+        crypto.subtle.digest = digest
+        await new Promise<void>(resolve => Object.assign(window, { finishRead: resolve }))
+      }
+      return digest(algorithm, data)
+    }
+  }, next)
+  await tab.click()
+  await html.waitForFunction(() => "finishRead" in window)
+  await source.click()
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+a" : "Control+a")
+  await page.keyboard.insertText(drawing(shape("mine", "a0", 0, "#e03131")))
+  await expect(source).toContainText("mine")
+  await html.evaluate(() => (window as Window & typeof globalThis & { finishRead(): void }).finishRead())
+  await expect(app.getByRole("button", { name: "Load the saved version" })).toBeVisible()
+  await expect(source).toContainText("mine")
+  expect(fake.server.content(id, path)).toBe(next)
+})
+
+test("a broken drawing update cannot export the previous picture", async ({ page, appErrors }) => {
+  appErrors.expect("This file is not a valid drawing")
+  const path = "notes/flow.excalidraw"
+  const { fake, id, app } = await followingPanel(page, { [path]: FLOW, "notes/other.excalidraw": FLOW }, path)
+  const tab = app.getByRole("tab", { name: path })
+  await expect(app.locator(".excalidraw canvas").first()).toBeVisible()
+  await app.getByRole("button", { name: "notes/other.excalidraw", exact: true }).click()
+  await expect(app.getByRole("tab", { name: "notes/other.excalidraw" })).toHaveAttribute("aria-selected", "true")
+  await agentSavesWhileDrawing(page, app, fake, id, path, "{")
+  await tab.click()
+  await expect(app.getByText(/This file is not a valid drawing/)).toBeVisible()
+  await tab.click({ button: "right" })
+  for (const name of ["SVG", "PNG"]) await expect(app.getByRole("menuitem", { name, exact: true })).toBeDisabled()
+})
+
+test("refreshing the list retries a drawing whose latest version could not be read", async ({ page }) => {
+  const path = "notes/flow.excalidraw"
+  const { fake, id, app, html } = await followingPanel(page, { [path]: FLOW, "notes/other.excalidraw": FLOW }, path)
+  const tab = app.getByRole("tab", { name: path })
+  await expect(app.locator(".excalidraw canvas").first()).toBeVisible()
+  await app.getByRole("button", { name: "notes/other.excalidraw", exact: true }).click()
+  await expect(app.getByRole("tab", { name: "notes/other.excalidraw" })).toHaveAttribute("aria-selected", "true")
+  const next = drawing(shape("new", "a0", 0, "#1971c2"))
+  await agentSavesWhileDrawing(page, app, fake, id, path, next)
+  await html.evaluate(next => {
+    const digest = crypto.subtle.digest.bind(crypto.subtle)
+    crypto.subtle.digest = async (algorithm, data) => {
+      if (new TextDecoder().decode(data) === next) {
+        crypto.subtle.digest = digest
+        Object.assign(window, { readFailed: true })
+        throw new Error("read failed")
+      }
+      return digest(algorithm, data)
+    }
+  }, next)
+  await tab.click()
+  await html.waitForFunction(() => "readFailed" in window)
+  await app.getByRole("button", { name: "Launch plan, project menu" }).click()
+  await app.getByRole("menuitem", { name: "Refresh file list" }).click()
+  await expect(app.getByRole("tabpanel", { name: path }).locator(".wb-native-view [aria-live]").first()).toContainText("1 elements")
+  await tab.click({ button: "right" })
+  await expect(app.getByRole("menuitem", { name: "SVG", exact: true })).toBeEnabled()
 })

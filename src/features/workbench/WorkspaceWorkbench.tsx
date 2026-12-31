@@ -66,7 +66,7 @@ import { AssistantToggle, AssistantUiProvider, LazyAssistant, type AssistantHost
 import { makeAssistantHost, type AssistantHostState } from "./assistantHost";
 import { NewEntryField } from "./NewEntryField";
 import { NewFileCards } from "./NewFileCards";
-import { duplicatePath, nameStemLength, newEntryNoun, newFilePath, newFolderError, proposedName, type NewEntryKind } from "./newEntries";
+import { duplicatePath, importNameTaken, nameStemLength, newEntryNoun, newFilePath, newFolderError, proposedName, type NewEntryKind } from "./newEntries";
 import { nativePathFor, readDiagramCompanion } from "./diagramFiles";
 import { RenameDialog } from "./RenameDialog";
 import { prepareProjectLeave, type PrepareProjectLeave } from "./projectLeave";
@@ -125,7 +125,12 @@ const noSave = (): AgentSave | null => null;
  * or a comment, reply or edit being written in the comments panel.
  */
 function menuOrDialogOpen(): boolean {
-  return document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"], [data-comments-surface] textarea') !== null;
+  // Embedded documents render into a frame owned by the outer note.
+  if (document.querySelector("[data-embedded-insertion]")) return true;
+  const surfaces = document.querySelectorAll('[role="menu"], .excalidraw .context-menu, iframe[data-insert-dialog], [role="dialog"], [role="alertdialog"], [data-comments-surface] textarea');
+  return Array.from(surfaces).some((surface) =>
+    !surface.closest('[aria-hidden="true"], [hidden], [inert]') && surface.getClientRects().length > 0 && getComputedStyle(surface).visibility === "visible"
+  );
 }
 
 /**
@@ -505,7 +510,9 @@ export function WorkspaceWorkbench({
     }));
   }, []);
   // null: use the selected file's parent, or the project root without a file.
+  const folderChoice = useRef(0);
   const selectFolder = useCallback((path: string | null) => {
+    folderChoice.current++;
     setFolderPrefs((prev) =>
       prev.selectedFolder === path ? prev : { ...prev, selectedFolder: path },
     );
@@ -564,6 +571,7 @@ export function WorkspaceWorkbench({
       const controller = new AbortController();
       foregroundRead.current = controller;
       const request = ++sequence.current;
+      const choice = folderChoice.current;
       dispatch({ type: "request", sequence: request, fromLocation });
       if (stateRef.current.tabs.some((tab) => tab.path === path)) {
         if (fromLocation && !savedSessions.current.has(path) && !stateRef.current.tabs.find(tab => tab.path === path)?.revision) {
@@ -571,7 +579,9 @@ export function WorkspaceWorkbench({
           return false;
         }
         dispatch({ type: "select", path, fromLocation, replaceFile });
-        selectFolder(null);
+        // A tab close echoes the already selected file in the URL. A
+        // different file chosen by Back or search is a fresh selection.
+        if (!fromLocation || stateRef.current.active !== path) selectFolder(null);
         if (restoreDone.current && stateRef.current.active !== path)
           setPersistReady(true);
         return true;
@@ -595,7 +605,7 @@ export function WorkspaceWorkbench({
             ...(arriving && read.revision !== null && read.content === read.savedContent ? { arriving } : {}),
           },
         });
-        selectFolder(null);
+        if (choice === folderChoice.current) selectFolder(null);
         if (sequence.current === request) setNotice(null);
         if (restoreDone.current) setPersistReady(true);
         return true;
@@ -931,7 +941,7 @@ export function WorkspaceWorkbench({
         const generated = kindForPath(path) === "diagram" ? companionPaths(path) : [];
         const copies = await Promise.all(generated.map(async (from, index) => ({ path: companionPaths(to)[index], file: await readDiagramCompanion(client, from) })));
         const saved = await client.save([
-          { kind: "write", path: to, content, expectedRevision: null },
+          { kind: "write", path: to, content, expectedRevision: null, reserveCompanions: true },
           ...copies.flatMap((copy) => (copy.file ? [{ kind: "write" as const, path: copy.path, content: copy.file.content, expectedRevision: null }] : [])),
         ]);
         await refreshList();
@@ -953,6 +963,8 @@ export function WorkspaceWorkbench({
           throw new Error(
             "That file is already open. Close its tab before importing another copy.",
           );
+        if (importNameTaken(opened.name, takenNames()))
+          throw new Error("A drawing or diagram already uses this name. Choose another name.");
         const kind = kindForPath(opened.name);
         if (kind === "drawing") {
           const { parseDrawingFile } = await import("@/features/drawings/parse");
@@ -977,7 +989,7 @@ export function WorkspaceWorkbench({
         );
       }
     },
-    [addDraft, client, refreshList, state.tabs],
+    [addDraft, client, refreshList, state.tabs, takenNames],
   );
   const onState = useCallback(
     (path: string, dirty: boolean, message: string | null) => {
@@ -1092,28 +1104,39 @@ export function WorkspaceWorkbench({
   }, [follow, markUsed]);
   // The latest save, when it was first seen, and whether it was dealt with.
   const following = useRef<{ save: AgentSave; at: number; done: boolean } | null>(null);
+  const [followAttempt, retryFollow] = useReducer((attempt: number) => attempt + 1, 0);
   const commentDraft = commentsUi.request !== null || commentsUi.attaching !== null;
   useEffect(() => {
     if (agentSave && following.current?.save !== agentSave) following.current = { save: agentSave, at: performance.now(), done: false };
     const current = following.current;
     if (!current || current.done) return;
-    const { save } = current;
-    const listed = files.find((file) => file.path === save.path);
-    if (!listed?.server || listed.server.version < save.version) {
-      // Not here yet: the file list has it once sync brings it, unless that takes too long.
-      if (performance.now() - current.at > FOLLOW_WITHIN_MS) current.done = true;
+    const { save, at } = current;
+    const now = performance.now();
+    if (now - at > FOLLOW_WITHIN_MS || usedAt.current >= at || now - usedAt.current < FOLLOW_QUIET_MS) {
+      current.done = true;
       return;
     }
-    current.done = true;
+    const listed = files.find((file) => file.path === save.path);
+    if (!listed?.server || listed.server.version < save.version) return;
     const active = stateRef.current.active;
-    if (save.path === active || performance.now() - usedAt.current < FOLLOW_QUIET_MS) return;
+    if ((save.path === active && !compactFiles) || creating !== null || commentDraft || menuOrDialogOpen()) {
+      current.done = true;
+      return;
+    }
     const open = active === null ? null : leaveSessions.current.get(active)?.state();
-    if (open?.dirty || open?.pending || stateRef.current.tabs.some((tab) => tab.path === active && tab.dirty)) return;
-    if (creating !== null || commentDraft || menuOrDialogOpen()) return;
+    const busy = open?.dirty || open?.pending || open?.saving || stateRef.current.tabs.some((tab) => tab.path === active && tab.dirty);
+    // A diagram generates and saves its canvas on first open. It can settle
+    // without another file-list notification. Only the latest save can wait.
+    if (active && kindForPath(active) === "diagram" && (!open || busy)) {
+      const timer = setTimeout(retryFollow, 200);
+      return () => clearTimeout(timer);
+    }
+    current.done = true;
+    if (busy) return;
     interacted.current = true;
     // Synchronize the agent's saves (an outside store) with the tabs, and on a phone show the file.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setCompactFiles(false);
+    if (save.path === active) return;
     if (stateRef.current.tabs.some((tab) => tab.path === save.path)) {
       dispatch({ type: "request", sequence: ++sequence.current });
       dispatch({ type: "select", path: save.path, replaceFile: true });
@@ -1122,7 +1145,7 @@ export function WorkspaceWorkbench({
     }
     // A file with edits kept on this device, or a conflict to resolve, opens as it is.
     void openPath(save.path, { arriving: kindForPath(save.path) !== "diagram" && !listed.draft && !listed.conflict, replaceFile: true });
-  }, [agentSave, commentDraft, creating, files, openPath]);
+  }, [agentSave, commentDraft, compactFiles, creating, files, followAttempt, openPath]);
   useEffect(() => {
     function key(event: KeyboardEvent) {
       if (!(event.ctrlKey || event.metaKey)) return;
@@ -1673,7 +1696,7 @@ export function WorkspaceWorkbench({
                             active={!hideSessions && state.active === tab.path}
                             onState={onState}
                             onOperationSession={registerSession}
-                            savedRevision={files.find((file) => file.path === tab.path)?.revision}
+                            savedFile={files.find((file) => file.path === tab.path)}
                             syncConflict={documentConflict(files, tab.path)}
                             onResolveConflict={onResolveConflict ? (choice) => resolveConflict(tab.path, choice) : undefined}
                             onDeletedElsewhere={() => void closeSettled(tab.path)}
@@ -1681,7 +1704,7 @@ export function WorkspaceWorkbench({
                             readOnly={readOnly}
                           />
                         ) : files.find(file => file.path === tab.path)?.kind === "image" ? (
-                          <LazyWorkspaceImageSession path={tab.path} file={files.find(file => file.path === tab.path)} client={client}
+                          <LazyWorkspaceImageSession onOperationSession={registerSession} path={tab.path} file={files.find(file => file.path === tab.path)} client={client}
                             active={!hideSessions && state.active === tab.path} navigation={!navigationOutsideSession && state.active === tab.path ? navigation : null}
                             readOnly={readOnly} onState={onState} refreshList={refreshFiles}
                             onResolveConflict={onResolveConflict ? (choice) => resolveImageConflict(tab.path, choice) : undefined} />
@@ -1702,7 +1725,7 @@ export function WorkspaceWorkbench({
                             onState={onState}
                             onNotice={setNotice}
                             onOperationSession={registerSession}
-                            savedRevision={files.find((file) => file.path === tab.path)?.revision}
+                            savedFile={files.find((file) => file.path === tab.path)}
                             server={files.find((file) => file.path === tab.path)?.server ?? null}
                             syncConflict={documentConflict(files, tab.path)}
                             onResolveConflict={onResolveConflict ? (choice, typingStopped) => resolveConflict(tab.path, choice, typingStopped) : undefined}

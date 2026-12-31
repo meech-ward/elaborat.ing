@@ -565,7 +565,7 @@ export async function readMarkdown(text: string, { format, components }: FluidPr
 }
 
 /** The ways to write the changed blocks, the likeliest first: with punctuation as it is, escaped, with the text there escaped again, or set apart by a blank line. */
-const HINTS: Array<[Writing, boolean]> = [[{ plain: true }, false], [{}, false], [{ afresh: true }, false], [{}, true]];
+const HINTS: Array<[Writing, boolean]> = [[{ plain: true }, false], [{}, false], [{ afresh: true, explicitLinks: true }, false], [{}, true]];
 
 /** What a paste made of the note, and where writing goes on in it: at the end of what came in, or with its last block selected. */
 export type Pasted = { patches: SourcePatch[]; text: string; projection: FluidProjection; selection: { anchor: number; head: number } };

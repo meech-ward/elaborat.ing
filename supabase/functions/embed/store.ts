@@ -40,6 +40,9 @@ export function postgresStore(sql: postgres.Sql): PassageStore {
     },
     async replace(file: FileRow, rows: PassageRow[], jobId: number) {
       await sql.begin(async (tx) => {
+        // Passage inserts need the project foreign key. Take its lock first,
+        // as save_files does, so neither waits on a row the other holds.
+        await tx`select id from public.projects where id = ${file.projectId} for key share`
         const [current] = await tx`select version::text as version from public.project_files where id = ${file.id} for share`
         if (current?.version === file.version) {
           await tx`delete from public.file_passages where file_id = ${file.id}`

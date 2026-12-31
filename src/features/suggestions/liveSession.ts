@@ -122,7 +122,20 @@ export class LiveReviewSession {
       if (sent) this.sent.set(item.id, sent)
     }
     const { base, suggestions, displaced } = this.local
-    this.show({ base, ...placeSuggestions(base, suggestions, [...displaced, ...mine.map(({ item }) => item)], base) })
+    // A pending local insertion still has a known position. Restore it
+    // only at that offset, with the original length and context on both sides.
+    const placed = [...suggestions]
+    const lost = [...displaced]
+    for (const { item, gap } of mine) {
+      const { before, after, ...words } = item
+      if (gap && !words.expected && base.length === gap.length && gap.at <= base.length &&
+        base.slice(Math.max(0, gap.at - before.length), gap.at) === before &&
+        base.slice(gap.at, gap.at + after.length) === after) {
+        this.waitingAt.set(item.id, gap.at)
+        placed.push({ ...words, from: gap.at, to: gap.at })
+      } else lost.push(item)
+    }
+    this.show({ base, ...placeSuggestions(base, placed.sort((a, b) => a.from - b.from), lost, base) })
     this.remember()
     this.later()
   }
@@ -153,8 +166,34 @@ export class LiveReviewSession {
     }
     for (const listener of this.listeners) listener(outside)
   }
-  /** Show another state of the review, changing only the text that differs. */
+  // Two neighbouring proposals cannot be stored together. If only the
+  // neighbour changed, a local insertion still has its original position.
+  private readonly waitingAt = new Map<string, number>()
   private show(next: Local) {
+    if (next.base !== this.local.base) this.waitingAt.clear()
+    else {
+      const previous = new Map(this.local.suggestions.map(item => [item.id, item]))
+      const waiting = new Set(next.displaced.map(item => item.id))
+      for (const id of this.waitingAt.keys()) if (!waiting.has(id)) this.waitingAt.delete(id)
+      for (const item of next.displaced) {
+        if (item.expected || this.seen.has(item.id)) continue
+        const earlier = previous.get(item.id)
+        const at = this.waitingAt.get(item.id) ?? (earlier && !earlier.expected ? earlier.from : undefined)
+        if (at === undefined) continue
+        if (next.suggestions.some(other => other.from <= at && at <= other.to)) {
+          this.waitingAt.set(item.id, at)
+          continue
+        }
+        this.waitingAt.delete(item.id)
+        const { before, after, ...words } = item
+        if (!next.base.slice(0, at).endsWith(before) || !next.base.startsWith(after, at)) continue
+        next = {
+          ...next,
+          displaced: next.displaced.filter(other => other !== item),
+          suggestions: [...next.suggestions, { ...words, from: at, to: at }].sort((a, b) => a.from - b.from),
+        }
+      }
+    }
     const before = this.buffer.snapshot(),
       changes = textChanges(before.text, proposedSource(next))
     this.local = next
@@ -249,8 +288,10 @@ export class LiveReviewSession {
       choices: this.choices,
       suggestions: difference(this.seen, items(this.local)).written.map((item) => {
         const stored = this.seen.get(item.id)
+        const at = "from" in item && item.from === item.to ? item.from : this.waitingAt.get(item.id)
         return {
           item: "before" in item ? item : withoutPlace(this.local.base, item),
+          gap: at === undefined ? undefined : { at, length: this.local.base.length },
           stored: stored && words(stored),
           sent: this.sent.get(item.id)?.map(words),
           holds: this.holds.get(item.id),
@@ -344,18 +385,19 @@ export class LiveReviewSession {
       // From here on everything is worked out from one state of `local`, without waiting in between.
       const text = this.source.text(),
         went = this.goesOn(decided).length > 0
-      const { seen, local, holds } = settle(
+      const { seen, local, holds, continuedIds } = settle(
         this.seen,
         this.local,
         stored,
         this.sent,
         new Map(decided.map((one) => [one.id, one])),
         this.holds,
+        text,
         (item, accepted) => acceptedForm(item, this.local.base, accepted, text),
       )
       this.seen = seen
       this.holds = holds
-      this.show(went ? { base: text, ...placeSuggestions(local.base, local.suggestions, local.displaced, text) } : local)
+      this.show(went ? { base: text, ...placeSuggestions(local.base, local.suggestions, local.displaced, text, continuedIds) } : local)
       if (!open && !this.unstored().length) return this.install(null, items(this.local), [])
       // They are typing, and nothing sent before is without an answer: theirs stays on top of what is stored.
       if (looking && this.timers.keep !== null && !this.failures && !this.sent.size) return this.install(open, this.seen, this.stillWaiting())

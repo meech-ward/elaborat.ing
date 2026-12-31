@@ -217,3 +217,10 @@ test('common aliases and case variants use their canonical grammar', () => {
     for (const alias of aliases) expect(highlightCode(code, alias)).toBe(expected);
   }
 });
+
+test('highlighted lines retain their offsets before notation comments disappear', () => {
+  const source = 'const a = 1 // [!code highlight]\n// [!code focus]\nconst b = 2';
+  const html = highlightCode(source, 'js')!;
+  expect(html).not.toContain('[!code');
+  expect(html).toContain('data-source-offset="' + source.indexOf('const b') + '"');
+});

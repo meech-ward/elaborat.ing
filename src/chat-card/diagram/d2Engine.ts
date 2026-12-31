@@ -26,7 +26,9 @@ declare const CARD_D2_ENGINE: readonly string[]
 /** Avoid starting a worker for every embed when the host blocks the scripts. */
 const RETRY_MS = 10_000
 /** A stalled worker must eventually release its memory and any held lock. */
+const START_TIMEOUT_MS = 120_000
 const COMPILE_TIMEOUT_MS = 30_000
+export const START_TIMEOUT = "The diagram engine took too long to load in this card."
 export const LAYOUT_TIMEOUT = "The diagram took too long to lay out in this card."
 const ENGINE_LOCK = "elaborat.ing/chat-card/d2"
 /** The worker's own script, which imports the engine's: one blob: URL, for each time the worker starts. */
@@ -72,7 +74,12 @@ export class D2 {
     let timer: number | undefined
     try {
       const deadline = new Promise<never>((_, reject) => {
-        timer = window.setTimeout(() => reject(new Error(LAYOUT_TIMEOUT)), COMPILE_TIMEOUT_MS)
+        timer = window.setTimeout(() => reject(new Error(START_TIMEOUT)), START_TIMEOUT_MS)
+        worker.addEventListener("message", ({ data }) => {
+          if (data?.type !== "d2-ready") return
+          window.clearTimeout(timer)
+          timer = window.setTimeout(() => reject(new Error(LAYOUT_TIMEOUT)), COMPILE_TIMEOUT_MS)
+        }, { once: true })
       })
       return await Promise.race([new D2EngineClient(worker, {}).compile(request), deadline])
     } finally {

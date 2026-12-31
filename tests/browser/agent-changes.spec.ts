@@ -202,3 +202,25 @@ test.describe("on a phone", () => {
     await expect(view(page)).toBeHidden()
   })
 })
+
+test("reopening a failed panel does not ask to reload the page without another retry", async ({ page, appErrors }) => {
+  appErrors.expect("Agent changes could not load.")
+  await page.route("**/assets/AgentChangesView-*.js", route => route.abort())
+  await openProject(page)
+  let attempts = 0
+  await page.route(APP_URL, async route => {
+    if (route.request().method() !== "HEAD") return route.fallback()
+    attempts++
+    await route.abort()
+  })
+  const open = page.getByRole("button", { name: /^Agent changes/ })
+  await open.click()
+  await view(page).getByRole("button", { name: "Try again" }).click()
+  await expect.poll(() => attempts).toBe(1)
+  await view(page).getByRole("button", { name: "Close agent changes" }).click()
+  await expect(view(page)).toHaveCount(0)
+  await open.click()
+  await expect(view(page).getByText("Agent changes could not load.")).toBeVisible()
+  await page.waitForTimeout(350)
+  expect(attempts).toBe(1)
+})

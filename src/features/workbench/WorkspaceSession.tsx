@@ -44,7 +44,7 @@ import type { ConflictChoice, ConflictResolution } from "@/features/project-stor
 import { settleChoice } from "./conflictChoice";
 import type { DocumentConflict } from "./conflictWords";
 import { ConflictBanner } from "./ConflictBanner";
-import { newestWorkspace, type WorkspaceStore } from "./workspaceStore";
+import { newestWorkspace, type WorkspaceFileRef, type WorkspaceStore } from "./workspaceStore";
 import { createDocumentStore, type StoreState } from "@/lib/documentStore";
 import { formatForFilename, saveSourceText } from "@/lib/fileAdapter";
 import { diagnoseSource } from "@/lib/sourceDiagnostics";
@@ -161,7 +161,7 @@ export function WorkspaceSession({
   onOperationSession,
   blocked = false,
   navigation,
-  savedRevision,
+  savedFile,
   server = null,
   syncConflict = null,
   onResolveConflict,
@@ -194,8 +194,8 @@ export function WorkspaceSession({
   onOperationSession?: (path: string, session: OperationSession | null) => void;
   blocked?: boolean;
   navigation?: ReactNode;
-  /** The saved copy's revision in the latest file list; a change made elsewhere shows up here. */
-  savedRevision?: string | null;
+  /** A fresh listing retries a failed read even if the saved revision is unchanged. */
+  savedFile?: WorkspaceFileRef;
   /** The server's id and version for the file (comments hang off the id), or null before it is on the server. */
   server?: { id: string; version: number } | null;
   /** What this file met on the server, when its sync stopped for a choice. */
@@ -217,6 +217,7 @@ export function WorkspaceSession({
   /** Intentional source replacement, independent of which views are open. */
   replacementEpoch?: number;
 }) {
+  const savedRevision = savedFile?.revision;
   const conflicted = syncConflict !== null;
   const note = kindForPath(initial.path) === "note";
   // A note opened to follow an agent starts empty (TabFile.arriving), and
@@ -301,8 +302,8 @@ export function WorkspaceSession({
   // Review data reads remain scoped to the active note below.
   const [reviewRequested, setReviewRequested] = useState(active && supportsReview);
   if (active && supportsReview && !reviewRequested) setReviewRequested(true);
-  const sessionCode = useModule(reviewSessions, reviewRequested && supportsReview);
-  const remoteCode = useModule(reviewRemotes, reviewRequested && supportsReview && Boolean(client.sharedReviews));
+  const sessionCode = useModule(reviewSessions, reviewRequested && supportsReview, active);
+  const remoteCode = useModule(reviewRemotes, reviewRequested && supportsReview && Boolean(client.sharedReviews), active);
   const sessionModule = sessionCode.module, remoteModule = remoteCode.module;
   const reviewLoadError = active && supportsReview && (sessionCode.error || (client.sharedReviews && remoteCode.error));
   useEffect(() => {
@@ -316,16 +317,19 @@ export function WorkspaceSession({
     }
     setLocalReview(current => {
       if (current?.scope === client.persistenceKey && current.path === initial.path && current.fileKey === localFileId && current.snapshot().review) return current;
-      return new sessionModule.LocalReviewSession(client.persistenceKey, localFileId, initial.path, formatForFilename(initial.path), remote);
+      return new sessionModule.LocalReviewSession(client.persistenceKey, localFileId, initial.path, formatForFilename(initial.path), remote,
+        () => store.snapshot().dirty || renderedPendingRef.current);
     });
-  }, [supportsReview, sessionModule, remoteModule, client, initial.path, localFileId, reviewServerId, reviewServerVersion, isLive]);
+  }, [supportsReview, sessionModule, remoteModule, client, initial.path, localFileId, reviewServerId, reviewServerVersion, isLive, store]);
   useEffect(() => () => ordinaryReview?.dispose(), [ordinaryReview]);
+  const deferSharedReview = Boolean(client.sharedReviews && snapshot.dirty && !review);
   useEffect(() => {
     if (!active || !loadedReview || kindForPath(initial.path) !== "note") return;
     if (!client.sharedReviews) {
       if (!projectReadOnly) void loadedReview.restore();
       return;
     }
+    if (deferSharedReview) return;
     // A review read belongs to the visible note. WebKit can refuse a new
     // cross-origin fetch after navigation begins, even while auth is resolving.
     let reads = new AbortController();
@@ -370,7 +374,7 @@ export function WorkspaceSession({
       window.removeEventListener("online", reload);
       window.removeEventListener("focus", resume);
     };
-  }, [active, client, initial.path, loadedReview, projectReadOnly]);
+  }, [active, client, initial.path, loadedReview, projectReadOnly, deferSharedReview]);
   // Split is desktop only: at compact widths a stored Split shows Rendered.
   const compact = useCompactWorkbench();
   const [mode, setMode] = useState<Mode>(() => {
@@ -397,6 +401,7 @@ export function WorkspaceSession({
   // view switch, Save, Export, Format) and it shows at once (lib/settledError.ts).
   const { typing, typed, settle } = useTyping();
   const [patchError, setPatchError] = useState<string | null>(null);
+  const [commentProblem, setCommentProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [draftFailure, setDraftFailure] = useState<string | null>(null);
   /** What a live note says above its text until it is put away. */
@@ -772,7 +777,7 @@ export function WorkspaceSession({
   // (below; in a chat's panel, while the note is not on screen). As a draft
   // it would undo that newer copy.
   const notAnEdit = useCallback(
-    (dirty: boolean) => openFile.baseRevision === ARRIVING_REVISION || isStaleCleanDraft(dirty, openFile.baseRevision, savedRevision),
+    (dirty: boolean) => isStaleCleanDraft(dirty, openFile.baseRevision, savedRevision),
     [openFile.baseRevision, savedRevision],
   );
   useEffect(() => { if (!told) editedAt.current = performance.now(); }, [snapshot.text, told]);
@@ -998,6 +1003,7 @@ export function WorkspaceSession({
     setRenderError(null);
     setSourceError(null);
     setPatchError(null);
+    setCommentProblem(null);
     setNotice(null);
     setReviewTransferError(null);
   }, []);
@@ -1335,6 +1341,7 @@ export function WorkspaceSession({
     if (proposal && liveReview) {
       const place = liveReview.inNote(request.kind === "text" ? request : { from: request.offset, to: request.offset }, source);
       if (!place) {
+        setCommentProblem(null);
         setFact("Some of this text is only a suggestion, so a comment cannot stay with it yet. Select words that are in the note, or comment once the suggestion is accepted.");
         return;
       }
@@ -1342,8 +1349,8 @@ export function WorkspaceSession({
       asked = request.kind === "text" ? { ...request, from: place.from, to: place.to } : { ...request, offset: place.from };
     }
     const problem = comment(asked, text);
-    if (problem) setNotice(problem);
-    else if (liveShown?.draft && asked.kind === "text") {
+    setCommentProblem(problem);
+    if (!problem && liveShown?.draft && asked.kind === "text") {
       const words = text.slice(asked.from, asked.to).trim();
       void client.read(initial.path).then(({ savedContent }) => {
         if (!savedContent?.includes(words)) setFact(QUOTED);
@@ -1443,7 +1450,7 @@ export function WorkspaceSession({
     }
   }, [blocked, canPropose, commenter, conflicted, isNote, liveReview, loadedReview, openFile, resetEditorMessages, store]);
 
-  const importSuggestions = useCallback(async (file: File) => {
+  const importSuggestions = useCallback(async (file: File, onSaved?: () => void) => {
     if (liveReview) {
       if (!isNote || readOnly) return;
       setReviewTransferError(null);
@@ -1452,6 +1459,7 @@ export function WorkspaceSession({
         const { MAX_REVIEW_BUNDLE_BYTES, parseReviewBundle } = await import("../suggestions/portable");
         if (file.size > MAX_REVIEW_BUNDLE_BYTES) throw new Error("The review bundle is larger than 4 MiB.");
         await liveReview.open.bring(parseReviewBundle(await file.text()), initial.path);
+        onSaved?.();
         setNotice("Suggestions imported and saved to the project. The note has not changed.");
         return true;
       } catch (error) {
@@ -1487,8 +1495,8 @@ export function WorkspaceSession({
         throw new Error("The saved file changed or moved. Reopen it before importing these suggestions.");
       }
       setImageRequest(null);
-      await localReview.importBundle(bundle, current.content, current.revision);
       resetEditorMessages();
+      await localReview.importBundle(bundle, current.content, current.revision, onSaved);
       setNotice(client.sharedReviews ? "Suggestions imported and saved to the project. The saved file has not changed." : "Suggestions imported and kept in this browser. The saved file has not changed.");
       return true;
     } catch (error) {
@@ -1502,11 +1510,14 @@ export function WorkspaceSession({
     if (!transferred || !localFileId) return;
     const filename = transferred.path.split("/").pop()!.replace(/\.mdx?$/i, ".review.json");
     let text: string;
+    let finish: typeof import("../suggestions/transfer").finishTransferredReview;
     // The note does not go live meanwhile: that would close the review they go into.
     pendingOperation.current++;
     try {
       const {serializeReviewBundle} = await import("../suggestions/portable");
       text = serializeReviewBundle(transferred.path, transferred.draft);
+      if (!restore) { downloadText(text, filename, "application/json"); return; }
+      finish = (await import("../suggestions/transfer")).finishTransferredReview;
     } catch (error) {
       setReviewTransferError(error instanceof Error ? error.message : String(error));
       return;
@@ -1514,11 +1525,12 @@ export function WorkspaceSession({
       pendingOperation.current--;
     }
     try {
-      if (!restore) { downloadText(text, filename, "application/json"); return; }
-      if (!await importSuggestions(new File([text], filename, {type:"application/json"}))) return;
-      const {finishTransferredReview} = await import("../suggestions/transfer");
-      await finishTransferredReview(client.persistenceKey, localFileId, transferred.draft.token);
-      setTransfer(null);
+      await importSuggestions(new File([text], filename, {type:"application/json"}), () => {
+        void finish(transferred.scope, transferred.fileId, transferred.draft.token).then(() => {
+          setTransfer(current => current?.draft.token === transferred.draft.token ? null : current);
+          setReviewTransferError(null);
+        }).catch(error => setReviewTransferError(error instanceof Error ? error.message : String(error)));
+      });
     } catch (error) { setReviewTransferError(error instanceof Error ? error.message : String(error)); }
   };
 
@@ -1989,9 +2001,12 @@ export function WorkspaceSession({
       return;
     }
     if (savedRevision === openFile.baseRevision || openFile.save.stage === "saving" || savingRef.current) return;
-    // The version they are asked about, or work on beside. Without changes of theirs there is nothing to keep beside it.
-    const asked = openFile.save.stage === "conflict" ? openFile.save : openFile.serverChanged?.aside && !snapshot.dirty ? null : openFile.serverChanged;
-    if (asked?.currentRevision === savedRevision || checkingSaved.current) return;
+    // The version they are asked about, or work on beside. A refused save waits for their choice. Otherwise,
+    // undoing the last edit releases the waiting version: there is nothing of theirs left to keep beside it.
+    // Taking it also clears the draft without writing the stale clean text over that save.
+    const refused = openFile.save.stage === "conflict" ? openFile.save : null;
+    const asked = refused ?? openFile.serverChanged;
+    if (checkingSaved.current || (asked?.currentRevision === savedRevision && (refused || snapshot.dirty || renderedPendingRef.current))) return;
     const path = openFile.path;
     const identity = store.snapshot().docId;
     checkingSaved.current = true;
@@ -2022,7 +2037,7 @@ export function WorkspaceSession({
       .finally(() => {
         checkingSaved.current = false;
       });
-  }, [binding, client, holdBack, initial.path, openFile, savedRevision, snapshot.dirty, store]);
+  }, [binding, client, holdBack, initial.path, openFile, savedFile, savedRevision, snapshot.dirty, store]);
 
   // Keep theirs and Keep both leave this device's version, unsaved edits
   // included, in the copy, so the editor then shows the version taken.
@@ -2280,7 +2295,9 @@ export function WorkspaceSession({
         navigation={navigation}
         view={isNote ? { value: view, views, names: "note", label: "Editor mode", onChange: switchMode, preload: preloadViews } : undefined}
         save={!readOnly && !review && overallDirty && !savesItself ? { disabled: headerSaveDisabled, onSave: save } : null}
-        actions={fileActions}
+        actions={embedded && savedRevision != null && !openFile.serverChanged && notAnEdit(snapshot.dirty)
+          ? fileActions.map(action => ({ ...action, disabled: true }))
+          : fileActions}
         live={liveHeader}
         status={liveShown && !projectReadOnly ? liveStatus(liveShown) : readOnly ? (commenter ? undefined : "View only") : draftFailure || saveFailure ? "Not saved" : conflicted || conflict || openFile.serverChanged ? "Conflict" : openFile.save.stage === "saving" ? "Saving" : undefined}
       />
@@ -2347,6 +2364,15 @@ export function WorkspaceSession({
       {inSource && isNote && shownSourceError && !shownRenderError && (
         <Banner tone="danger" className="mt-2">
           Source check: {shownSourceError} Source is unchanged and remains editable.
+        </Banner>
+      )}
+      {commentProblem && (
+        <Banner
+          role="alert"
+          className="mt-2"
+          action={<BannerAction onClick={() => setCommentProblem(null)}>Dismiss</BannerAction>}
+        >
+          {commentProblem}
         </Banner>
       )}
       {patchError && (

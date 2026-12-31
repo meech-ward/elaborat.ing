@@ -750,7 +750,7 @@ export function CommentDraft({
       <CommentAnchorLine anchor={anchor} size={size} />
       <CommentComposer
         label="New comment"
-        defaultValue={initialDraft}
+        initialDraft={initialDraft}
         position={draftPosition}
         onValueChange={onDraftChange}
         onSubmit={(body) => onSubmit(body, { askAgent: offerAskAgent && askAgent })}

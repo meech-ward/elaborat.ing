@@ -77,3 +77,19 @@ test('a letter right after formatted text in a table cell leaves the formatting 
     expect(next).toBe(`| ${written} |\n| - |\n`);
   }
 });
+
+test('a second edit after emphasis in a table cell keeps the leading character escaped', async () => {
+  for (const marked of ['_red_', '**what!**']) {
+    const source = `| ${marked}&#98; |
+| - |
+`;
+    const { leaves } = await instrumentMdxSource(source);
+    const leaf = leaves.find(entry => entry.expected === '&#98;')!;
+    expect(encodeTextLeaf(leaf, 'blue', 'mdx')).toBe('&#98;lue');
+  }
+});
+
+test('typing a shortcut in a table cannot consume the previous word or a path separator', () => {
+  expect(encodeTextLeaf({expected: '', tight: true}, 'blue **new**', 'mdx', 'table')).toBe('&#98;lue **new**');
+  expect(encodeTextLeaf({expected: ''}, 'C:\\work\\folder **red**', 'mdx', 'table')).toBe('C:\\\\work\\\\folder **red**');
+});

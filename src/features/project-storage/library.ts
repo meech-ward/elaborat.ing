@@ -1,8 +1,9 @@
 import { personName } from "@/features/auth/accountName"
-import type { ProjectDatabase } from "./database"
-import { isDirty, type LocalFile, type LocalProject, type Role } from "./model"
+import { importAgain } from "@/lib/moduleLoader"
+import type { ProjectDatabase, StorageTransaction } from "./database"
+import type { LeavingFrom } from "./leave"
+import { hasUnsyncedWork, isDirty, type LocalFile, type LocalProject, type Role } from "./model"
 import { deletedNotes, forgetLiveText, letTextArrive, newestOf, wholeTexts } from "./openText"
-import { unsentHere } from "../suggestions/unsentHere"
 import { RemoteError, type MemberRole, type ProjectRemote, type RemoteInvitation, type RemoteProject } from "./remote"
 import { ProjectSync, type SyncOutcome } from "./sync"
 
@@ -75,8 +76,13 @@ export type LibraryState = {
 type FileObservation = { metadata: string; saved: Array<string | null> }
 type FileSubscription = { listeners: Set<() => void>; observed: FileObservation | null }
 
-/** Files with changes the server does not have: saved but not synced, unsaved edits, or a conflict. */
-const waiting = (files: LocalFile[]) => files.filter((file) => isDirty(file) || file.draft !== null || file.conflict !== null)
+const waiting = (files: LocalFile[]) => files.filter(hasUnsyncedWork)
+
+/** Few people leave a project, so what that takes loads when it is asked for. */
+const loadLeaving = importAgain(() => import("./leave"))
+const leaving = () => loadLeaving().catch(() => {
+  throw new Error("Not left: part of the app could not load. Check your connection and try again.")
+})
 
 /** A remote for a device with no connection to the server: every call is "offline". */
 export const offlineRemote: ProjectRemote = new Proxy({} as ProjectRemote, {
@@ -189,10 +195,11 @@ export class ProjectLibrary {
       // Revision zero can also be a completely prepared empty project.
       if (!project.partial || project.revision > 0) this.preparedProjects.add(project.id)
       const subscription = this.fileSubscriptions.get(project.id)
-      const { files, folders, cached } = await this.db.transaction(this.partition, "readonly", async tx => {
+      const { files, folders, cached, observedProject } = await this.db.transaction(this.partition, "readonly", async tx => {
         const files = await tx.listFiles(project.id)
         return {
           files,
+          observedProject: subscription ? await tx.getProject(project.id) : undefined,
           folders: subscription ? await tx.listFolders(project.id) : [],
           // Blob handles expose size/type without reading or decoding bytes.
           // Plain-text projects do not visit the image cache for observations.
@@ -203,6 +210,9 @@ export class ProjectLibrary {
         subscription,
         observed: {
           metadata: JSON.stringify({
+            // A saved or closed review advances the project without writing a file.
+            // Use the revision delivered with the file list, even if images are still loading.
+            revision: observedProject?.partial?.metadata ? observedProject.partial.revision : observedProject?.revision,
             files: files.map(file => [file.localId, file.path, file.kind, file.asset, file.base?.id, file.base?.path, file.base?.version,
               isDirty(file), Boolean(file.draft), file.draft?.asset, file.conflict?.pathTaken, file.conflict?.current?.id, file.conflict?.current?.version]),
             folders: folders.filter(folder => folder.local).map(folder => folder.path),
@@ -293,8 +303,8 @@ export class ProjectLibrary {
   }
 
   /** Take a project from this device, with what its live notes keep here. */
-  private async forget(projectId: string): Promise<void> {
-    await this.sync.forget(projectId)
+  private async forget(projectId: string, beforeDelete?: (tx: StorageTransaction) => Promise<void>): Promise<void> {
+    await this.sync.forget(projectId, beforeDelete)
     await forgetLiveText(this.partition, projectId)
   }
 
@@ -362,7 +372,9 @@ export class ProjectLibrary {
 
   /** A new project on this device; it reaches the server on the next sync. */
   async create(title: string): Promise<string> {
-    const project = await this.sync.createProject(title.trim() || "Untitled project")
+    const name = title.trim() || "Untitled project"
+    if ([...name].length > 160) throw new Error("Use a title with up to 160 characters.")
+    const project = await this.sync.createProject(name)
     await this.load()
     return project.id
   }
@@ -395,7 +407,8 @@ export class ProjectLibrary {
       } catch (error) {
         if (!(error instanceof RemoteError) || error.kind !== "network") throw error
         this.set({ offline: true })
-        return local.project !== null
+        if (local.project) return true
+        throw new RemoteError("network", "Could not check for this project. Check your connection and try again.")
       }
       signal?.throwIfAborted()
       entry = this.catalog.find(candidate => candidate.id === projectId)
@@ -485,25 +498,9 @@ export class ProjectLibrary {
     await this.load()
   }
 
-  /**
-   * Why leaving a project now would lose work on this device, or null: files
-   * with changes the server does not have (saved but not synced, unsaved
-   * edits, or a conflict), named, a new title still to send, or suggestions
-   * on a live note that were not sent.
-   */
+  /** Why leaving a project now would lose work on this device, or null (`leave.ts`). */
   async leaveProblem(projectId: string): Promise<string | null> {
-    await letTextArrive(JSON.stringify([this.partition, projectId]))
-    const [project, files] = await this.db.transaction(this.partition, "readonly", async (tx) => [await tx.getProject(projectId), await tx.listFiles(projectId)] as const)
-    if (!project) return null
-    const paths = (await this.unsent(project, files)).map((file) => file.path)
-    const title = project.pendingTitle ?? project.title
-    if (paths.length === 0 && project.pendingTitle === null) {
-      const suggested = files.flatMap((file) => (file.base && unsentHere(JSON.stringify([this.partition, projectId]), file.base.id) ? [file.path] : []))
-      if (!suggested.length) return null
-      return `Not left: ${title} has suggestions on this device that were not sent (${suggested.join(", ")}). Open ${suggested.length === 1 ? "that note" : "those notes"} while you are online first, so nothing is lost.`
-    }
-    const what = paths.length > 0 ? paths.join(", ") : "its new title"
-    return `Not left: ${title} has changes on this device that have not synced (${what}). Sync them first, so nothing is lost.`
+    return (await leaving()).leaveProblem(this.leavingFrom, projectId)
   }
 
   /**
@@ -512,17 +509,19 @@ export class ProjectLibrary {
    * while this device holds changes to it that have not synced.
    */
   async leave(projectId: string): Promise<void> {
-    const problem = await this.leaveProblem(projectId)
-    if (problem) throw new Error(problem)
-    try {
-      await this.remote.leaveProject(projectId)
-    } catch (error) {
-      if (error instanceof RemoteError && error.kind === "network") throw new Error("Leaving a project needs a connection. Try again when you are online.")
-      throw error
-    }
+    await (await leaving()).leaveProject(this.leavingFrom, projectId)
     this.put(projectId, null)
-    await this.forget(projectId)
     await this.load()
+  }
+
+  private get leavingFrom(): LeavingFrom {
+    return {
+      db: this.db,
+      partition: this.partition,
+      remote: this.remote,
+      owns: (projectId) => this.catalog.some((entry) => entry.id === projectId && entry.role === "owner"),
+      forget: (projectId, beforeDelete) => this.forget(projectId, beforeDelete),
+    }
   }
 
   /**

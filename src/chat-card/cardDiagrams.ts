@@ -4,8 +4,8 @@
  * source changed since (stale), for which the server sent what it is drawn
  * from (toolResult.ts `diagrams`). The diagram module, loaded from
  * elaborat.ing the first time (modules.ts), lays it out with the app's D2
- * engine and draws it (diagram/draw.ts). Until then its embed says it is
- * being laid out; one that cannot be drawn (the module or the engine does
+ * engine and draws it (diagram/draw.ts). Until then a previous drawing stays
+ * visible, or the embed says it is being laid out; one that cannot be drawn (the module or the engine does
  * not load, the host's policy does not allow the engine, or the source does
  * not compile) shows as the server sent it, and the model hears why on its
  * next turn (`onNotDrawn`).
@@ -15,6 +15,7 @@
  * starts again for a later diagram (diagram/d2Engine.ts).
  */
 import { useEffect, useMemo, useSyncExternalStore } from "react"
+import { NO_ANSWER, within } from "./cardDeferred"
 import type { Drawn, NotDrawn } from "./diagram/draw"
 import { loadModule, ModuleNotLoaded } from "./modules"
 import type { CardEmbed, CardFile, DiagramSource } from "./toolResult"
@@ -35,7 +36,7 @@ function toDraw(file: CardFile): Map<string, DiagramSource> {
 /** Whether `file` has a diagram the card draws itself. */
 export const hasDiagramsToDraw = (file: CardFile): boolean => toDraw(file).size > 0
 
-const keyOf = (path: string, { source, canvas, layout }: DiagramSource) => JSON.stringify([path, source, canvas ?? null, layout ?? null])
+const keyOf = (path: string, { source, canvas, layout, compressed, images }: DiagramSource) => JSON.stringify([path, source, canvas ?? null, layout ?? null, compressed, images])
 
 /** Each drawing started, and those that have settled: the SVG, or null where it could not be drawn. */
 const started = new Map<string, Promise<void>>()
@@ -58,10 +59,10 @@ export function onNotDrawn(tell: (path: string, text: string) => void): () => vo
 }
 
 /** Tells the model why the diagram at `path` could not be drawn. */
-function tellNotDrawn(path: string, sent: DiagramSource, { problem, message }: NotDrawn) {
+function tellNotDrawn(path: string, hasPicture: boolean, { problem, message }: NotDrawn) {
   console.warn(`${path} could not be drawn here.`, message)
   const card = `The elaborat.ing card could not draw the diagram ${path}`
-  const sees = sent.canvas === undefined ? "only a link to open it in elaborat.ing" : "it as it was drawn before its source changed"
+  const sees = !hasPicture ? "only a link to open it in elaborat.ing" : "it as it was drawn before its source changed"
   const note =
     problem === "source"
       ? `${card}: its D2 source has an error. Fix the source with update_and_show. D2 said: ${message}`
@@ -71,20 +72,31 @@ function tellNotDrawn(path: string, sent: DiagramSource, { problem, message }: N
   for (const tell of tellers) tell(path, note)
 }
 
-function draw(path: string, sent: DiagramSource): Promise<void> {
+function draw(path: string, sent: DiagramSource, hasPicture: boolean): Promise<void> {
   const key = keyOf(path, sent)
   let drawing = started.get(key)
   if (!drawing) {
-    drawing = loadModule("diagram")
-      .then((module) => module.drawDiagram(path, sent))
+    if (settled.has(key)) {
+      const next = new Map(settled)
+      next.delete(key)
+      settled = next
+      for (const listener of listeners) listener()
+    }
+    drawing = within(loadModule("diagram"), 30_000)
+      .then((module) => {
+        if (module === NO_ANSWER) return { problem: "timeout", message: "The diagram module took too long to load." } satisfies NotDrawn
+        return module.drawDiagram(path, sent)
+      })
       .catch((error: unknown): Drawn => ({
         problem: error instanceof ModuleNotLoaded ? "engine" : "drawing",
         message: error instanceof Error ? error.message : String(error),
       }))
       .then((drawn) => {
+        if ("problem" in drawn && drawn.problem === "timeout") started.delete(key)
         settled = new Map(settled).set(key, "svg" in drawn ? drawn.svg : null)
         for (const listener of listeners) listener()
-        if ("problem" in drawn) tellNotDrawn(path, sent, drawn)
+        if ("problem" in drawn) tellNotDrawn(path, hasPicture, drawn)
+        else for (const tell of tellers) tell(path, "")
       })
     started.set(key, drawing)
   }
@@ -93,7 +105,7 @@ function draw(path: string, sent: DiagramSource): Promise<void> {
 
 /** Draws the file's diagrams; resolves once each is drawn or could not be. */
 export function drawDiagrams(file: CardFile): Promise<void> {
-  return Promise.all([...toDraw(file)].map(([path, sent]) => draw(path, sent))).then(() => {})
+  return Promise.all([...toDraw(file)].map(([path, sent]) => draw(path, sent, !!file.svgs[path]))).then(() => {})
 }
 
 /**
@@ -101,7 +113,7 @@ export function drawDiagrams(file: CardFile): Promise<void> {
  * is, as being laid out until then, and as the server sent it where it
  * could not be drawn. The same file when it has none.
  */
-function withDrawings(file: CardFile, drawings: ReadonlyMap<string, string | null>): CardFile {
+export function withDrawings(file: CardFile, drawings: ReadonlyMap<string, string | null>): CardFile {
   const wanted = toDraw(file)
   if (wanted.size === 0) return file
   const svgs = { ...file.svgs }
@@ -109,8 +121,8 @@ function withDrawings(file: CardFile, drawings: ReadonlyMap<string, string | nul
     const sent = embed ? wanted.get(embed.path) : undefined
     if (!embed || !sent) return embed
     const svg = drawings.get(keyOf(embed.path, sent))
-    if (svg === undefined) return { ...embed, status: "drawing" }
-    if (svg === null) return embed
+    if (svg === undefined) return embed.status === "stale" && svgs[embed.path] ? embed : { ...embed, status: "drawing" }
+    if (svg === null) return svgs[embed.path] ? embed : { ...embed, status: "not_drawn" }
     svgs[embed.path] = svg
     return { ...embed, status: "drawn" }
   })

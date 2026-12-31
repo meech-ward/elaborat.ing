@@ -36,6 +36,11 @@ describe("the text of a copy", () => {
     expect(await copy("One\n\nTwo words", "mdx", 6, 9)).toBe("Two");
   });
 
+  test("a different link around code separates two links to the same file", async () => {
+    const note = "[left](a.md)[`middle`](b.md)[right](a.md)\n\nNext";
+    expect(await copy(note)).toBe(note);
+  });
+
   test("a picture among words is its Markdown", async () => {
     expect(await copy("See ![a cat](images/cat.png) here")).toBe("See ![a cat](images/cat.png) here");
   });
@@ -58,6 +63,11 @@ describe("the text of a copy", () => {
   test("an address is not written as a link of itself", async () => {
     const note = "See https://example.com/a_b and me@example.com.\n\n[www.example.com](https://example.com)";
     expect(await copy(note)).toBe(note);
+  });
+
+  test("a URL immediately followed by linked code keeps a separate destination", async () => {
+    const note = "[https://example.com](https://example.com)[`file`](doc.md)\n\nNext";
+    for (const format of ["md", "mdx"] as const) expect(await copy(note, format)).toBe(note);
   });
 
   test("in MDX a paragraph can start with import", async () => {
