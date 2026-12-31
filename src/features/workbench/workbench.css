@@ -375,10 +375,27 @@ html[data-native-chrome="1"] .wb-app[data-compact="true"][data-focus="true"],
 
 /* Float the phone header over the scrolling document. Its initial clearance
    lives inside the document, so hiding the bar never resizes the reader. */
-.wb-app[data-phone] .wb-session:is([data-reading], :has(.wb-source-stage:not([hidden]) .touch-source)) { padding-top: 0; }
-.wb-app[data-phone] .wb-session .cm-scroller { scroll-padding-top: 68px; }
+.wb-app[data-phone] { --bar-room: 64px; }
+.wb-app[data-phone][data-focus="true"] { --bar-room: calc(64px + env(safe-area-inset-top)); }
+.wb-app[data-phone] .wb-session { --text-top: 68px; }
+.wb-app[data-phone] .wb-session:where([data-reading], :has(.wb-source-stage:not([hidden]) .touch-source)) { padding-top: 0; }
+.wb-app[data-phone] .wb-session .cm-scroller { scroll-padding-top: var(--text-top); }
 /* The editor moves the line numbers down by the same amount itself. */
-.wb-app[data-phone] .wb-session .cm-content { padding-top: 68px; }
+.wb-app[data-phone] .wb-session .cm-content { padding-top: var(--text-top); }
+.wb-app[data-phone] .wb-session [data-live-notice] { top: var(--text-top); }
+.wb-app[data-phone] .wb-rendered-stage [data-slot="progress"] { position: absolute; top: calc(var(--text-top) - 4px); }
+/* What there is to say about the note comes before its text, so it stands
+   below the header, which then stays while the text scrolls. */
+.wb-app[data-phone] .wb-session:has(
+  > :is([role="alert"], [role="status"], .local-suggestions):not(.sr-only),
+  .wb-rendered-stage:not([hidden]) > [role="alert"],
+  .wb-rendered-stage:not([hidden]) > * > [role="alert"]
+) {
+  --text-top: 12px;
+  padding-top: var(--bar-room);
+}
+/* The full screen button is beside a notice of the project's. */
+.wb-app[data-phone] .wb-notice { margin-right: 64px; }
 .wb-app[data-phone] [data-slot="phone-header"] {
   padding: 10px 56px 10px 10px;
   gap: 4px;
@@ -408,7 +425,11 @@ html[data-native-chrome="1"] .wb-app[data-compact="true"][data-focus="true"],
 /* The canvas reads its visible rectangle from this element. Keep it
    measurable so entering Focus cannot move the scene or trigger Fit. */
 .wb-app[data-phone][data-focus="true"] [data-slot="canvas-controls"] { visibility: hidden; }
-.wb-app[data-reading-down] :is([data-slot="phone-header"], .wb-phone-focus),
+.wb-app[data-reading-down]:not(:has(
+  .wb-session-host:not([hidden]) > .wb-session > :is([role="alert"], [role="status"], .local-suggestions):not(.sr-only),
+  .wb-session-host:not([hidden]) .wb-rendered-stage:not([hidden]) > [role="alert"],
+  .wb-session-host:not([hidden]) .wb-rendered-stage:not([hidden]) > * > [role="alert"]
+)) :is([data-slot="phone-header"], .wb-phone-focus),
 .wb-app[data-phone][data-focus="true"] :is(
   [data-slot="canvas-comments"],
   .layer-ui__wrapper, [aria-label="Source tools"], [aria-label="Source tools"] + .shrink-0,

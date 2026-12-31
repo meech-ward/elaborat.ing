@@ -1173,9 +1173,9 @@ matters.
   crashed", Playwright's build 1243, on an M2 and an M4). The crash reports are all
   alike: a worker that has just started stops at an illegal instruction which is a
   valid one, in code the browser made itself. That looks like the browser's own
-  fault. It was seen while diagrams were compared or drawn in a note, and once with
-  an image. The same tests pass when they run again. Look again with the next
-  Playwright.
+  fault. It was seen while diagrams were compared or drawn in a note, with an image,
+  and as a note's Source opened. The same tests pass when they run again. Look again
+  with the next Playwright.
 - Three browser tests fail now and then, for reasons of their own. In
   `tests/browser/document-embeds.spec.ts`, "renaming an expanded child" can end
   with `renamed.md.md`: the name is filled in while the dialog still adds the

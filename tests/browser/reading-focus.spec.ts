@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
 import { APP_URL } from "./urls.ts"
+import { coveredNotice, showView } from "./views.ts"
 
 test.describe.configure({ timeout: 60_000 })
 
@@ -19,6 +20,7 @@ async function open(page: Page, path = "read.md", live?: boolean | "manual") {
   await signedIn(page)
   await page.goto(new URL(`projects/${id}/${path}`, APP_URL).href)
   await expect(button(page, "File actions").first()).toBeVisible({ timeout: 20_000 })
+  return { fake, id }
 }
 
 for (const width of [1280, 390]) test(`browser text size scales the note and headings at ${width}`, async ({ page }) => {
@@ -95,6 +97,77 @@ test.describe("compact reading", () => {
     await expect.poll(() => apart("# Reading", "1")).toBe(0)
     await scroller.evaluate(el => { el.scrollTop = 1500 })
     await expect.poll(() => apart("Line 30 of this long document.", "63")).toBe(0)
+  })
+
+  test("a notice about the note stands clear of the header, which stays with it", { tag: "@mobile-parity" }, async ({ page, appErrors }) => {
+    appErrors.expect("read.md was changed elsewhere while you were editing.")
+    const { fake, id } = await open(page, "read.md", false)
+    const heading = preview(page).getByRole("heading", { name: "Reading" })
+    await expect(heading).toBeVisible()
+    const top = async () => (await heading.boundingBox())!.y
+    const opened = await top()
+    await heading.tap()
+    await page.keyboard.type("Z")
+    await expect(heading).toContainText("Z")
+    await fake.agentChanges.save(person.id, id, "read.md", "# Theirs\n")
+    fake.signal(id, fake.server.projects.get(id)!.revision)
+    const keep = button(page, "Keep editing mine")
+    await expect(keep).toBeVisible()
+    for (const view of ["Source", "Rendered"]) {
+      await showView(page, view)
+      for (const viewport of [{ width: 844, height: 390 }, { width: 390, height: 844 }]) {
+        await page.setViewportSize(viewport)
+        await expect.poll(() => coveredNotice(page), `${view} at ${viewport.width}`).toBe(0)
+      }
+    }
+    await heading.evaluate(el => el.ownerDocument.defaultView!.scrollTo(0, 1100))
+    await expect.poll(top).toBeLessThan(0)
+    await expect(button(page, "File actions")).toBeVisible()
+    await button(page, "Full screen").click()
+    await expect(button(page, "Exit full screen")).toBeVisible()
+    await expect.poll(() => coveredNotice(page)).toBe(0)
+    await button(page, "Exit full screen").click()
+    await keep.click()
+    await expect(keep).toHaveCount(0)
+    await heading.evaluate(el => el.ownerDocument.defaultView!.scrollTo(0, 0))
+    await expect.poll(async () => Math.abs(await top() - opened)).toBeLessThan(2)
+  })
+
+  test("suggestions stand clear of the header", async ({ page }) => {
+    await open(page)
+    await expect(preview(page).getByRole("heading", { name: "Reading" })).toBeVisible()
+    await button(page, "File actions").click()
+    await page.getByRole("menuitem", { name: "Suggest changes" }).click()
+    await expect(page.locator(".local-suggestions")).toBeVisible()
+    for (const viewport of [{ width: 844, height: 390 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport)
+      await expect.poll(() => coveredNotice(page), `at ${viewport.width}`).toBe(0)
+    }
+  })
+
+  test("what the rendered view says itself stands clear of the header", async ({ page, appErrors }) => {
+    appErrors.expect("Invalid or reserved component import name")
+    const fake = await fakeSupabase(page)
+    const id = crypto.randomUUID()
+    const remote = fake.server.remote(person.id)
+    await remote.createProject(id, "Components")
+    await remote.saveFiles(id, crypto.randomUUID(), [
+      { op: "put", path: "ui/card.mdx", content: "export const Card = ({ title }) => <h3>{title}</h3>\n" },
+      { op: "put", path: "a.mdx", content: 'import { Card } from "workspace:ui/card.mdx"\n\n# Plan\n\n<Card title="Launch" />\n' },
+    ])
+    let load = () => {}
+    const held = new Promise<void>(resolve => { load = resolve })
+    await page.route(/\/assets\/RenderedEditor-[\w-]+\.js$/, route => held.then(() => route.continue()).catch(() => {}))
+    await signedIn(page)
+    await page.goto(new URL(`projects/${id}/a.mdx`, APP_URL).href)
+    // First that it is loading, just below the header, then its error.
+    const loading = page.getByRole("progressbar", { name: "Loading the rendered note" })
+    await expect(loading).toBeVisible({ timeout: 20_000 })
+    const header = page.locator('[data-slot="phone-header"]:visible')
+    await expect.poll(async () => Math.round((await loading.boundingBox())!.y - (await header.boundingBox())!.height)).toBeGreaterThanOrEqual(0)
+    load()
+    await expect(page.getByRole("alert").filter({ hasText: "Invalid or reserved component import name" })).toBeVisible()
+    await expect.poll(() => coveredNotice(page)).toBe(0)
   })
 
   test("Back exits full screen before leaving the project", async ({ page }) => {
