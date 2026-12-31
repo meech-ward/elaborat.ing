@@ -28,14 +28,14 @@
   white-space: nowrap;
   margin: 0;
 }
-.rv-desktop { display: contents; }
-.rv-desktop .rv-controls {
+.rv-browser { display: contents; }
+.rv-browser .rv-controls {
   position: absolute;
   z-index: 2;
   bottom: max(16px, env(safe-area-inset-bottom));
   left: 16px;
 }
-.rv-desktop .rv-control { min-width: 40px; height: 40px; flex-shrink: 0; }
+.rv-browser .rv-control { min-width: 40px; height: 40px; flex-shrink: 0; }
 
 .rv-dialog[data-slot="dialog-content"]:has(.rv-surface) {
   inset: 0;
@@ -66,7 +66,7 @@
   inset: var(--fold-top, 0px) var(--fold-right, 0px) var(--fold-bottom, 0px) var(--fold-left, 0px);
   display: flex;
 }
-.rv-mobile-header, .rv-footer {
+.rv-app-header, .rv-footer {
   position: absolute;
   z-index: 2;
   left: var(--control-left, 16px);
@@ -75,18 +75,18 @@
   justify-content: space-between;
   pointer-events: none;
 }
-.rv-mobile-header {
+.rv-app-header {
   top: 0;
   flex-direction: row-reverse;
   align-items: flex-start;
 }
-.rv-mobile-header > button {
+.rv-app-header > button {
   margin-top: var(--control-top-right, 16px);
   pointer-events: auto;
   background: var(--panel);
   border-radius: 50%;
 }
-.rv-mobile-header > button:last-child { margin-top: var(--control-top-left, 16px); }
+.rv-app-header > button:last-child { margin-top: var(--control-top-left, 16px); }
 /* Wrap the tools only when the actual pane can't fit both groups. The
    fullscreen button stays in the same corner when the tools disappear. */
 .rv-footer {
@@ -151,7 +151,7 @@
 .rv-hint {
   position: absolute;
   bottom: 28px;
-  right: calc(var(--control-right, 16px) + 64px);
+  right: 24px;
   color: var(--muted);
   background: var(--panel);
   padding: 4px 8px;
@@ -159,7 +159,13 @@
   font-size: 12px;
   pointer-events: none;
 }
+.rv-surface .rv-hint { right: calc(var(--control-right, 16px) + 64px); }
+@media (max-width: 640px) {
+  .rv-dialog[data-slot="dialog-content"] { inset: 0; width: 100dvw; height: 100dvh; border: 0; border-radius: 0; }
+  .rv-header { padding-top: env(safe-area-inset-top); flex-basis: calc(52px + env(safe-area-inset-top)); padding-left: 12px; }
+  .rv-browser .rv-controls { left: 50%; transform: translateX(-50%); }
+}
 @media (max-width: 800px) { .rv-hint { display: none; } }
 @media (prefers-reduced-motion: reduce) { .rv-dialog[data-slot="dialog-content"] { animation: none; transition: none; } }
-.rv-surface[data-focus="true"] :is(.rv-mobile-header, .rv-controls, .rv-hint) { display: none; }
+.rv-surface[data-focus="true"] :is(.rv-app-header, .rv-controls, .rv-hint) { display: none; }
 .rv-surface[data-focus="true"] .rv-viewport { outline: none; }

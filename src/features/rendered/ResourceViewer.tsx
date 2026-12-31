@@ -8,7 +8,7 @@
  */
 import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActionMenu, RoundIconButton } from "@/features/design-system";
-import { useWorkbenchGeometry } from "@/features/workbench/WorkbenchPresentation";
+import { useWorkbenchGeometry, useWorkbenchPresentation } from "@/features/workbench/WorkbenchPresentation";
 import { darkPicture } from "@/features/drawings/presentation.ts";
 import { useAppearance } from "../appearance";
 import { DialogClose, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -38,7 +38,7 @@ function pictureCentre(viewport: HTMLElement, image: HTMLElement) {
 
 export type DiagramEdit = { text: string; finish(content: string): Promise<string> }
 
-export function ResourceViewer(props: { mobile: boolean; path: string; svg: string; onClose: () => void; editDiagram?: () => Promise<DiagramEdit>; editing?(pending: boolean): void }): React.ReactNode {
+export function ResourceViewer(props: { path: string; svg: string; onClose: () => void; editDiagram?: () => Promise<DiagramEdit>; editing?(pending: boolean): void }): React.ReactNode {
   const { path, onClose, editDiagram } = props;
   const [draft, setDraft] = useState<DiagramEdit | null>(null)
   const [source, setSource] = useState("")
@@ -69,10 +69,8 @@ export function ResourceViewer(props: { mobile: boolean; path: string; svg: stri
       setProblem(error instanceof Error ? error.message : String(error))
     } finally { setBusy(false) }
   }
-  // A resize must leave an open diagram draft and its controls available.
-  const mobile = props.mobile || pending;
+  const { installed } = useWorkbenchPresentation();
   const [focus, setFocus] = useState(false);
-  if (!mobile && focus) setFocus(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const { style: geometryStyle } = useWorkbenchGeometry();
   const back = useEffectEvent(() => {
@@ -82,15 +80,16 @@ export function ResourceViewer(props: { mobile: boolean; path: string; svg: stri
     else onClose();
   });
   useEffect(() => {
+    if (!installed) return;
     window.addEventListener("elaborating:canvas-back:v1", back);
     return () => {
       window.removeEventListener("elaborating:canvas-back:v1", back);
       window.dispatchEvent(new CustomEvent("elaborating:canvas-overlay:v1", { detail: { open: false, focused: false } }));
     };
-  }, []);
+  }, [installed]);
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent("elaborating:canvas-overlay:v1", { detail: { open: true, focused: focus } }));
-  }, [focus]);
+    if (installed) window.dispatchEvent(new CustomEvent("elaborating:canvas-overlay:v1", { detail: { open: true, focused: focus } }));
+  }, [installed, focus]);
   const [choice, setChoice] = useState<ViewChoice>("fit");
   const [size, setSize] = useState({ width: 0, height: 0, aspect: 1 });
   const widthView = fitWidthView(size.width, size.height, size.aspect);
@@ -244,7 +243,7 @@ export function ResourceViewer(props: { mobile: boolean; path: string; svg: stri
   const kind = kindForPath(path);
   const percent = Math.round(view.scale * 100);
   return (
-    <div className={mobile ? "rv-surface" : "rv-desktop"} data-focus={focus} style={mobile ? geometryStyle : undefined}
+    <div className={installed ? "rv-surface" : "rv-browser"} data-focus={focus} style={installed ? geometryStyle : undefined}
       onKeyDownCapture={event => { if (event.key === "Escape" && focus) { event.preventDefault(); event.stopPropagation(); setFocus(false); } }}>
       {draft && <div className="rv-editor" onKeyDown={event => {
         if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); void edit() }
@@ -262,15 +261,15 @@ export function ResourceViewer(props: { mobile: boolean; path: string; svg: stri
         <p role="status">{problem || (busy ? "Rendering…" : "Done keeps a draft on this device.")}</p>
       </div>}
       {!draft && !focus && problem && <div className="rv-problem" role="alert">{problem}</div>}
-      <header className={mobile ? "rv-mobile-header" : "rv-header"} inert={Boolean(draft) || undefined}>
-      <DialogTitle className={mobile ? "sr-only" : "rv-title"} title={path}>
+      <header className={installed ? "rv-app-header" : "rv-header"} inert={Boolean(draft) || undefined}>
+      <DialogTitle className={installed ? "sr-only" : "rv-title"} title={path}>
         {kind}: {path}
       </DialogTitle>
       <DialogDescription className="sr-only">
-        {!mobile && "Read-only drawing. "}Drag or scroll to pan; pinch or Ctrl/Command-scroll to zoom.
+        {!installed && "Read-only drawing. "}Drag or scroll to pan; pinch or Ctrl/Command-scroll to zoom.
         Use plus/minus, arrow keys, 0 to fit, or W to fit width when the canvas is focused. Escape closes.
       </DialogDescription>
-      {mobile && <ActionMenu open={menuOpen} onOpenChange={setMenuOpen}
+      {installed && <ActionMenu open={menuOpen} onOpenChange={setMenuOpen}
         heading={<div>{path}<div className="font-normal">{editDiagram ? preview ? "Local draft" : "Diagram" : "Read only"}</div></div>}
         entries={[{ label: "Fit entire drawing", onSelect: fit }, { label: "Fit width", onSelect: () => setChoice("width") }]}
         trigger={<RoundIconButton label="Viewer actions"><MoreHorizontal /></RoundIconButton>} />}
@@ -300,17 +299,17 @@ export function ResourceViewer(props: { mobile: boolean; path: string; svg: stri
           }}
         />
       </div>
-      <div className={mobile ? "rv-footer" : "contents"} inert={Boolean(draft) || undefined}>
+      <div className={installed ? "rv-footer" : "contents"} inert={Boolean(draft) || undefined}>
         <div className="rv-controls" role="group" aria-label={`${kind} viewer controls`}>
-          {mobile && editDiagram && <Button variant="ghost" size="icon" className="rv-control" disabled={busy} aria-label="Edit diagram" onClick={edit}><Pencil /></Button>}
+          {installed && editDiagram && <Button variant="ghost" size="icon" className="rv-control" disabled={busy} aria-label="Edit diagram" onClick={edit}><Pencil /></Button>}
           <Button variant="ghost" size="icon" className="rv-control" onClick={() => zoom('out')} aria-label="Zoom out" title="Zoom out (−)"><Minus /></Button>
           <span className="rv-scale" role="status" aria-label={`Zoom ${percent} percent`} title="Zoom relative to Fit">{percent}%</span>
           <Button variant="ghost" size="icon" className="rv-control" onClick={() => zoom('in')} aria-label="Zoom in" title="Zoom in (+)"><Plus /></Button>
           <span className="rv-divider" aria-hidden="true" />
-          <Button variant="ghost" size={mobile ? "icon" : "default"} className="rv-control" onClick={fit} aria-label="Fit" title="Fit entire drawing (0)"><Maximize />{!mobile && "Fit"}</Button>
+          <Button variant="ghost" size={installed ? "icon" : "default"} className="rv-control" onClick={fit} aria-label="Fit" title="Fit entire drawing (0)"><Maximize />{!installed && "Fit"}</Button>
           <Button variant="ghost" size="icon" className="rv-control" onClick={() => setChoice("width")} aria-label="Fit width" title="Fit width (W)"><MoveHorizontal /></Button>
         </div>
-        {mobile && <RoundIconButton className="rv-focus" label={focus ? "Exit full screen" : "Full screen"} onClick={() => setFocus(value => !value)}>
+        {installed && <RoundIconButton className="rv-focus" label={focus ? "Exit full screen" : "Full screen"} onClick={() => setFocus(value => !value)}>
           {focus ? <Minimize2 /> : <Maximize2 />}
         </RoundIconButton>}
       </div>

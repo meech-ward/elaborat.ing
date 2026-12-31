@@ -261,9 +261,10 @@ test("a diagram taller than the canvas opens with all of it showing", async ({ p
   }).toBe(true)
 })
 
-test("the desktop drawing viewer shows its file name and Close at the top right", async ({ page }) => {
+for (const width of [1280, 820, 390]) test(`the browser drawing viewer shows its file name and Close at the top right at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 })
   await openFile(page, { "plan.excalidraw": drawing(600, 400), "note.mdx": '# Plan\n\n<Drawing src="plan.excalidraw" />\n' }, "note.mdx")
-  await page.getByRole("button", { name: "Rendered", exact: true }).click()
+  await showView(page, "Rendered")
   await page.frameLocator('iframe[title="Isolated document preview"]').getByRole("button", { name: "View drawing plan.excalidraw" }).click()
   const viewer = page.getByRole("dialog", { name: "Drawing: plan.excalidraw" })
   const title = viewer.getByRole("heading", { name: "Drawing: plan.excalidraw" })
@@ -276,6 +277,12 @@ test("the desktop drawing viewer shows its file name and Close at the top right"
   expect(label.y - bounds.y).toBeLessThan(56)
   expect(button.y - bounds.y).toBeLessThan(56)
   expect(bounds.x + bounds.width - button.x - button.width).toBeLessThan(24)
+  await expect(viewer.getByRole("button", { name: "Viewer actions" })).toHaveCount(0)
+  await expect(viewer.getByRole("button", { name: "Fit", exact: true })).toHaveText("Fit")
+  if (width === 390) {
+    const controls = (await viewer.getByRole("group", { name: "Drawing viewer controls" }).boundingBox())!
+    expect(Math.abs(controls.x + controls.width / 2 - width / 2)).toBeLessThan(2)
+  }
   await close.click()
   await expect(viewer).toBeHidden()
 })

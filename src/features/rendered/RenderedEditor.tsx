@@ -2885,7 +2885,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       >
           <DialogContent className="rv-dialog translate-x-0 translate-y-0" finalFocus={false} showCloseButton={false}>
             {viewer ? (
-              <ResourceViewer mobile={workbenchPresentation.installed || Boolean(phone)} editing={editingDiagram} editDiagram={!displayReadOnly && editDiagram && viewer.path.endsWith(".d2") && checkEditResource(allowedResourcePaths ?? [], viewer.path)
+              <ResourceViewer editing={editingDiagram} editDiagram={workbenchPresentation.installed && !displayReadOnly && editDiagram && viewer.path.endsWith(".d2") && checkEditResource(allowedResourcePaths ?? [], viewer.path)
                 ? () => editDiagram(viewer.path) : undefined} key={viewer.path} path={viewer.path} svg={viewer.svg} onClose={() => closeViewer(viewer.path)} />
             ) : null}
           </DialogContent>
