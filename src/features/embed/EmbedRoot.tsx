@@ -6,6 +6,7 @@ import { DottedPage, panel } from "@/components/panel"
 import { buttonVariants } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { useAppearance } from "@/features/appearance"
+import { SignInProblem } from "@/features/auth"
 import { signOut } from "@/features/auth/useAuth"
 import { AccountPill, AppBar, Banner, ConfirmActionHost } from "@/features/design-system"
 import { parseProjectLocation } from "@/features/navigation"
@@ -288,6 +289,12 @@ export function EmbedRoot() {
     page = (
       <Message>
         <p role="alert">This copy of elaborat.ing is not connected to a Supabase project yet.</p>
+      </Message>
+    )
+  } else if (account.kind === "signed-out" && account.problem) {
+    page = (
+      <Message>
+        <SignInProblem message={account.problem} />
       </Message>
     )
   } else if (account.kind === "signed-out") {

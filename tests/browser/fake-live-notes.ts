@@ -7,7 +7,7 @@ import { isDecision, liveDecision } from '../../supabase/functions/_shared/liveR
 
 /** A page of the test, as a device that Realtime reaches. */
 export type LivePage = {
-  signal(projectId: string, revision: number, quiet?: boolean): void
+  signal(projectId: string, revision: number, quiet?: boolean | "suggestions"): void
   liveSignal(fileId: string, event: string, payload?: object): void
 }
 type Peer = { peer_id: string; actor_id: string; agent: string | null; editing_until: number; expires_at: number }

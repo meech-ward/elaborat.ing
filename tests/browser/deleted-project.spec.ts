@@ -54,7 +54,26 @@ test("with the project open, the person is told its owner deleted it, and it lea
   await expect(page.getByText("Their notes")).toHaveCount(0)
 })
 
-test("on the projects home, the person is told, and unsaved changes are offered as a .zip before the project is removed", async ({ page }) => {
+test("when what stands in for a deleted project did not load, the page says so, and Try again shows it", async ({ page }) => {
+  const server = new FakeProjectServer()
+  const id = await theirProject(server)
+  await fakeSupabase(page, { server })
+  await signedIn(page)
+  await page.goto(new URL(`projects/${id}/notes/a.md`, APP_URL).href)
+  await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible({ timeout: 15_000 })
+  const code = (url: URL) => url.pathname.includes("/assets/DeletedProject-")
+  await page.route(code, (route) => route.abort())
+  await server.remote(OWNER).deleteProject(id)
+  await refocus(page)
+  const told = page.getByRole("status").filter({ hasText: DELETED })
+  await expect(told).toContainText("What is left of it on this device could not load.")
+  await expect(page.getByRole("link", { name: "Back to your projects" })).toBeVisible()
+  await page.unroute(code)
+  await page.getByRole("button", { name: "Try again" }).click()
+  await expect(told).toContainText("It is no longer on this device.")
+})
+
+test("on the projects home, the person is told, and unsaved changes are offered as a .zip before the project is removed", { tag: "@private-draft" }, async ({ page }) => {
   const server = new FakeProjectServer()
   const id = await theirProject(server)
   await fakeSupabase(page, { server })
@@ -100,7 +119,7 @@ test("on the projects home, the person is told, and unsaved changes are offered 
   await expect(page.getByText("No projects yet.")).toBeVisible()
 })
 
-test("with unsaved changes on the open project, the page offers them and removes the project when asked", async ({ page }) => {
+test("with unsaved changes on the open project, the page offers them and removes the project when asked", { tag: "@private-draft" }, async ({ page }) => {
   const server = new FakeProjectServer()
   const id = await theirProject(server)
   await fakeSupabase(page, { server })

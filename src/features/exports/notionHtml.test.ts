@@ -310,3 +310,22 @@ test('invalid MDX stays visible with a diagnostic and never executes a partial p
   expect(result.diagnostics[0].kind).toBe('parse')
   expect(result.html).toContain('&lt;Unknown broken={')
 })
+
+test('captured status indicators and rating scales survive an unordered list', async () => {
+  const list = '<ul><li><span>●</span><span>●</span><span>○</span> Spice</li><li>● Online</li><li>○ Offline</li><li>◯ Later</li></ul>'
+  expect((await sanitizeNotionHtml(list)).html).toBe(list)
+  const statuses = '<ul><li><span>○</span> Offline</li><li><span>●</span> Online</li></ul>'
+  expect((await sanitizeNotionHtml(statuses)).html).toBe(statuses)
+})
+
+test('a nested status list leaves outer form bullets alone and a legend identifies empty indicators', async () => {
+  const nested = '<ul><li><span>○</span> Name</li><li><span>○</span> Devices<ul><li>● Online</li></ul></li></ul>'
+  expect((await sanitizeNotionHtml(nested)).html).toBe(nested.replaceAll('○', ''))
+  const legend = '<p>● Online ○ Offline</p><ul><li><span>○</span> Web</li><li><span>○</span> Database</li></ul>'
+  expect((await sanitizeNotionHtml(legend)).html).toBe(legend)
+})
+
+test('a status list keeps its marks even when every item has the same status', async () => {
+  const statuses = '<ul><li><span>○</span> Offline</li><li><span>○</span> Pending</li></ul>'
+  expect((await sanitizeNotionHtml(statuses)).html).toBe(statuses)
+})

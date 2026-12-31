@@ -231,7 +231,7 @@ async function game(speed: number, paragraphs: number) {
           for (const token of adds(item, shown.base)) dropped.add(token)
           work = review.reject(item.id)
         }
-      } else if (kind < 17) work = review.keep()
+      } else if (kind < 17) work = random(2) ? review.keep() : review.look()
       else if (kind < 19) work = live.pull()
       else {
         page.online = !page.online

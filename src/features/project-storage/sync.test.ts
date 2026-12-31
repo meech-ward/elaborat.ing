@@ -4,6 +4,31 @@ import type { ProjectRemote } from "./remote"
 import { ProjectSync } from "./sync"
 import { OTHER, OWNER, device, FakeProjectServer, put, shared } from "./testing"
 
+test.each(["flow.d2", "flow.D2"])("two devices can generate identical diagram companions for %s without resolving a conflict", async source => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, {[source]: "a -> b"})
+  for (const content of ["first", "second"]) {
+    for (const client of [a, b]) {
+      const store = client.files(id)
+      await store.writeBatch(await Promise.all(["flow.excalidraw", source + ".json"].map(async path => ({
+        path, content, expectedRevision: content === "first" ? null : (await store.read(path)).revision,
+      }))))
+    }
+    expect((await a.sync.sync(id)).status).toBe("synced")
+    expect((await b.sync.sync(id)).status).toBe("synced")
+    const {files} = await b.files(id).listEntries()
+    expect(files.filter(file => file.conflict)).toEqual([])
+    for (const path of ["flow.excalidraw", source + ".json"]) {
+      expect((await b.files(id).read(path)).content).toBe(content)
+    }
+  }
+  await put(a.files(id), "flow.excalidraw", "first drawing")
+  await put(b.files(id), "flow.excalidraw", "second drawing")
+  await a.sync.sync(id)
+  await b.sync.sync(id)
+  expect((await b.files(id).listEntries()).files.some(file => file.conflict)).toBe(true)
+})
+
 test("a project made offline reaches the server with one save per local save", async () => {
   const server = new FakeProjectServer()
   const a = device(server)

@@ -13,7 +13,6 @@ import {
   parseAppearanceSetting,
 } from "./tokens";
 import type { Appearance, AppearanceSetting, ColorMode, ColorScheme, ThemeName } from "./tokens";
-import { installPreferences } from "./mobilePreferences";
 import "./themes.css";
 import "./palettes.css";
 import {
@@ -122,10 +121,16 @@ export function AppearanceProvider({
   );
   useEffect(() => {
     if (!persist || window.top !== window || document.documentElement.dataset.nativePreferences !== "1") return;
-    return installPreferences(window, setting, reading, (next, preferences) => {
-      setSettingState({ setting: next, changed: true });
-      setReading(preferences);
+    let current = true;
+    let dispose: (() => void) | undefined;
+    void import("./mobilePreferences").then(({ installPreferences }) => {
+      if (!current) return;
+      dispose = installPreferences(window, setting, reading, (next, preferences) => {
+        setSettingState({ setting: next, changed: true });
+        setReading(preferences);
+      });
     });
+    return () => { current = false; dispose?.(); };
   }, [persist, setting, reading, setReading]);
   const resetReadingPreferences = useCallback(
     () => setReadingState({ reading: resetReading(), changed: true }),

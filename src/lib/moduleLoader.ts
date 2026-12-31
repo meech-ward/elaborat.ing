@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 /**
  * A part of the app that loads in its own chunk the first time it is needed
@@ -43,6 +43,21 @@ export function moduleLoader<T extends object>(load: () => Promise<T>): ModuleLo
     },
     loaded: () => module,
   }
+}
+
+/**
+ * For a part that loads by itself, with nobody to press Try again: when it did
+ * not download, asks for it under another address, since Chromium and Safari
+ * answer the first one from their memory of the failure.
+ */
+export function importAgain<T>(load: () => Promise<T>): () => Promise<T> {
+  let failures = 0
+  return () => load().catch((error: unknown) => {
+    const address = /https?:\/\/[^\s?]+\.js/.exec(error instanceof Error ? error.message : "")?.[0]
+    // The first time it is the network that failed. Its next try is what this is for.
+    if (!failures++ || !address?.startsWith(`${window.origin}${import.meta.env.BASE_URL}`)) throw error
+    return import(/* @vite-ignore */ `${address}?again=${failures}`) as Promise<T>
+  })
 }
 
 /**
@@ -95,15 +110,14 @@ if (typeof window !== "undefined") {
     if (leaving && MODULE_NOT_LOADED.test(reason instanceof Error ? reason.message : String(reason))) event.preventDefault()
   })
   const stayed = () => {
+    if (!leaving) return
     leaving = false
+    for (const again of onReturn) again()
+    onReturn.clear()
   }
   window.addEventListener("pointerdown", stayed, true)
   window.addEventListener("keydown", stayed, true)
-  window.addEventListener("pageshow", () => {
-    stayed()
-    for (const again of onReturn) again()
-    onReturn.clear()
-  })
+  window.addEventListener("pageshow", stayed)
 }
 
 /** Whether the app answers within a few seconds, asked once for everyone who wants to know. */
@@ -122,23 +136,28 @@ function reached(): Promise<boolean> {
  * What was typed in a file is kept on this device, and the browser asks first
  * when something is not stored yet, as with a comment being written.
  */
-async function loadPageAgain(wanted: AbortSignal) {
+export async function loadPageAgain(wanted?: AbortSignal) {
   // Not in a frame: a note's is replaced by the app, a chat's belongs to the chat.
   if (window !== window.top) return
-  if (await reached() && !wanted.aborted) window.location.reload()
+  if (await reached() && !wanted?.aborted) window.location.reload()
 }
 
 /**
  * The loader's module once `wanted` (at once when it is already loaded), or
  * why it could not load and a way to try again.
  */
-export function useModule<T extends object>(loader: ModuleLoader<T>, wanted: boolean): { module: T | null; error: string | null; retry: () => void } {
-  const [state, setState] = useState<{ module: T | null; error: string | null; attempt: number; pressed: number | null }>(() => ({ module: loader.loaded(), error: null, attempt: 0, pressed: null }))
+export function useModule<T extends object>(loader: ModuleLoader<T>, wanted: boolean, active = true): { module: T | null; error: string | null; retry: () => void } {
+  const [state, setState] = useState<{ module: T | null; error: string | null; attempt: number }>(() => ({ module: loader.loaded(), error: null, attempt: 0 }))
   const { module, attempt } = state
-  /** Whether this attempt is one the person asked for with Try again. */
-  const pressed = state.pressed === attempt
+  // One press authorizes one retry, even if the panel is later reopened.
+  const retryRequested = useRef(false)
+  // Finish an in-flight download for a background tab, but after a failure
+  // let returning to it start a new attempt without reloading the page.
+  const load = wanted && (active || !state.error)
   useEffect(() => {
-    if (!wanted || module) return
+    const pressed = retryRequested.current
+    retryRequested.current = false
+    if (!load || module) return
     /** Aborted once this attempt is no longer the one on screen. */
     const control = new AbortController()
     const again = () => setState((current) => ({ ...current, attempt: current.attempt + 1 }))
@@ -161,10 +180,13 @@ export function useModule<T extends object>(loader: ModuleLoader<T>, wanted: boo
       control.abort()
       onReturn.delete(again)
     }
-  }, [attempt, loader, module, pressed, wanted])
+  }, [attempt, loader, module, load])
   return {
     module,
     error: state.error,
-    retry: () => setState((current) => ({ ...current, error: null, attempt: current.attempt + 1, pressed: current.attempt + 1 })),
+    retry: () => {
+      retryRequested.current = true
+      setState((current) => ({ ...current, error: null, attempt: current.attempt + 1 }))
+    },
   }
 }

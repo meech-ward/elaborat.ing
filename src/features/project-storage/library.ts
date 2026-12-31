@@ -1,6 +1,9 @@
 import { personName } from "@/features/auth/accountName"
-import type { ProjectDatabase } from "./database"
-import { isDirty, type LocalFile, type LocalProject, type Role } from "./model"
+import { importAgain } from "@/lib/moduleLoader"
+import type { ProjectDatabase, StorageTransaction } from "./database"
+import type { LeavingFrom } from "./leave"
+import { hasUnsyncedWork, isDirty, type LocalFile, type LocalProject, type Role } from "./model"
+import { deletedNotes, forgetLiveText, letTextArrive, newestOf, wholeTexts } from "./openText"
 import { RemoteError, type MemberRole, type ProjectRemote, type RemoteInvitation, type RemoteProject } from "./remote"
 import { ProjectSync, type SyncOutcome } from "./sync"
 
@@ -106,8 +109,13 @@ export type LibraryState = {
 type FileObservation = { metadata: string; saved: Array<string | null> }
 type FileSubscription = { listeners: Set<() => void>; observed: FileObservation | null }
 
-/** Files with changes the server does not have: saved but not synced, unsaved edits, or a conflict. */
-const waiting = (files: LocalFile[]) => files.filter((file) => isDirty(file) || file.draft !== null || file.conflict !== null)
+const waiting = (files: LocalFile[]) => files.filter(hasUnsyncedWork)
+
+/** Few people leave a project, so what that takes loads when it is asked for. */
+const loadLeaving = importAgain(() => import("./leave"))
+const leaving = () => loadLeaving().catch(() => {
+  throw new Error("Not left: part of the app could not load. Check your connection and try again.")
+})
 
 /** A remote for a device with no connection to the server: every call is "offline". */
 export const offlineRemote: ProjectRemote = new Proxy({} as ProjectRemote, {
@@ -153,6 +161,11 @@ export class ProjectLibrary {
 
   getState(): LibraryState {
     return this.state
+  }
+
+  /** False without an account or a session: then no request is ever answered. */
+  get asksServer(): boolean {
+    return this.remote !== offlineRemote
   }
 
   subscribe(listener: () => void): () => void {
@@ -216,10 +229,11 @@ export class ProjectLibrary {
       // Revision zero can also be a completely prepared empty project.
       if (!project.partial || project.revision > 0) this.preparedProjects.add(project.id)
       const subscription = this.fileSubscriptions.get(project.id)
-      const { files, folders, cached } = await this.db.transaction(this.partition, "readonly", async tx => {
+      const { files, folders, cached, observedProject } = await this.db.transaction(this.partition, "readonly", async tx => {
         const files = await tx.listFiles(project.id)
         return {
           files,
+          observedProject: subscription ? await tx.getProject(project.id) : undefined,
           folders: subscription ? await tx.listFolders(project.id) : [],
           // Blob handles expose size/type without reading or decoding bytes.
           // Plain-text projects do not visit the image cache for observations.
@@ -230,6 +244,9 @@ export class ProjectLibrary {
         subscription,
         observed: {
           metadata: JSON.stringify({
+            // A saved or closed review advances the project without writing a file.
+            // Use the revision delivered with the file list, even if images are still loading.
+            revision: observedProject?.partial?.metadata ? observedProject.partial.revision : observedProject?.revision,
             files: files.map(file => [file.localId, file.path, file.kind, file.asset, file.base?.id, file.base?.path, file.base?.version,
               isDirty(file), Boolean(file.draft), file.draft?.asset, file.conflict?.pathTaken, file.conflict?.current?.id, file.conflict?.current?.version]),
             folders: folders.filter(folder => folder.local).map(folder => folder.path),
@@ -239,7 +256,7 @@ export class ProjectLibrary {
         },
       })
       if (project.syncError === "deleted") {
-        deleted.push({ id: project.id, title: project.pendingTitle ?? project.title, unsaved: waiting(files).length })
+        deleted.push({ id: project.id, title: project.pendingTitle ?? project.title, unsaved: (await this.unsent(project, files)).length })
         continue
       }
       const assets = project.partial ? new Set(cached.filter(asset => asset.preview).map(asset => asset.id)) : null
@@ -291,28 +308,47 @@ export class ProjectLibrary {
       // Read again with its files: the person may have removed it since, files and all, which is not having nothing unsaved.
       const project = await this.db.transaction(this.partition, "readonly", async (tx) => {
         const current = await tx.getProject(listed.id)
-        return current && waiting(await tx.listFiles(current.id)).length === 0 ? current : null
+        const files = current && await tx.listFiles(current.id)
+        return files && waiting(files).length === 0 ? { ...current, files } : null
       })
-      if (!project) continue
+      if (!project || (await this.unsent(project, project.files)).length) continue
       this.removed.set(project.id, { id: project.id, title: project.pendingTitle ?? project.title, unsaved: 0 })
-      await this.sync.forget(project.id)
+      await this.forget(project.id)
     }
   }
 
   /** The files of a deleted project with changes the server never got, as they are on this device, for a download. */
   async unsavedChanges(projectId: string): Promise<Array<{ path: string; content: string }>> {
-    const files = await this.db.transaction(this.partition, "readonly", (tx) => tx.listFiles(projectId))
-    return waiting(files).flatMap((file) => {
-      const content = file.draft?.content ?? file.content
-      return content === null ? [] : [{ path: file.path, content }]
+    return (await this.unsentIn(projectId)).flatMap(({ path, content }) => content === null ? [] : [{ path, content }])
+  }
+
+  private async unsentIn(projectId: string) {
+    const [project, files] = await this.db.transaction(this.partition, "readonly", async (tx) => [await tx.getProject(projectId), await tx.listFiles(projectId)] as const)
+    return project ? this.unsent(project, files) : []
+  }
+
+  /** The files with something only this device has, with their text here: changes not sent, and what was typed in a live note, also in one that was deleted since. */
+  private async unsent(project: LocalProject, files: LocalFile[]): Promise<Array<{ path: string; content: string | null }>> {
+    const texts = await wholeTexts(JSON.stringify([this.partition, project.id])), changed = new Set(waiting(files))
+    const here = files.flatMap((file) => {
+      const live = texts && newestOf(file, texts)
+      if (live?.unsaved) return [{ path: file.path, content: live.text }]
+      return changed.has(file) ? [{ path: file.path, content: file.draft?.content ?? file.content }] : []
     })
+    return [...here, ...await deletedNotes(project, files)]
+  }
+
+  /** Take a project from this device, with what its live notes keep here. */
+  private async forget(projectId: string, beforeDelete?: (tx: StorageTransaction) => Promise<void>): Promise<void> {
+    await this.sync.forget(projectId, beforeDelete)
+    await forgetLiveText(this.partition, projectId)
   }
 
   /** Remove a project its owner deleted from this device, unsaved changes and all, and stop telling the person about it. */
   async removeDeleted(projectId: string): Promise<void> {
     this.removed.delete(projectId)
     const project = await this.db.transaction(this.partition, "readonly", (tx) => tx.getProject(projectId))
-    if (project?.syncError === "deleted") await this.sync.forget(projectId)
+    if (project?.syncError === "deleted") await this.forget(projectId)
     await this.load()
   }
 
@@ -372,7 +408,9 @@ export class ProjectLibrary {
 
   /** A new project on this device; it reaches the server on the next sync. */
   async create(title: string): Promise<string> {
-    const project = await this.sync.createProject(title.trim() || "Untitled project")
+    const name = title.trim() || "Untitled project"
+    if ([...name].length > 160) throw new Error("Use a title with up to 160 characters.")
+    const project = await this.sync.createProject(name)
     await this.load()
     return project.id
   }
@@ -405,7 +443,8 @@ export class ProjectLibrary {
       } catch (error) {
         if (!(error instanceof RemoteError) || error.kind !== "network") throw error
         this.set({ offline: true })
-        return local.project !== null
+        if (local.project) return true
+        throw new RemoteError("network", "Could not check for this project. Check your connection and try again.")
       }
       signal?.throwIfAborted()
       entry = this.catalog.find(candidate => candidate.id === projectId)
@@ -516,19 +555,9 @@ export class ProjectLibrary {
     await this.load()
   }
 
-  /**
-   * Why leaving a project now would lose work on this device, or null: files
-   * with changes the server does not have (saved but not synced, unsaved
-   * edits, or a conflict), named, or a new title still to send.
-   */
+  /** Why leaving a project now would lose work on this device, or null (`leave.ts`). */
   async leaveProblem(projectId: string): Promise<string | null> {
-    const [project, files] = await this.db.transaction(this.partition, "readonly", async (tx) => [await tx.getProject(projectId), await tx.listFiles(projectId)] as const)
-    if (!project) return null
-    const paths = waiting(files).map((file) => file.path)
-    if (paths.length === 0 && project.pendingTitle === null) return null
-    const title = project.pendingTitle ?? project.title
-    const what = paths.length > 0 ? paths.join(", ") : "its new title"
-    return `Not left: ${title} has changes on this device that have not synced (${what}). Sync them first, so nothing is lost.`
+    return (await leaving()).leaveProblem(this.leavingFrom, projectId)
   }
 
   /**
@@ -537,17 +566,19 @@ export class ProjectLibrary {
    * while this device holds changes to it that have not synced.
    */
   async leave(projectId: string): Promise<void> {
-    const problem = await this.leaveProblem(projectId)
-    if (problem) throw new Error(problem)
-    try {
-      await this.remote.leaveProject(projectId)
-    } catch (error) {
-      if (error instanceof RemoteError && error.kind === "network") throw new Error("Leaving a project needs a connection. Try again when you are online.")
-      throw error
-    }
+    await (await leaving()).leaveProject(this.leavingFrom, projectId)
     this.put(projectId, null)
-    await this.sync.forget(projectId)
     await this.load()
+  }
+
+  private get leavingFrom(): LeavingFrom {
+    return {
+      db: this.db,
+      partition: this.partition,
+      remote: this.remote,
+      owns: (projectId) => this.catalog.some((entry) => entry.id === projectId && entry.role === "owner"),
+      forget: (projectId, beforeDelete) => this.forget(projectId, beforeDelete),
+    }
   }
 
   /**
@@ -654,7 +685,8 @@ export class ProjectLibrary {
 
   /** How many of the project's files on this device have changes the server does not have. */
   async unsyncedFiles(projectId: string): Promise<number> {
-    return waiting(await this.db.transaction(this.partition, "readonly", (tx) => tx.listFiles(projectId))).length
+    await letTextArrive(JSON.stringify([this.partition, projectId]))
+    return (await this.unsentIn(projectId)).length
   }
 
   /**
@@ -674,7 +706,7 @@ export class ProjectLibrary {
       }
     }
     this.put(projectId, null)
-    await this.sync.forget(projectId)
+    await this.forget(projectId)
     await this.load()
   }
 

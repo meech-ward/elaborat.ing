@@ -83,13 +83,16 @@ export function useFollowedFiles({ client, files, open, tabsRef, isActive, sessi
       window.clearTimeout(pause.current);
       pause.current = window.setTimeout(() => setRound((count) => count + 1), EDITING_PAUSE_MS);
     };
-    const plan = { moved: found.moved.filter((move) => free(move.from) && !editing(move.from)), gone: found.gone.filter(free) };
+    // A live note that was deleted stays open with its text, to copy or export (LiveNotice.tsx).
+    const live = (path: string) => Boolean(sessionsRef.current.get(path)?.state().live);
+    const plan = { moved: found.moved.filter((move) => free(move.from) && !editing(move.from)), gone: found.gone.filter((path) => free(path) && !live(path)) };
     waiting.current = [...found.moved.map((move) => move.from), ...found.gone].some((path) => held(sessionsRef.current.get(path)));
     if (found.moved.some((move) => editing(move.from))) later();
     if (!plan.moved.length && !plan.gone.length) return;
     busyRef.current = true;
     const frozen: OperationSession[] = [];
     const unsaved = new Set<string>();
+    const along = new Set<string>();
     const places = new Map<string, ViewPlace | null>();
     const end = () => {
       for (const session of frozen) session.release();
@@ -112,6 +115,12 @@ export function useFollowedFiles({ client, files, open, tabsRef, isActive, sessi
         }
         session.freeze();
         frozen.push(session);
+        // What is typed in a live note belongs to the file, whatever its name is.
+        if (live(path)) {
+          const to = plan.moved.find((move) => move.from === path)?.to;
+          if (listed.some((file) => file.path === to && file.unsent === "private")) along.add(path);
+          continue;
+        }
         if (!session.state().dirty) continue;
         unsaved.add(path);
         await session.persistDraft?.();
@@ -128,7 +137,9 @@ export function useFollowedFiles({ client, files, open, tabsRef, isActive, sessi
       }));
       const moved: Array<TabFile & { from: string }> = [];
       for (const { from, to } of moving) {
-        moved.push({ from, ...fileToOpen(to, await client.read(to)), place: places.get(from) });
+        const file = await client.read(to);
+        const text = live(from) ? sessionsRef.current.get(from)?.text : undefined;
+        moved.push(text ? { from, path: to, content: text(), revision: file.revision, live: true, place: places.get(from) } : { from, ...fileToOpen(to, file), place: places.get(from) });
         moveProjectView(client.persistenceKey, from, to);
       }
       const kept: Array<{ path: string; reopen: TabFile | null }> = [];
@@ -144,7 +155,7 @@ export function useFollowedFiles({ client, files, open, tabsRef, isActive, sessi
       }
       dispatch({ type: "followed", moved, kept, closed });
       for (const path of [...moved.map((file) => file.from), ...closed]) embeds.forget(path);
-      const message = followNotice({ moved: moving, gone: plan.gone }, unsaved, apart);
+      const message = followNotice({ moved: moving, gone: plan.gone }, new Set([...unsaved, ...along]), apart);
       if (message) notify(message);
       shown.current = end;
     } catch {

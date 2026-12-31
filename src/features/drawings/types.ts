@@ -209,8 +209,6 @@ export interface DrawingCanvasApi {
 export interface DrawingCanvasProps {
   /** Hide controls without changing the tool, scene or viewport. */
   immersive?: boolean;
-  /** Generated diagrams offer layout tools, not freehand creation tools. */
-  generated?: boolean;
   /** Controlled scene. A new identity from outside is applied to the canvas. */
   scene: DrawingScene;
   /** Fires only for authored changes, with the next full scene. */
@@ -222,6 +220,8 @@ export interface DrawingCanvasProps {
   autoFocus?: boolean;
   /** Hides editing UI; the canvas stays pannable/zoomable. Default false. */
   viewOnly?: boolean;
+  /** Generated artwork keeps navigation, layout and comments without creation tools. */
+  diagram?: boolean;
   /**
    * What the canvas shows over the scene, such as the palette's colours.
    * Display only: saved and emitted scenes never carry it. A new function

@@ -1,9 +1,9 @@
 import { useCallback, useRef, useState, type Dispatch, type RefObject } from "react";
-import { LocalConflictError } from "@/features/project-storage/fileStore";
+import { LocalConflictError, type LocalChange } from "@/features/project-storage/fileStore";
 import type { FolderMoveRequest, MovePlan, MoveRequest, MoveSourceFile } from "./movePlan";
 import { holdsReferences } from "./moveRules";
 import { affectedMovePaths, moveSessionProblem } from "./moveSessions";
-import type { OperationSession } from "./operationSession";
+import { versionLiveNotes, type OperationSession, type ViewPlace } from "./operationSession";
 import { moveProjectView } from "./projectViews";
 import type { OpenTab } from "./tabs";
 import type { NavigationTabAction } from "./navigationTabs";
@@ -11,11 +11,37 @@ import type { WorkspaceStore } from "./workspaceStore";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** What the files looked like when the plan was made; a move saves only if nothing it touches has changed. */
-const planKey = (plan: MovePlan) => JSON.stringify([plan.moves, plan.updates, plan.blockers, plan.changes]);
+/**
+ * What the files looked like when the plan was made; a move saves only if
+ * nothing it touches has changed. In a note that is live here others may write
+ * all the time: only what the preview says of it counts, not its text.
+ */
+const planKey = (plan: MovePlan, live: ReadonlySet<string>) =>
+  JSON.stringify([plan.moves, plan.updates.map(update => live.has(update.path) ? { ...update, references: update.references.map(({ from, to }) => ({ from, to })) } : update), plan.blockers, plan.changes.map(change => comparable(change, live))]);
+/** A change of a file as a plan is compared: for a live note without its text and version. */
+export const comparable = (change: LocalChange, live: ReadonlySet<string>) =>
+  live.has(change.kind === "move" ? change.from : change.path) ? { ...change, content: "content" in change && change.content !== undefined, expectedRevision: null } : change;
+export const livePaths = (sessions: ReadonlyMap<string, OperationSession>) => new Set([...sessions].filter(([, session]) => session.version).map(([path]) => path));
+/** A file changed between the plan and its save, so nothing was. */
+export class ChangedError extends Error {
+  constructor(path: string, readonly live: boolean, what = "moved") {
+    super(`${path} changed just now, so nothing was ${what}. Try again.`);
+  }
+}
+/** Others can save a live note at any moment, which is no reason to ask the person to try again. */
+export async function whileOthersSave<T>(attempt: () => Promise<T>): Promise<T> {
+  for (let left = 3; ; left--) {
+    try {
+      return await attempt();
+    } catch (cause) {
+      if (!(cause instanceof ChangedError) || !cause.live || !left) throw cause;
+    }
+  }
+}
 
 /** Every file with the contents the planner needs, and every folder (`explicit`: the stored ones), read from this device. */
-export async function projectFiles(client: WorkspaceStore): Promise<{ files: MoveSourceFile[]; folders: string[]; explicit: string[] }> {
+export async function projectFiles(client: WorkspaceStore, open: ReadonlySet<string>): Promise<{ files: MoveSourceFile[]; folders: string[]; explicit: string[] }> {
+  await client.catchUp?.();
   const { files, directories, folders } = await client.listEntries();
   const loaded = await Promise.all(
     files.map(async (ref): Promise<MoveSourceFile> => {
@@ -23,7 +49,9 @@ export async function projectFiles(client: WorkspaceStore): Promise<{ files: Mov
         return { path: ref.path, revision: ref.revision ?? "", saved: null, draft: ref.draft ? "" : null, conflict: ref.conflict };
       }
       const file = await client.read(ref.path);
-      return { path: file.path, revision: file.revision ?? "", saved: file.savedContent, draft: file.draft ? file.content : null, conflict: file.conflict };
+      return { path: file.path, revision: file.revision ?? "", saved: file.savedContent, draft: file.draft ? file.content : null, conflict: file.conflict,
+        ...(ref.typing && !open.has(ref.path) ? { typing: true } : {}),
+        ...(ref.unsent && !open.has(ref.path) && client.readNewest ? { unsent: (await client.readNewest(ref.path)).content } : {}) };
     }),
   );
   return { files: loaded, folders: directories, explicit: folders };
@@ -78,14 +106,17 @@ export function useFileMoves({ client, tabs, sessions, busyRef, onBusy, dispatch
 
   const planFor = useCallback(async (move: MoveRequest | FolderMoveRequest) => {
     // The planner, with the MDX parser that finds references, loads with the first move.
-    const [{ files, folders, explicit }, { planMove, planFolderMove }] = await Promise.all([projectFiles(client), import("./movePlan")]);
+    const [{ files, folders, explicit }, { planMove, planFolderMove }] = await Promise.all([projectFiles(client, livePaths(sessions.current)), import("./movePlan")]);
     return "path" in move ? planMove(files, folders, move) : planFolderMove(files, folders, explicit, move);
-  }, [client]);
+  }, [client, sessions]);
 
   /** Plan again from the files as they are now, and save it if it matches what the person saw. */
-  const apply = useCallback(async (move: MoveRequest | FolderMoveRequest, previewed: MovePlan | null, preserveLocation = false): Promise<MovePlan> => {
+  const attempt = useCallback(async (move: MoveRequest | FolderMoveRequest, previewed: MovePlan | null, preserveLocation = false): Promise<MovePlan> => {
+    // References are rewritten in saved files, so what was typed in live notes is there first.
+    await versionLiveNotes(sessions.current, client.sharedReviews && (() => client.sharedReviews!.refresh()));
     const current = await planFor(move);
-    if (previewed && planKey(previewed) !== planKey(current)) throw new StalePlanError(current);
+    const live = livePaths(sessions.current);
+    if (previewed && planKey(previewed, live) !== planKey(current, live)) throw new StalePlanError(current);
     const blocker = current.blockers[0];
     if (blocker) throw new Error(`${blocker.path}: ${blocker.reason}`);
     const problem = moveSessionProblem(current, tabs.current, sessions.current);
@@ -97,24 +128,33 @@ export function useFileMoves({ client, tabs, sessions, busyRef, onBusy, dispatch
       try {
         await client.save(current.changes);
       } catch (cause) {
-        if (cause instanceof LocalConflictError) throw new Error(`${cause.path} changed just now, so nothing was moved. Try again.`);
+        if (cause instanceof LocalConflictError) throw new ChangedError(cause.path, live.has(cause.path));
         throw cause;
       }
+      // The move is made: a link in a private draft that cannot follow it is left as it was typed.
+      await Promise.all([...sessions.current.values()].map(session => session.followMove?.(current.moves).catch(() => {})));
       const moved = new Map(current.moves.map(entry => [entry.from, entry.to]));
       const updated = new Set(current.updates.map(update => update.path));
       const open = tabs.current.filter(tab => moved.has(tab.path) || updated.has(tab.path));
-      const files = await Promise.all(open.map(async tab => {
+      // A live note takes rewritten references in place, as any version saved outside.
+      const files = (await Promise.all(open.map(async tab => {
         const path = moved.get(tab.path) ?? tab.path;
+        const live = sessions.current.get(tab.path)?.state().live;
+        if (live && path === tab.path) return [];
         const read = await client.read(path);
+        const place: ViewPlace | null = live ? (await sessions.current.get(tab.path)?.place?.()) ?? null : null;
         if (path !== tab.path) moveProjectView(client.persistenceKey, tab.path, path);
-        return { from: tab.path, path, content: read.content, revision: read.revision };
-      }));
+        return [{ from: tab.path, path, content: read.content, revision: read.revision, ...(live ? { live, place } : {}) }];
+      }))).flat();
+      for (const file of files) if (file.live) await sessions.current.get(file.from)?.whenEditFinished?.();
+      for (const file of files) if (file.live) file.content = sessions.current.get(file.from)?.text?.() ?? file.content;
       dispatch({ type: "move-reconciled", files, preserveLocation });
     } finally {
       for (const path of paths) sessions.current.get(path)?.release();
     }
     return current;
   }, [client, dispatch, onFolderMove, planFor, sessions, tabs]);
+  const apply = useCallback((move: MoveRequest | FolderMoveRequest, previewed: MovePlan | null, preserveLocation = false) => whileOthersSave(() => attempt(move, previewed, preserveLocation)), [attempt]);
 
   // Native folder actions use the same current plan, session freeze and atomic save
   // as a direct explorer drop. Report failures to the presenting controller.

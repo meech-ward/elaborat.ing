@@ -1,6 +1,6 @@
 import AxeBuilder from "./axe.ts"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
-import { fakeSupabase, person, signedIn, SUPABASE } from "./fake-supabase.ts"
+import { fakeSupabase, liveEverywhere, person, signedIn, SUPABASE } from "./fake-supabase.ts"
 import { expect, test, type Locator, type Page } from "./fixtures.ts"
 import { clickAt, load, openHarness, press, settled, source } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
@@ -391,6 +391,24 @@ test.describe("in the harness", () => {
     await expect.poll(() => source(page)).toBe("First.\n\n\\<Drawing floor\n")
   })
 
+  test("a short drawing list keeps its highlighted row visible when files arrive", async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 360 })
+    await open(page)
+    const files = Array.from({ length: 8 }, (_, i) => "art/" + i + ".excalidraw")
+    await page.evaluate(files => window.renderedHarness.setResourcePaths(files, true), files)
+    await newLine(page)
+    await page.keyboard.type("<Drawing ")
+    await expect(rows(page, "Project drawings")).toHaveCount(8)
+    for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowDown")
+    await expect.poll(() => active(page)).toBe(files[7])
+    await page.evaluate(files => window.renderedHarness.setResourcePaths([...files, "art/8.excalidraw"]), files)
+    await expect(rows(page, "Project drawings")).toHaveCount(9)
+    expect(await active(page)).toBe(files[7])
+    const visible = await rows(page, "Project drawings").nth(7).evaluate(row =>
+      row.getBoundingClientRect().bottom <= row.parentElement!.getBoundingClientRect().bottom + 1)
+    expect(visible).toBe(true)
+  })
+
   test("files that are still loading are said to be, and fill the open list when they come", async ({ page }) => {
     await open(page)
     await page.evaluate(() => window.renderedHarness.setResourcePaths([], true))
@@ -527,6 +545,21 @@ test.describe("in the app", () => {
     await saves('First.\n\n<Drawing src="art/sketch.excalidraw" />\n\nThen this.\n\nLast.\n')
   })
 
+  test("redo of a Note opens the line before the following paragraph", async ({ page }) => {
+    await open(page, "First.\n\nLast.\n")
+    await showView(page, "Split")
+    await newLine(page)
+    await page.keyboard.type("<Note")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => blocks(page)).toEqual(["First.", "component", "", "Last."])
+    await page.keyboard.press("ControlOrMeta+z")
+    await expect.poll(() => blocks(page)).toEqual(["First.", "<Note", "Last."])
+    await page.keyboard.press("ControlOrMeta+Shift+z")
+    await expect.poll(() => blocks(page)).toEqual(["First.", "component", "", "Last."])
+    await page.keyboard.type("hello")
+    await expect.poll(() => blocks(page)).toEqual(["First.", "component", "hello", "Last."])
+  })
+
   test("undo goes on to the note as it was", async ({ page }) => {
     await open(page, "First.\n")
     await newLine(page)
@@ -562,11 +595,14 @@ test.describe("in the app", () => {
     await saves("First.\n\n<Note>\n\nA useful detail.\n\n</Note>\n\nhello")
   })
 
-  /** Lets a test hold back the app's answers: from the one that makes the text editable again on, or from the new document on. */
+  /**
+   * Lets a test hold back the app's answers: from the one that makes the text editable again on, or from the new document on.
+   * A live note's text stays editable, so there every answer is held.
+   */
   async function holdAnswers(page: Page, from: "editable" | "document") {
-    await page.addInitScript((from) => {
+    await page.addInitScript(({ from, live }) => {
       const post = MessagePort.prototype.postMessage
-      const answers = { hold: false, closed: false, held: [] as (() => void)[] }
+      const answers = { hold: false, closed: live, held: [] as (() => void)[] }
       Object.assign(window, { answers })
       MessagePort.prototype.postMessage = function (this: MessagePort, ...args: [unknown]) {
         const data = args[0] as { kind?: string; readOnly?: boolean } | null
@@ -576,7 +612,7 @@ test.describe("in the app", () => {
         if (answers.closed && (answers.held.length || (from === "document" ? data.kind === "render" : !data.readOnly))) answers.held.push(send)
         else send()
       } as typeof post
-    }, from)
+    }, { from, live: liveEverywhere !== false })
     return {
       hold: () => page.evaluate(() => { (window as unknown as { answers: { hold: boolean } }).answers.hold = true }),
       holding: () => page.evaluate(() => (window as unknown as { answers: { held: unknown[] } }).answers.held.length > 0),
@@ -596,7 +632,8 @@ test.describe("in the app", () => {
     await expect(list(page)).toBeVisible()
     await answers.hold()
     await page.keyboard.press("Enter")
-    await expect(editor(page)).toHaveAttribute("contenteditable", "false")
+    if (liveEverywhere) await expect.poll(answers.holding).toBe(true)
+    else await expect(editor(page)).toHaveAttribute("contenteditable", "false")
     await page.keyboard.type("one twp")
     await page.keyboard.press("Backspace")
     await page.keyboard.type("o")
@@ -617,7 +654,8 @@ test.describe("in the app", () => {
     await page.keyboard.type("```js")
     await answers.hold()
     await page.keyboard.press("Enter")
-    await expect(editor(page)).toHaveAttribute("contenteditable", "false")
+    if (liveEverywhere) await expect.poll(answers.holding).toBe(true)
+    else await expect(editor(page)).toHaveAttribute("contenteditable", "false")
     await page.keyboard.type("let a = 12")
     await page.keyboard.press("Backspace")
     await page.keyboard.press("Enter")
@@ -672,7 +710,7 @@ test.describe("in the app", () => {
     await page.keyboard.type("<No")
     await page.keyboard.press("Enter")
     await expect.poll(() => blocks(page)).toEqual(["First.", "Last.", "component", ""])
-    await saves("First.\r\n\r\nLast.\n\n<Note>\r\n\r\nA useful detail.\r\n\r\n</Note>\r\n\r\n")
+    await saves("First.\r\n\r\nLast.\r\n\r\n<Note>\r\n\r\nA useful detail.\r\n\r\n</Note>\r\n\r\n")
   })
 
   test("files with a percent sign in their path go in and show", async ({ page }) => {

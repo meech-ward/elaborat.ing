@@ -1,0 +1,4 @@
+/* The app's styles, with the classes of what this page mounts: Tailwind only looks in the harness by itself. */
+@import "../../../src/index.css";
+@source "../../../src/features/source";
+@source "../../../src/features/design-system";

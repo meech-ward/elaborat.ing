@@ -1,7 +1,7 @@
 import { z } from "zod/mini";
 import { ProjectPath } from "../project-storage/model";
 import type { ReviewState } from "./review";
-import { checkedReview, MAX_REVIEW_DRAFT_BYTES, reviewByteLength, ReviewFields } from "./validation";
+import { checkedReview, MAX_REVIEW_DRAFT_BYTES, parsedReview, reviewByteLength, ReviewFields } from "./validation";
 
 export type PortableReviewBundle = ReviewState & {
   format: "elaborating-review";
@@ -20,7 +20,7 @@ const Bundle = z.strictObject({
 
 /** A portable record contains source coordinates and provenance, never a browser/account identity. */
 export function checkedReviewBundle(value: unknown): PortableReviewBundle {
-  const parsed = Bundle.parse(value);
+  const parsed = parsedReview(Bundle, value);
   checkedReview({ base: parsed.base, suggestions: parsed.suggestions,
     ...(parsed.provenance ? { provenance: parsed.provenance } : {}) });
   if (reviewByteLength(JSON.stringify(parsed)) > MAX_REVIEW_BUNDLE_BYTES)

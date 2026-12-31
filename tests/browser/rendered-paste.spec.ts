@@ -10,7 +10,7 @@ import { showView } from "./views.ts"
 // The parent page reads it into the note (src/features/rendered/paste.ts), so
 // what is typed, pasted or undone meanwhile waits in the frame, in order.
 
-test.use({ serviceWorkers: "allow", viewport: { width: 1280, height: 900 } })
+test.use({ viewport: { width: 1280, height: 900 } })
 test.describe.configure({ timeout: 60_000 })
 
 const editor = (page: Page) => frameOf(page).locator(".ProseMirror")
@@ -21,6 +21,9 @@ const holds = (page: Page, kind: string) => expect.poll(() => page.evaluate(() =
 const MARKDOWN = "# Title\n\nSome *bold* words.\n\n* one\n* two\n\n```js\nlet a = 1;\n\nlet b;\n```\n\n| a | b |\n|:--|--:|\n| `1` | 2 |"
 
 test.describe("in a note", () => {
+  // Only the harness uses a worker. In the app, requests must reach the
+  // stand-in server even after WebKit has finished loading the editor.
+  test.use({ serviceWorkers: "allow" })
   let errors: string[]
   test.beforeEach(async ({ page }) => {
     errors = await openHarness(page)
@@ -269,6 +272,8 @@ test.describe("in the app", () => {
   // control between the paste and undo, bypassing the fake Supabase routes.
   test.use({ serviceWorkers: "block" })
   test.describe.configure({ timeout: 90_000 })
+  // In WebKit, requests pass the fake server by once a service worker has the page.
+  test.use({ serviceWorkers: "block" })
 
   async function open(page: Page, note: string) {
     const fake = await fakeSupabase(page), id = crypto.randomUUID()

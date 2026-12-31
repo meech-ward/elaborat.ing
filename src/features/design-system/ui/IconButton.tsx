@@ -36,7 +36,7 @@ export function IconButton({
         size="icon"
         aria-label={label}
         aria-keyshortcuts={keyShortcuts}
-        className={cn("pointer-coarse:size-[48px]", className)}
+        className={cn("pointer-coarse:size-10 pointer-coarse:[[data-mobile-workbench]_&]:size-[48px]", className)}
         {...props}
       >
         {children}
@@ -70,7 +70,7 @@ export function RoundIconButton({
       size="icon-lg"
       aria-label={dirty ? `${label}, unsaved changes` : label}
       className={cn(
-        "relative size-[48px] [&_svg]:size-[20px] rounded-full border-panel-border bg-panel text-foreground shadow-[0_6px_18px_var(--shadow)] hover:bg-[color-mix(in_oklab,var(--seg)_50%,var(--panel))] hover:text-foreground active:bg-seg",
+        "relative [[data-mobile-workbench]_&]:size-[48px] [[data-mobile-workbench]_&]:[&_svg]:size-[20px] rounded-full border-panel-border bg-panel text-foreground shadow-[0_6px_18px_var(--shadow)] hover:bg-[color-mix(in_oklab,var(--seg)_50%,var(--panel))] hover:text-foreground active:bg-seg",
         className,
       )}
       {...props}

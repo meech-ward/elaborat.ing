@@ -92,7 +92,7 @@ test("returning from a search result restores the query and result position", as
   await expect(field).not.toBeFocused()
 })
 
-test("touch source edits directly, dismisses input without locking and saves through the shared document", async ({ page }) => {
+test("touch source edits directly, dismisses input without locking and saves through the shared document", { tag: "@private-draft" }, async ({ page }) => {
   const fake = await fakeSupabase(page)
   const id = crypto.randomUUID()
   const remote = fake.server.remote(person.id)
@@ -119,7 +119,7 @@ test("touch source edits directly, dismisses input without locking and saves thr
   await expect.poll(() => fake.server.content(id, "note.md")).toBe(source + "Next café stop.\n")
 })
 
-test("a component picker stays reachable in a long note and full screen restores its controls", async ({ page }) => {
+test("a component picker stays reachable in a long note and full screen restores its controls", { tag: "@private-draft" }, async ({ page }) => {
   const fake = await fakeSupabase(page)
   const id = crypto.randomUUID()
   const remote = fake.server.remote(person.id)

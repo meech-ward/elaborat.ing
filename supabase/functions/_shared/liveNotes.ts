@@ -1,4 +1,5 @@
 import * as Y from 'yjs'
+import { applyRoomUpdate } from '../../../shared/live-undo.ts'
 import { z } from 'zod/mini'
 import {
   applyLiveEdits,
@@ -12,6 +13,7 @@ import {
   LIVE_UPDATE_LIMIT,
   SEED_CLIENT,
   seedLiveDocument,
+  UPDATE_STRUCTS,
   validateLiveDocument,
   writersOf,
   type LiveRead,
@@ -170,9 +172,10 @@ export async function append(
 /**
  * The note's room with nothing waiting outside it. Starts one for an editor
  * when `start`, starts it again from the same text when its history is full,
- * and takes in what was saved outside it. The caller destroys `doc`.
+ * and takes in what was saved outside it. The caller destroys `doc`. With
+ * 'or say why not' the database refuses whoever cannot start it.
  */
-export async function enter(deps: LiveDeps, keys: Keys, start: boolean): Promise<{ read: LiveRead; doc: Y.Doc | null }> {
+export async function enter(deps: LiveDeps, keys: Keys, start: boolean | 'or say why not'): Promise<{ read: LiveRead; doc: Y.Doc | null }> {
   // Someone else changed the note first.
   let late = false
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
@@ -206,7 +209,7 @@ export async function enter(deps: LiveDeps, keys: Keys, start: boolean): Promise
       }
     }
     if (!room) {
-      if (!start || !read.can_edit) return { read, doc: null }
+      if (!start || (!read.can_edit && start !== 'or say why not')) return { read, doc: null }
       const file = await deps.file(keys.project_id, keys.file_id)
       if (!file) throw new LiveError('access', 'This note is unavailable.', 403)
       await restart(file.content, null)
@@ -227,7 +230,16 @@ export async function enter(deps: LiveDeps, keys: Keys, start: boolean): Promise
         return { read, doc }
       }
       if (file.version <= room.saved_version) continue
-      const outside = changed(doc, () => applyTextChanges(doc, textChanges(doc.getText('source').toString(), file.content)))
+      const before = doc.getText('source').toString()
+      const edits = textChanges(before, file.content)
+      // Replacing the entire middle here would detach unsent edits from
+      // unchanged lines. A fresh room rebases them against the saved text.
+      if (edits.length > UPDATE_STRUCTS && edits.filter((edit) => edit.insert).length > UPDATE_STRUCTS) {
+        if (!read.can_edit) return { read: { ...read, room: null }, doc: null }
+        await restart(file.content, room)
+        continue
+      }
+      const outside = changed(doc, () => applyTextChanges(doc, edits))
       const taken = await append(deps, keys, room, doc, outside, {
         mutationId: crypto.randomUUID(),
         hash: '0'.repeat(64),
@@ -282,7 +294,7 @@ export async function liveRequest(raw: unknown, deps: LiveDeps): Promise<unknown
         throw new LiveError('changed', 'This note was started again since these edits were made.')
       }
       const change = changed(doc, () => {
-        if (incoming) checked(() => Y.applyUpdate(doc, incoming))
+        if (incoming) checked(() => applyRoomUpdate(doc, incoming))
         else if (input.action === 'edit') {
           try {
             applyLiveEdits(doc, findLiveEdits(doc.getText('source').toString(), input.edits))

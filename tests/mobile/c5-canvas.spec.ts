@@ -55,7 +55,7 @@ for (const diagram of [false, true]) test(`${diagram ? "generated diagram" : "dr
   await page.getByRole("button", { name: "File actions", exact: true }).click()
   await expect(page.getByRole("menu")).toContainText(path)
   await page.keyboard.press("Escape")
-  const tool = page.getByRole("group", { name: "Drawing tools", exact: true }).getByRole("button", { name: diagram ? "Select" : "Rectangle", exact: true })
+  const tool = page.getByRole("group", { name: diagram ? "Diagram navigation" : "Drawing tools", exact: true }).getByRole("button", { name: diagram ? "Select" : "Rectangle", exact: true })
   await tool.click()
   await page.getByRole("button", { name: "More tools", exact: true }).click()
   if (diagram) await expect(page.getByRole("menuitem", { name: "Draw", exact: true })).toHaveCount(0)

@@ -153,7 +153,7 @@ test("Transfer first hands a shared project to a member, so deleting the account
   expect(fake.server.projects.has(solo)).toBe(false)
 })
 
-test("when signing out would lose unreconciled work, nothing is deleted until the person deletes anyway", async ({ page, appErrors }) => {
+test("when signing out would lose unreconciled work, nothing is deleted until the person deletes anyway", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   const { fake, team } = await setUp(page)
   // Unsaved edits to a note that another device then changes: this device has to settle it first.
   appErrors.expect("a.md was changed elsewhere while you were editing.")
@@ -196,4 +196,39 @@ test("when what deleting does cannot be checked for want of a connection, it say
   await page.unroute("**/rest/v1/rpc/account_deletion_summary")
   await failed.getByRole("button", { name: "Try again" }).click()
   await expect(dialog.getByRole("list", { name: "Projects you own" })).toBeVisible()
+})
+
+test("Escape cannot hide the result of a pending account deletion", async ({ page, appErrors }) => {
+  await setUp(page)
+  const dialog = await startDeleting(page)
+  const result = "One project was deleted. Your account is still open."
+  appErrors.expect(result)
+  let finish = () => {}
+  const pending = new Promise<void>((resolve) => { finish = resolve })
+  await page.route("**/functions/v1/delete-account", async (route) => {
+    await pending
+    await route.fulfill({ status: 500, json: { error: result } })
+  })
+  await dialog.getByLabel(`Type ${person.email} to confirm`).fill(person.email)
+  await dialog.getByRole("button", { name: "Delete account" }).click()
+  try {
+    await expect(dialog.getByRole("button", { name: "Deleting..." })).toBeDisabled()
+    await page.keyboard.press("Escape")
+  } finally {
+    finish()
+  }
+  await expect(dialog.getByRole("alert")).toContainText(result)
+  await page.keyboard.press("Escape")
+  await expect(dialog).toBeHidden()
+})
+
+test("a lost account deletion reply warns that projects may already be gone", async ({ page, appErrors }) => {
+  await setUp(page)
+  const dialog = await startDeleting(page)
+  appErrors.expect("We could not confirm whether your account was deleted.")
+  await page.route("**/functions/v1/delete-account", (route) => route.abort())
+  await dialog.getByLabel(`Type ${person.email} to confirm`).fill(person.email)
+  await dialog.getByRole("button", { name: "Delete account" }).click()
+  await expect(dialog.getByRole("alert")).toContainText("Some or all of your projects may already be deleted.")
+  expect((await storedPartitions(page)).some((partition) => partition.includes(person.id))).toBe(true)
 })

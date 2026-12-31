@@ -20,6 +20,8 @@ export interface EmbeddedDocumentSession {
   run: () => void;
   /** The buffer now; `pending` is true from the moment a rendered edit starts. */
   sourceSnapshot?: () => {text: string; pending: boolean};
+  /** While its text is live: whether something typed here is not on the server. */
+  live?: () => { unsaved: boolean };
   exportSnapshot?: (signal?: AbortSignal) => Promise<import('../rendered/protocol').StaticIsland[]> | null;
 }
 
@@ -28,6 +30,8 @@ interface EmbedSnapshot {
   files: readonly PooledFile[];
   views: readonly EmbeddedDocumentView[];
 }
+
+const LET_GO_AFTER_MS = 2_000;
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -137,6 +141,7 @@ export class DocumentEmbedSessions {
           if (this.views.get(request.id) !== view) return;
           this.views.delete(request.id);
           this.changed();
+          this.letGo(request.path);
         };
       },
       setActive: (session, active) => {
@@ -202,6 +207,16 @@ export class DocumentEmbedSessions {
     return () => { if (this.sessions.get(path) === session) this.sessions.delete(path); };
   }
 
+  /**
+   * A live note that nothing shows any more is left, with what was typed in it
+   * on its way: it does not have to stay open to keep it. A view that comes
+   * right back, as when its frame is drawn again, finds it as it was.
+   */
+  private letGo(path: string): void {
+    const unseen = () => !this.isEmbedded(path) && !this.visibleTabs.has(path) && this.sessions.get(path)?.live !== undefined;
+    if (unseen()) setTimeout(() => { if (unseen()) this.forget(path); }, LET_GO_AFTER_MS);
+  }
+
   /** Capture live editor buffers together, including collapsed retained notes. */
   exportSources(): Map<string, string> {
     const sources = new Map<string, string>();
@@ -232,7 +247,8 @@ export class DocumentEmbedSessions {
   /** Unsaved, or an edit or save under way, including an edit just begun that its published state does not show yet. */
   private busy(path: string): boolean {
     const state = this.states.get(path);
-    return Boolean(state?.dirty || state?.pending || this.sessions.get(path)?.sourceSnapshot?.().pending);
+    const session = this.sessions.get(path);
+    return Boolean(state?.dirty || state?.pending || session?.sourceSnapshot?.().pending || session?.live?.().unsaved);
   }
 
   replacementEpoch(path: string): number { return this.files.get(path)?.replacementEpoch ?? 0; }
@@ -312,7 +328,8 @@ export class DocumentEmbedSessions {
   async saveTree(path: string, includeRoot = true): Promise<string[]> {
     const failures: string[] = [];
     for (const current of this.treePaths(path, includeRoot)) {
-      if (!this.busy(current)) continue;
+      // A save of a live note also makes a version of what has arrived already.
+      if (!this.busy(current) && !this.sessions.get(current)?.live) continue;
       try {
         const session = this.sessions.get(current);
         if (!session || !await session.save()) failures.push(`Could not save ${current}. Open it separately to review its changes.`);

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { REALTIME_SUBSCRIBE_STATES, type SupabaseClient } from "@supabase/supabase-js"
-import { ProjectChanges } from "./changes"
+import { ProjectChanges, type OnlyNew } from "./changes"
 
 const PROJECT = "0f8e7d6c-5b4a-4392-8a1b-0c9d8e7f6a5b"
 
@@ -81,6 +81,41 @@ test("announces each newer revision once and ignores older, repeated and malform
   channel.deliver("other", { revision: 9 })
 
   expect(announced).toEqual([4, 6])
+})
+
+test("a version with only typing is announced as that, unless a revision before it was not heard of", () => {
+  const { client, channels } = realtime()
+  const announced: [number, OnlyNew | null][] = []
+  const changes = new ProjectChanges(client, PROJECT, 3, (revision, only) => announced.push([revision, only]))
+  const channel = channels[0]
+  channel.deliver("changed", { revision: 4, quiet: true })
+  channel.deliver("changed", { revision: 5 })
+  channel.deliver("changed", { revision: 6, quiet: true })
+  // 7 was a picture, and its signal comes late or never.
+  channel.deliver("changed", { revision: 8, quiet: true })
+  channel.deliver("changed", { revision: 7 })
+  changes.seen(9)
+  channel.deliver("changed", { revision: 10, quiet: true })
+  expect(announced).toEqual([[4, "typing"], [5, null], [6, "typing"], [8, null], [10, "typing"]])
+})
+
+test("a revision that only holds suggestions is announced as that, and not when the one before it was missed", () => {
+  const { client, channels } = realtime()
+  const announced: [number, OnlyNew | null][] = []
+  new ProjectChanges(client, PROJECT, 0, (...signal) => announced.push(signal))
+  channels[0].deliver("changed", { revision: 1, quiet: "suggestions" })
+  channels[0].deliver("changed", { revision: 3, quiet: "suggestions" })
+  expect(announced).toEqual([[1, "suggestions"], [3, null]])
+})
+
+test("a revision holds only one thing when the server says so in so many words", () => {
+  const { client, channels } = realtime()
+  const announced: [number, OnlyNew | null][] = []
+  new ProjectChanges(client, PROJECT, 0, (...signal) => announced.push(signal))
+  channels[0].deliver("changed", { revision: 1, quiet: true })
+  channels[0].deliver("changed", { revision: 2 })
+  channels[0].deliver("changed", { revision: 3, quiet: "yes" })
+  expect(announced).toEqual([[1, "typing"], [2, null], [3, null]])
 })
 
 test("a revision the device already has, such as from its own save, is not announced", () => {

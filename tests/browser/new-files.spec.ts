@@ -19,7 +19,7 @@ const projectUrl = (id: string, path?: string) => new URL(`projects/${id}${path 
 
 const DRAWING = `${JSON.stringify({ type: "excalidraw", version: 2, source: "https://excalidraw.com", elements: [], appState: {}, files: {} }, null, 2)}\n`
 
-async function openProject(page: Page, files: Record<string, string>, folders: string[] = [], file?: string) {
+async function openProject(page: Page, files: Record<string, string>, folders: string[] = [], phone = false) {
   const fake = await fakeSupabase(page)
   const remote = fake.server.remote(person.id)
   const id = crypto.randomUUID()
@@ -27,8 +27,8 @@ async function openProject(page: Page, files: Record<string, string>, folders: s
   for (const folder of folders) await remote.saveFiles(id, crypto.randomUUID(), [{ op: "mkdir", path: folder }])
   for (const [path, content] of Object.entries(files)) await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path, content }])
   await signedIn(page)
-  await page.goto(projectUrl(id, file))
-  if (file) await expect(page.getByRole("button", { name: "Back to files and projects" })).toBeVisible({ timeout: 15_000 })
+  await page.goto(projectUrl(id))
+  if (phone) await expect(page.getByRole("button", { name: "Back to files and projects" })).toBeVisible({ timeout: 15_000 })
   else await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible({ timeout: 15_000 })
   return { fake, id }
 }
@@ -171,6 +171,19 @@ test("a new folder from the palette is named in the selected folder, and Enter c
   await expect.poll(() => [...fake.server.projects.get(id)!.folders]).toEqual(["notes/drafts"])
 })
 
+test("drawing import validates the file before writing it to a project", async ({ page }) => {
+  const { fake, id } = await openProject(page, { "a.md": "a\n" })
+  const picker = page.getByLabel("Import a file from this computer into the project")
+  const name = "sample.excalidraw"
+  await picker.setInputFiles({ name, mimeType: "application/json", buffer: Buffer.from("broken") })
+  await expect(page.getByText(/Import failed: invalid drawing sample/)).toBeVisible()
+  expect(fake.server.content(id, name)).toBeUndefined()
+  const content = JSON.stringify({ type: "excalidraw", version: 2, elements: [] })
+  await picker.setInputFiles({ name, mimeType: "application/json", buffer: Buffer.from(content) })
+  await expect.poll(() => fake.server.content(id, name)).toBe(content)
+  await expect(page.getByRole("tab", { name })).toBeVisible()
+})
+
 test("a new note that was never saved can be renamed, and is saved under the new name", async ({ page }) => {
   const { fake, id } = await openProject(page, { "a.md": "a\n" })
   // An imported note is not a file until it is saved; an edit keeps it as a draft across a reload.
@@ -207,7 +220,7 @@ test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 
   test("a dialog asks for the new note's name, and axe finds nothing in it", async ({ page, appErrors }) => {
-    const { fake, id } = await openProject(page, { "a.mdx": "a\n" }, [], "a.mdx")
+    const { fake, id } = await openProject(page, { "a.mdx": "a\n" }, [], true)
     await page.getByRole("button", { name: "Back to files and projects" }).click()
     await fromMenu(page, "New note")
     const dialog = page.getByRole("dialog", { name: "New note in Workspace root" })

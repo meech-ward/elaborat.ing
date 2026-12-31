@@ -344,6 +344,9 @@ test("a commenter, whose canvas has no tools, selects a shape with a click and c
   const menu = page.locator(".excalidraw .context-menu")
   await menu.getByRole("button", { name: /^Comment/ }).click()
   await send(page, "Make it bigger.")
+  // The keyboard shortcut starts the request. The third comment appears
+  // as a thread on the box only after the server has accepted it.
+  await expect(thread(page, "Sign up").getByText("Make it bigger.", { exact: true })).toBeVisible()
   expect(fake.comments.threads.map((entry) => ({ element: (entry.anchor as { element_id: string }).element_id, author: entry.createdBy }))).toEqual([
     { element: "box-1", author: person.id },
     { element: "idea", author: person.id },

@@ -105,6 +105,10 @@ select is((select data#>'{review,payload,provenance}' from results where name='a
 select is((select original_bundle from public.note_reviews where id=pg_temp.review()),pg_temp.payload(),'The complete original import remains archived');
 select is((select count(*)::int from public.file_versions where file_id=pg_temp.file_id()),2,'Acceptance writes one ordinary recoverable file version');
 select is((select revision::int from public.projects where id=pg_temp.project()),3,'Acceptance does not double-increment the project revision');
+reset role;
+select is(array(select m.payload->>'quiet' from realtime.messages m where m.topic='project:'||pg_temp.project() order by (m.payload->>'revision')::bigint),
+ array[null,'suggestions',null],'Stored suggestions say that no file is new, and a decision does not');
+set local role authenticated;
 select is(public.decide_note_review(pg_temp.project(),pg_temp.review(),1,'b9000000-0000-4000-8000-000000000002','accept','first'),(select data from results where name='accepted'),'Acceptance retries return the exact original result');
 select is((select count(*)::int from public.file_versions where file_id=pg_temp.file_id()),2,'A retried accept never writes a duplicate version');
 select throws_ok($$select public.decide_note_review(pg_temp.project(),pg_temp.review(),1,gen_random_uuid(),'accept','last')$$,'40001',null,'An overlapping stale decision cannot overwrite the winning decision');

@@ -416,14 +416,25 @@ test("a half-written comment and reply are still there when the panel opens agai
   await expect(panel(page)).toBeHidden()
 
   await toggle(page).click()
+  const comment = panel(page).getByRole("textbox", { name: "New comment" })
   await expect(whole.getByRole("textbox", { name: "Reply" })).toHaveValue("Half a thought")
-  // It waits for a click: opening the panel does not put the keyboard in it.
+  await expect(comment).toHaveValue("Half a comment")
+  // They wait for a click: opening the panel does not put the keyboard in them.
   await expect(whole.getByRole("textbox", { name: "Reply" })).not.toBeFocused()
+  await expect(comment).not.toBeFocused()
   await whole.getByRole("textbox", { name: "Reply" }).press("ControlOrMeta+Enter")
   await expect(whole.getByRole("paragraph").filter({ hasText: "Half a thought" })).toBeVisible()
   await whole.getByRole("button", { name: "Reply" }).click()
   await expect(whole.getByRole("textbox", { name: "Reply" })).toHaveValue("")
   expect(fake.comments.comments.map((comment) => comment.body)).toEqual(["Is the plan still current?", "Half a thought"])
+
+  // Given up, it is gone for good.
+  await comment.press("Escape")
+  await expect(comment).toHaveCount(0)
+  await toggle(page).click()
+  await toggle(page).click()
+  await expect(whole).toBeVisible()
+  await expect(comment).toHaveCount(0)
 })
 
 test("the shortcut shows the panel and focus goes back to the toggle when it closes", async ({ page }) => {
@@ -583,4 +594,76 @@ test.describe("on a phone", () => {
       .toBe(true)
     await expect(sheet.getByRole("textbox", { name: "New comment" })).toBeFocused()
   })
+})
+
+for (const phone of [false, true]) test.describe(phone ? "touch drafts" : "desktop drafts", () => {
+  test.use({ viewport: { width: phone ? 390 : 1280, height: 844 }, hasTouch: phone })
+
+  for (const replying of [true, false]) test(`resume the selection in a ${replying ? "reply" : "new comment"} after dismissal and resize`, async ({ page }) => {
+    await openNote(page, { comments: ["Please explain"] })
+    await toggle(page).click()
+    await page.getByRole("button", { name: replying ? "Reply" : "Comment on the whole note", exact: true }).first().click()
+    const field = page.getByRole("textbox", { name: replying ? "Reply" : "New comment" })
+    await field.fill("Half a thought")
+    await field.press("Shift+ArrowLeft")
+    await field.press("Shift+ArrowLeft")
+    const check = async () => {
+      await expect(field).toHaveValue("Half a thought")
+      await expect.poll(() => field.evaluate((input: HTMLTextAreaElement) =>
+        [input.selectionStart, input.selectionEnd, input.selectionDirection])).toEqual([12, 14, "backward"])
+    }
+    await check()
+    await page.getByRole("button", { name: "Close comments" }).click()
+    await expect(field).toBeHidden()
+    await toggle(page).click()
+    await check()
+    await expect(field).not.toBeFocused()
+    if (phone) {
+      await page.setViewportSize({ width: 1024, height: 768 })
+      await expect(panel(page)).toBeVisible()
+      await check()
+    }
+    await field.press("Escape")
+    await expect(field).toBeHidden()
+    await page.getByRole("button", { name: replying ? "Reply" : "Comment on the whole note", exact: true }).first().click()
+    await expect(field).toHaveValue("")
+  })
+})
+
+test.describe("short comment sheet", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+
+  test("landscape keeps the anchor and reply controls together while typing", async ({ page }) => {
+    await openNote(page, { comments: ["Please explain. ".repeat(35)] })
+    await toggle(page).click()
+    await page.getByRole("button", { name: "Reply", exact: true }).click()
+    const field = page.getByRole("textbox", { name: "Reply" })
+    await field.fill("Half a thought")
+    await page.setViewportSize({ width: 844, height: 390 })
+    await expect(field).toBeFocused()
+    await expect(page.getByRole("button", { name: "Go to Whole note" })).toBeInViewport({ ratio: 0.99 })
+    await expect(field).toBeInViewport({ ratio: 0.99 })
+    await expect(page.getByRole("button", { name: "Reply", exact: true })).toBeInViewport({ ratio: 0.99 })
+    await field.blur()
+    await expect(page.getByText(/^Please explain/)).toBeVisible()
+    await expect(field).toHaveValue("Half a thought")
+  })
+})
+
+test("a draft still asks before leaving after the list of comments refreshes", async ({ page }) => {
+  const { fake, id } = await openNote(page)
+  await toggle(page).click()
+  await panel(page).getByRole("button", { name: "Comment on the whole note" }).first().click()
+  const field = panel(page).getByRole("textbox", { name: "New comment" })
+  const asks = () => page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })))
+  expect(await asks()).toBe(false)
+  await field.fill("Still writing")
+  await expect.poll(asks).toBe(true)
+  commentAsSomeoneElse(fake, id, "A new thread")
+  fake.signal(id, fake.server.projects.get(id)!.revision)
+  await expect(panel(page).getByText("A new thread")).toBeVisible()
+  await expect(field).toHaveValue("Still writing")
+  expect(await asks()).toBe(true)
+  await field.clear()
+  await expect.poll(asks).toBe(false)
 })

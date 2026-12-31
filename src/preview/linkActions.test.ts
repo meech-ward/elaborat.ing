@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { actionsPlace, headingFor, isDestination } from "./linkActions"
+import { actionsPlace, isDestination } from "./linkActions"
 
 describe("where the actions on a link go", () => {
   // A column of text from 20 to 370 with a line every 28, each 20 high, in a phone's note.
@@ -66,14 +66,6 @@ describe("where the actions on a link go", () => {
     const last = line(16, 200, 100)
     expect(actionsPlace(last, { ...phone, taken, links: [right(14)] })).toEqual({ left: 8, top: last.top - 28 - 46 })
   })
-})
-
-test("a heading is found by GitHub's name for it", () => {
-  const headings = ["Goals", "What's next? (soon)", "Deep & wide", "Goals", "goals-1", "Über snake_case", " Étape 2 "].map((textContent) => ({ textContent }))
-  const at = (id: string) => headings.findIndex((heading) => heading === headingFor(headings, id))
-  expect(["goals", "whats-next-soon", "deep--wide", "goals-1", "goals-1-1", "über-snake_case", "étape-2"].map(at)).toEqual([0, 1, 2, 3, 4, 5, 6])
-  expect(at("Goals")).toBe(0)
-  expect(at("nowhere")).toBe(-1)
 })
 
 test("a link goes to a file, a heading, an email address or a web page, and nowhere else", () => {

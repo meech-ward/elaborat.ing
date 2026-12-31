@@ -83,7 +83,7 @@ function SearchResults({ account }: { account: ProjectAccount }) {
         }
         return hits
       }
-      const remote = account.online && !account.local && navigator.onLine ? searchAllProjects(trimmed, abort.signal, hits => { remoteHits = hits; publish() }).catch(error => {
+      const remote = account.online && !account.local && navigator.onLine ? searchAllProjects(account.userId, trimmed, abort.signal, hits => { remoteHits = hits; publish() }).catch(error => {
         if (abort.signal.aborted) throw error
         return { hits: [], warning: "Online search could not finish. Results saved on this device are still shown." }
       })
@@ -93,7 +93,7 @@ function SearchResults({ account }: { account: ProjectAccount }) {
       }).catch(() => publish(true, "Search could not finish. Try again."))
     }, 300)
     return () => { clearTimeout(timer); abort.abort() }
-  }, [account.local, account.online, library, state.entries, trimmed])
+  }, [account.local, account.online, account.userId, library, state.entries, trimmed])
   const answered = result?.query === trimmed ? result : null
   const hits = answered?.hits ?? []
   useLayoutEffect(() => {

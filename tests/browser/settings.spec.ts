@@ -405,3 +405,25 @@ test("the code editor and the drawing canvas take the chosen palette's colours, 
     })
   await expect.poll(editorBackground).toBe(cherry.panel.toUpperCase())
 })
+
+test("staying after a cancelled navigation resumes a failed settings download", async ({ page, appErrors }) => {
+  appErrors.expect("Settings could not load.")
+  await fakeSupabase(page)
+  let fail!: () => void
+  const blocked = new Promise<void>(resolve => { fail = resolve })
+  await page.route("**/assets/SettingsSections-*.js", async route => {
+    await blocked
+    await route.abort()
+  })
+  await page.goto(APP_URL)
+  const requested = page.waitForRequest(/SettingsSections-.*\.js/)
+  await page.getByRole("button", { name: "Settings" }).click()
+  await requested
+  await page.evaluate(() => window.dispatchEvent(new Event("beforeunload")))
+  const failed = page.waitForEvent("requestfailed", request => request.url().includes("SettingsSections-"))
+  fail()
+  await failed
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  await page.keyboard.press("Shift")
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible()
+})

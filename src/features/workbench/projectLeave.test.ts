@@ -44,3 +44,19 @@ describe('live project departure', () => {
     await expect(prepareProjectLeave(f.sessions,true,async()=>{f.current.pending=true;})).rejects.toThrow('in progress');expect(f.frozen()).toBe(false);
   });
 });
+
+test("an open image has no in-memory draft to persist, but leaving waits for a save", async () => {
+  const f = fixture();
+  const image: OperationSession = { state: f.session.state, freeze: f.session.freeze, release: f.session.release, storedImage: true };
+  const sessions = new Map([["photo.png", image]]);
+  let flushed = 0;
+  const leave = () => prepareProjectLeave(sessions, true, async () => { flushed++; });
+  (await leave())();
+  f.current.dirty = true;
+  f.current.reconciled = false;
+  (await leave())();
+  expect(flushed).toBe(2);
+  f.current.saving = true;
+  await expect(leave()).rejects.toThrow("in progress");
+  expect(f.frozen()).toBe(false);
+});

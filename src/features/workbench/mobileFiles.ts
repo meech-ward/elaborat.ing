@@ -111,15 +111,6 @@ export function answerMobileFiles(raw: unknown, scope: ProjectScope, inventory: 
   return mobileFilePage(paths(), data.query, data.offset)
 }
 
-/** Let a native navigation stack capture the note after its link menu closes. */
-export function prepareFileVisit() {
-  let ready: Promise<void> | undefined
-  window.dispatchEvent(new CustomEvent("elaborating:file-visit:v1", {
-    detail: { waitFor(preview: Promise<void>) { ready = preview } },
-  }))
-  return ready
-}
-
 type MobileFiles = Inventory & {
   enabled: boolean
   projectId: string
@@ -131,7 +122,7 @@ type MobileFiles = Inventory & {
   openError?: string
 }
 
-export function useMobileFiles({ enabled, project, projectId, href, visible, drafts, open, title, directories = [], problem, failedPath, failedAttempt, openError, retryLink, create, manage, keepDraft, trackedOpen }: MobileFiles) {
+export default function MobileFiles({ enabled, project, projectId, href, visible, drafts, open, title, directories = [], problem, failedPath, failedAttempt, openError, retryLink, create, manage, keepDraft, trackedOpen }: MobileFiles) {
   const inventoryKey = JSON.stringify([visible, drafts, directories, project?.access])
   // Repeating a synchronous failure can batch the clear and the identical error.
   // Give the new attempt its own command key without replacing the route.
@@ -174,4 +165,5 @@ export function useMobileFiles({ enabled, project, projectId, href, visible, dra
       queueMicrotask(() => window.dispatchEvent(new Event("elaborating:file-availability:v1")))
     }
   }, [enabled, projectId, href, title, version, lifetime, problem, failedPath, openError, canCreate, canManage, canKeepDraft])
+  return null
 }

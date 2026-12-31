@@ -30,22 +30,25 @@ const once = (text: string, words: string) => {
  * still there moves with it. One whose text changed is displaced: it cannot
  * be accepted, and comes back only when its exact words are there again.
  */
-export function placeSuggestions(base: string, suggestions: readonly Suggestion[], displaced: readonly Displaced[], next: string): Placed {
+export function placeSuggestions(base: string, suggestions: readonly Suggestion[], displaced: readonly Displaced[], next: string, continued?: ReadonlySet<string>): Placed {
   const placed: Suggestion[] = [],
     left: Displaced[] = []
   const changes = textChanges(base, next)
   let index = 0,
     shift = 0
-  const move = (item: Suggestion, from: number) => {
+  const move = (item: Omit<Suggestion, "from" | "to">, from: number) => {
     placed.push({ ...item, from, to: from + item.expected.length })
   }
   for (const item of suggestions) {
-    while (index < changes.length && changes[index].to <= item.from && !(changes[index].from === item.to && changes[index].to > item.to)) {
+    // An insertion has no selected words. Either neighbour changing can
+    // change its meaning, including a replacement ending at the caret.
+    const insertion = item.from === item.to
+    while (index < changes.length && (insertion ? changes[index].to < item.from : changes[index].to <= item.from)) {
       shift += changes[index].insert.length - (changes[index].to - changes[index].from)
       index++
     }
     const change = changes[index]
-    const touched = change && (item.from === item.to ? change.from < item.from : change.from < item.to)
+    const touched = change && (insertion ? change.from <= item.from : change.from < item.to)
     if (!touched) {
       move(item, item.from + shift)
       continue
@@ -62,10 +65,26 @@ export function placeSuggestions(base: string, suggestions: readonly Suggestion[
     else left.push(withoutPlace(base, item))
   }
   for (const item of displaced) {
-    const { before, after, ...rest } = item,
-      at = once(next, before + item.expected + after)
-    if (at < 0 || before.length + after.length < 8) left.push(item)
-    else move(rest as Suggestion, at + before.length)
+    const { before, after, ...rest } = item
+    // An insertion has no original words to find again. The same context
+    // can now belong to a different passage, even if it occurs only once.
+    // The client can also supply a fresh proposal computed from an
+    // acknowledged decision on this text. It has not lost its place.
+    if (!item.expected && !continued?.has(item.id)) {
+      // Only a complete short note can prove that the original text
+      // returned. Truncation can drop one extra UTF-16 unit at a pair.
+      if (before.length < CONTEXT - 1 && after.length < CONTEXT - 1 && next === before + after) {
+        move(rest, before.length)
+      } else left.push(item)
+      continue
+    }
+    const at = once(next, before + item.expected + after)
+    // A blank side records a note edge. New paragraphs may extend it,
+    // but do not accept part of a longer word or number.
+    const from = at + before.length
+    const joined = (!before && /\S/.test(next[from - 1] ?? "")) || (!after && /\S/.test(next[from + item.expected.length] ?? ""))
+    if (at < 0 || before.length + after.length < 8 || joined) left.push(item)
+    else move(rest, from)
   }
   placed.sort((a, b) => a.from - b.from || a.to - b.to)
   // A review keeps at least one character between suggestions, so each stays its own decision.

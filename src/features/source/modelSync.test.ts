@@ -53,6 +53,22 @@ describe("syncModelDocument", () => {
     expect(model.getValue()).toBe("server replacement")
   })
 
+  it("holds back a parent replacement only during the change it emits", () => {
+    const sync = createModelDocumentSync({ text: "First", docId: 1 })
+    const { model } = fakeModel("First")
+    const changes: string[] = []
+    const publish = sync.editsOnly((text: string) => { changes.push(text) })
+    const set = model.setValue
+    model.setValue = text => {
+      set(text)
+      sync.emitted(text)
+      publish(text)
+    }
+    sync.receive(model, { text: "Theirs", docId: 2 })
+    model.setValue("Theirs and mine")
+    expect(changes).toEqual(["Theirs and mine"])
+  })
+
   it("external identity wins over pending typing and always isolates undo", () => {
     const { calls, model } = fakeModel("typed")
     const sync = createModelDocumentSync({text:"",docId:1})

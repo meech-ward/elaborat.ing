@@ -188,6 +188,7 @@ export function editBlock(
 export function encodeInlineInput(
   value: string,
   format: DocumentSnapshot["format"],
+  inTable = false,
 ): string {
   let result = "";
   let plain = "";
@@ -196,7 +197,7 @@ export function encodeInlineInput(
     plain = "";
   };
   for (let index = 0; index < value.length;) {
-    if (value[index] === "\\" && index + 1 < value.length) {
+    if (value[index] === "\\" && index + 1 < value.length && (!inTable || /[*_`~]/.test(value[index + 1]))) {
       // A deliberately escaped marker remains visibly literal.
       plain += value[index + 1];
       index += 2;
@@ -207,7 +208,9 @@ export function encodeInlineInput(
       const { mark, end } = formatting;
       const inner = value.slice(index + mark.length, end);
       flush();
-      result += mark + (mark === "`" ? inner : encodeProseText(inner, format, "marks")) + mark;
+      // GFM splits a row at an unescaped pipe even inside code spans.
+      const code = inTable ? inner.replaceAll("|", "\\|") : inner;
+      result += mark + (mark === "`" ? code : encodeProseText(inner, format, "marks")) + mark;
       index = end + mark.length;
       continue;
     }

@@ -97,7 +97,7 @@ export function DrawingView({
   onOperationSession,
   blocked = false,
   navigation,
-  savedRevision,
+  savedFile,
   syncConflict = null,
   onResolveConflict,
   onDeletedElsewhere,
@@ -111,8 +111,8 @@ export function DrawingView({
   onOperationSession?: (path: string, session: OperationSession | null) => void;
   blocked?: boolean;
   navigation?: ReactNode;
-  /** The saved copy's revision in the latest file list; a change made elsewhere shows up here. */
-  savedRevision?: string | null;
+  /** A fresh listing retries a failed read even if the saved revision is unchanged. */
+  savedFile?: WorkspaceFileRef;
   /** What this file met on the server, when its sync stopped for a choice. */
   syncConflict?: DocumentConflict | null;
   onResolveConflict?: (choice: ConflictChoice) => Promise<ConflictResolution | void>;
@@ -124,6 +124,7 @@ export function DrawingView({
   readOnly?: string | null;
 }) {
   const path = initial.path;
+  const savedRevision = savedFile?.revision;
   const conflicted = syncConflict !== null;
   const theme = useCanvasTheme();
   const desktop = useDesktopFrame();
@@ -186,7 +187,7 @@ export function DrawingView({
   // (below; in a chat's panel, while the drawing is not on screen), which as
   // a draft would undo that newer copy.
   const persistDraft = useCallback(async () => {
-    if (readOnly || baseRevision === ARRIVING_REVISION || isStaleCleanDraft(dirty, baseRevision, savedRevision)) return;
+    if (readOnly || isStaleCleanDraft(dirty, baseRevision, savedRevision)) return;
     await client.persistDrafts([{ path, content: currentText(), baseRevision }]);
   }, [client, path, currentText, baseRevision, readOnly, dirty, savedRevision]);
   // A conflict choice is being stored (settleChoice): edits go on, and are kept once it is.
@@ -263,6 +264,7 @@ export function DrawingView({
       setSourceError(null);
       return;
     }
+    fromCanvas.current = null;
     const { parsed, error } = tryParse(text, path);
     setSourceError(error);
     if (!parsed) return;
@@ -273,7 +275,8 @@ export function DrawingView({
   const adopt = useCallback((content: string, revision: string): DrawingScene | null => {
     const { parsed, error } = tryParse(content, path);
     setOriginal(parsed);
-    if (parsed) setScene(parsed.scene);
+    fromCanvas.current = parsed ? content : null;
+    setScene(parsed?.scene ?? null);
     setSourceError(error);
     if (!parsed) setMode("source");
     latest.current = { ...latest.current, sourceDraft: content };
@@ -417,18 +420,24 @@ export function DrawingView({
   const showCanvas = useCallback(() => setCanvasShown(true), []);
   const holdBack = embedded && (!active || (!canvasReady && !waited));
 
+  // The person can make an edit while the saved copy is being read.
+  const shown = useRef({ scene, sourceDraft, dirty, persistDraft });
+  useLayoutEffect(() => {
+    shown.current = { scene, sourceDraft, dirty, persistDraft };
+  }, [scene, sourceDraft, dirty, persistDraft]);
+
   // A newer saved copy (from another tab, or brought in by sync): an untouched
   // drawing takes it; one with edits keeps them and offers the choice.
   const checking = useRef(false);
   useEffect(() => {
     if (savedRevision === undefined || savedRevision === null || savedRevision === baseRevision || saving || holdBack) return;
-    if (changedElsewhere?.revision === savedRevision || checking.current) return;
+    if ((dirty && changedElsewhere?.revision === savedRevision) || checking.current) return;
     checking.current = true;
     void client
       .read(path)
       .then((read) => {
         if (read.revision === null || read.savedContent === null || read.revision === baseRevision) return;
-        if (dirty) setChangedElsewhere({ revision: read.revision, content: read.savedContent });
+        if (shown.current.dirty) setChangedElsewhere({ revision: read.revision, content: read.savedContent });
         else setArrived(adopt(read.savedContent, read.revision));
       })
       .catch(() => {
@@ -437,13 +446,8 @@ export function DrawingView({
       .finally(() => {
         checking.current = false;
       });
-  }, [savedRevision, baseRevision, saving, changedElsewhere, client, path, dirty, adopt, holdBack]);
+  }, [savedFile, savedRevision, baseRevision, saving, changedElsewhere, client, path, dirty, adopt, holdBack]);
 
-  // `shown`: what the last render holds, as its `persistDraft` keeps it.
-  const shown = useRef({ scene, sourceDraft, dirty, persistDraft });
-  useLayoutEffect(() => {
-    shown.current = { scene, sourceDraft, dirty, persistDraft };
-  }, [scene, sourceDraft, dirty, persistDraft]);
   // Keep theirs and Keep both leave this device's version, unsaved edits
   // included, in the copy, so the editor then shows the version taken.
   const settleConflict = async (choice: ConflictChoice) => {
@@ -614,6 +618,7 @@ export function DrawingView({
     return () => cancelAnimationFrame(frame);
   }, [view]);
 
+  const waiting = embedded && savedRevision != null && !changedElsewhere && isStaleCleanDraft(dirty, baseRevision, savedRevision);
   const duplicateKey = commandShortcut("D", isApplePlatform());
   const fullBleed = desktop && active && view !== "source" && scene !== null;
   const { focus } = useWorkbenchPresentation();
@@ -632,25 +637,21 @@ export function DrawingView({
         status={readOnly ? "View only" : persistenceFailure ? "Not saved" : saving ? "Saving locally" : undefined}
         save={!readOnly && dirty ? { disabled: saving, onSave: () => void save() } : null}
         actions={[
-          ...(readOnly ? [] : [{ label: "Save", disabled: saving, onSelect: () => void save() }]),
-          ...(!readOnly && client.projectId ? [{ label: "Insert image", disabled: locked || view === "source" || !scene, onSelect: chooseImage }] : []),
-          ...(onDuplicate ? [{ label: "Duplicate", shortcut: duplicateKey.label, keyShortcuts: duplicateKey.aria, onSelect: onDuplicate }] : []),
-          { label: "SVG", disabled: !scene, onSelect: () => void exportSvg() },
-          { label: "PNG", disabled: !scene, onSelect: () => void exportPng() },
-          { label: "Excalidraw", onSelect: exportNative },
+          ...(readOnly ? [] : [{ label: "Save", disabled: waiting || saving, onSelect: () => void save() }]),
+          ...(!readOnly && client.projectId ? [{ label: "Insert image", disabled: waiting || locked || view === "source" || !scene, onSelect: chooseImage }] : []),
+          ...(onDuplicate ? [{ label: "Duplicate", disabled: waiting, shortcut: duplicateKey.label, keyShortcuts: duplicateKey.aria, onSelect: onDuplicate }] : []),
+          { label: "SVG", disabled: waiting || !scene, onSelect: () => void exportSvg() },
+          { label: "PNG", disabled: waiting || !scene, onSelect: () => void exportPng() },
+          { label: "Excalidraw", disabled: waiting, onSelect: exportNative },
         ] satisfies MenuEntry[]}
       />
-      {persistenceFailure && <Banner role="alert" tone="danger" className="canvas-save-failure" action={<BannerAction onClick={() => {
-        if (persistenceFailure.retry === "save") void save();
-        else void persistDraft().then(() => setPersistenceFailure(null), error => setPersistenceFailure({ message: message(error), retry: "draft" }));
-      }}>Retry local save</BannerAction>}>Your edits are still open. {persistenceFailure.message}</Banner>}
 
       {imagePicker && client.projectId && <LazyImagePicker
         open={imagePicker} onOpenChange={setImagePicker} projectId={client.projectId} target="drawing"
         images={projectImages} readImage={client.readImage} onChooseMany={insertImages}
         importFromURL={client.projectId === LOCAL_PROJECT_ID ? undefined : async (url,signal) => {
           const { importProjectImageURL } = await import("@/features/images/importURL");
-          return importProjectImageURL(client.projectId!, url,signal);
+          return importProjectImageURL(client, url,signal);
         }}
       />}
       {preparingImages && <p role="status" className="px-3 text-sm text-muted-foreground">Preparing images…</p>}
@@ -669,7 +670,7 @@ export function DrawingView({
         {notice && <span>{notice}</span>}
       </div>
 
-      {persistenceFailure && <Banner role="alert" tone="danger" className="mt-2" action={<BannerAction onClick={() => {
+      {persistenceFailure && <Banner role="alert" tone="danger" className="mt-2 canvas-save-failure" action={<BannerAction onClick={() => {
         if (persistenceFailure.retry === "save") void save();
         else void persistDraft().then(() => setPersistenceFailure(null), error => setPersistenceFailure({ message: message(error), retry: "draft" }));
       }}>Retry local save</BannerAction>}>Your edits are still open. {persistenceFailure.message}</Banner>}

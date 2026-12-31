@@ -78,19 +78,19 @@ export function CanvasControls({
   areaRef,
   size,
   viewOnly,
+  diagram,
   comment = null,
   sound = null,
   immersive = false,
-  generated = false,
 }: {
   immersive?: boolean;
-  generated?: boolean;
   store: CanvasUiStore;
   commands: CanvasCommands;
   /** The area element, which the canvas reads to fit and zoom the scene. */
   areaRef: RefObject<HTMLDivElement | null>;
   size: IslandSize;
   viewOnly: boolean;
+  diagram?: boolean;
   /** Comment on the one selected element, first in More tools; null where comments cannot be written. */
   comment?: { shortcut: { label: string; aria: string }; onComment: () => void } | null;
   /** The pencil sound of elements being sketched in, and turning it on or off. */
@@ -99,7 +99,7 @@ export function CanvasControls({
   const ui = useSyncExternalStore(store.subscribe, store.get, store.get);
   // The menu portal uses window coordinates, outside the canvas's fold margins.
   // Keep the whole menu on the same pane as its trigger and clear of the native bar.
-  const { topInset, folds } = useWorkbenchPresentation();
+  const { installed, topInset, folds } = useWorkbenchPresentation();
   const collisionPadding = size === "touch" && topInset ? {
     top: folds.top + topInset, left: folds.left + 8, right: folds.right + 8, bottom: folds.bottom + 8,
   } : undefined;
@@ -111,17 +111,17 @@ export function CanvasControls({
   const [fit, setFit] = useState<number | null>(null);
   useEffect(() => {
     const area = areaRef.current;
-    if (!area || viewOnly) return;
+    if (!area || viewOnly || (size === "touch" && !installed)) return;
     // It reports the area's size once it starts watching, and on every change.
     const observer = new ResizeObserver(() => setFit(size === "touch" ? Math.max(2, Math.floor((area.clientWidth - 32 - 112 - 8 - 48) / 50)) : islandToolsFitting(area.clientWidth)));
     observer.observe(area);
     return () => observer.disconnect();
-  }, [areaRef, size, viewOnly]);
-  const available = generated ? [canvasTools.hand, canvasTools.select] : islandTools[size];
-  const shown = fit === null ? available : available.slice(0, fit);
+  }, [areaRef, size, viewOnly, installed]);
+  const palette = diagram ? [canvasTools.hand, canvasTools.select] : islandTools[size];
+  const shown = fit === null || (size === "touch" && !installed) ? palette : palette.slice(0, fit);
   // Read here, not when this module loads: the design system's style guide
   // imports this feature, so its exports can still be loading then.
-  const more = (generated ? [] : Object.values(canvasTools) as CanvasTool[]).filter((tool) => !shown.includes(tool));
+  const more = (diagram ? [] : Object.values(canvasTools) as CanvasTool[]).filter((tool) => !shown.includes(tool));
   const current = islandTool(ui.tool);
   const pick = (tool: string) => commands.pickTool(nativeTool(tool));
   // Where the keyboard goes once More tools closes: the canvas after a tool
@@ -148,7 +148,7 @@ export function CanvasControls({
           },
         ]
       : []),
-    ...[...more.map((tool) => ({ ...tool, group: "tools" })), ...(generated ? [] : extraTools)].map((tool) => ({
+    ...[...more.map((tool) => ({ ...tool, group: "tools" })), ...(diagram ? [] : extraTools)].map((tool) => ({
       label: tool.label,
       shortcut: tool.shortcut,
       group: tool.group,
@@ -175,6 +175,12 @@ export function CanvasControls({
         commands.toggleLock();
       },
     },
+    // A desktop has it in the zoom island.
+    ...(size === "touch" ? [
+      { label: "Fit drawing", group: "fit", onSelect: commands.fit },
+      { label: "Zoom in", group: "fit", disabled: ui.zoom >= MAX_ZOOM, onSelect: () => commands.zoomTo(ui.zoom + ZOOM_STEP) },
+      { label: "Zoom out", group: "fit", disabled: ui.zoom <= MIN_ZOOM, onSelect: () => commands.zoomTo(ui.zoom - ZOOM_STEP) },
+    ] : []),
     {
       label: "Library",
       group: "library",
@@ -187,14 +193,10 @@ export function CanvasControls({
     { label: "Redo", shortcut: redoKey.label, keyShortcuts: redoKey.aria, group: "history", disabled: !history.redo, onSelect: commands.redo },
   ];
   // Phones have no keys to show.
-  const navigationEntries: MenuEntry[] = [
-    { label: "Fit drawing", onSelect: commands.fit, group: "zoom" },
-    { label: "Zoom in", onSelect: () => commands.zoomTo(ui.zoom + ZOOM_STEP), group: "zoom" },
-    { label: "Zoom out", onSelect: () => commands.zoomTo(ui.zoom - ZOOM_STEP), group: "zoom" },
-    { label: "Reset zoom", onSelect: () => commands.zoomTo(1), group: "zoom" },
-  ];
-  const allowedEntries = [...navigationEntries, ...entries.filter(entry => !generated || !["Mermaid to Excalidraw", "Library", "Keep tool active"].includes(entry.label))];
-  const menu = size === "touch" ? allowedEntries.map((entry) => ({ ...entry, shortcut: undefined })) : allowedEntries;
+  const available = diagram ? entries.filter(entry =>
+    entry.group === "comment" || entry.group === "fit" || entry.group === "history"
+  ) : entries;
+  const menu = size === "touch" ? available.map((entry) => ({ ...entry, shortcut: undefined })) : available;
   const finalFocus = () => (after === "canvas" ? (commands.canvas() ?? true) : after !== "stay");
   const inMore = more.some((tool) => tool.id === current) || extraTools.some((tool) => tool.id === current);
   return (
@@ -217,7 +219,7 @@ export function CanvasControls({
               : "pointer-events-auto absolute top-4 left-1/2 -translate-x-1/2"
           }
         >
-          <ToolGroup value={current} onValueChange={pick} aria-label="Drawing tools">
+          <ToolGroup value={current} onValueChange={pick} aria-label={diagram ? "Diagram navigation" : "Drawing tools"}>
             {shown.map((tool) => (
               <ToolButton key={tool.id} tool={tool} />
             ))}

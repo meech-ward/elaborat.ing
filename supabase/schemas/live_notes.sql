@@ -436,7 +436,7 @@ end;
 $$;
 revoke all on function private.link_version(uuid, uuid, bigint) from public, anon, authenticated;
 
--- A person's name as the people in their projects see it, never their address.
+-- A person's name as the people in their projects see it everywhere: without one, their address (list_members).
 create function private.live_actor_name(user_id uuid)
 returns text
 language sql
@@ -444,7 +444,7 @@ stable
 security definer
 set search_path = ''
 as $$
-  select coalesce((select private.person_name(u.raw_user_meta_data, 'Member') from auth.users u where u.id = live_actor_name.user_id), 'Former member')
+  select coalesce((select private.person_name(u.raw_user_meta_data, u.email::text) from auth.users u where u.id = live_actor_name.user_id), 'Former member')
 $$;
 revoke all on function private.live_actor_name(uuid) from public, anon, authenticated;
 

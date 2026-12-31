@@ -1,3 +1,4 @@
+import { sectionAnchor } from "../comments/placement";
 import type { FluidProjection } from "./fluidProjection";
 
 // Commented text between the note's source and its rendered document. The
@@ -46,7 +47,23 @@ export function sourceRangeForFluid(
   let start = Infinity;
   let end = -Infinity;
   let nearest = { distance: Infinity, offset: -1 };
+  if (from < to) {
+    for (const item of projection.mapping.nodes) {
+      if (!item.node.isAtom || item.pos < from || item.end > to) continue;
+      start = Math.min(start, item.from);
+      end = Math.max(end, item.to);
+    }
+  }
   for (const leaf of projection.mapping.leaves) {
+    if (from < to) {
+      // The neighbouring leaf shares a caret position, but none of its
+      // words are selected. Keep paired marks only around selected words.
+      if (leaf.end <= from || leaf.pos >= to) continue;
+      for (const frame of leaf.frames) if (from <= frame.pos && frame.end <= to && (from < frame.pos || frame.end < to)) {
+        start = Math.min(start, frame.from);
+        end = Math.max(end, frame.to);
+      }
+    }
     for (let index = 0; index < leaf.boundaries.length; index++) {
       const offset = leaf.boundaries[index];
       if (offset == null) continue;
@@ -64,4 +81,23 @@ export function sourceRangeForFluid(
     return caret < 0 ? null : { from: caret, to: caret };
   }
   return start < end ? { from: start, to: end } : null;
+}
+
+/** The shortcut also sends unsupported headings so the note can explain why. */
+export function headingCaret(projection: Pick<FluidProjection, "mapping">, pos: number): Range | null {
+  const heading = projection.mapping.nodes.find(({ ast, pos: start, end }) => ast.type === "heading" && start < pos && pos < end);
+  return heading ? { from: heading.from, to: heading.from } : null;
+}
+
+/** Offer a section comment only where the source can anchor it. */
+export function sectionCaret(projection: Pick<FluidProjection, "mapping" | "text">, pos: number): Range | null {
+  const caret = headingCaret(projection, pos);
+  if (!caret) return null;
+  try {
+    sectionAnchor(projection.text, caret.from);
+    return caret;
+  } catch (error) {
+    if (error instanceof RangeError) return null;
+    throw error;
+  }
 }

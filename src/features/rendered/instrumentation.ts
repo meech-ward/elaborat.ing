@@ -33,7 +33,7 @@ export { encodeTextLeaf } from './sourceRegions';
 export type SourceRange = { from: number; to: number };
 
 /** An editable run of prose with its exact source range. */
-export type TextLeaf = SourceRange & { expected: string; literal?: boolean; code?: CodeRegion; within?: ProseWithin; around?: readonly [string, string] };
+export type TextLeaf = SourceRange & { expected: string; literal?: boolean; tight?: boolean; code?: CodeRegion; within?: ProseWithin; around?: readonly [string, string] };
 
 export type { LiteralPropKind };
 
@@ -59,6 +59,7 @@ export type ComponentSlot = SourceRange & {
 
 export type Instrumentation = BlockMap & {
   leaves: TextLeaf[];
+  tables: SourceRange[];
   components: ComponentSlot[];
 };
 
@@ -241,8 +242,9 @@ export function extractLiteralProps(
 
 function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDefinition[] = COMPONENT_CATALOG): Instrumentation {
   const elements: Array<MdxJsxElement & SourceRange> = [];
-  const texts: Array<{ range: SourceRange; within?: ProseWithin; spaces?: string }> = [];
+  const texts: Array<{ range: SourceRange; within?: ProseWithin; spaces?: string; afterMark?: boolean }> = [];
   const codes: TextLeaf[] = [];
+  const tables: SourceRange[] = [];
   const around = new Map<unknown, ProseWithin | undefined>();
 
   visit(tree as never, (node: unknown, _index: unknown, parent: unknown) => {
@@ -263,10 +265,17 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
     if (typed.type === "text" && typeof typed.value === "string") {
       if (typed.value.trim() === "") return;
       const range = offsets(typed);
-      if (range) texts.push({ range, within, spaces: spacesAfter(source, node, parent, range.to) });
+      if (range) {
+        const previous = typeof _index === "number" && _index > 0
+          ? (parent as { children: { type: string }[] }).children[_index - 1] : undefined;
+        texts.push({ range, within, spaces: spacesAfter(source, node, parent, range.to), afterMark: previous && FORMATTED.has(previous.type) });
+      }
     }
-    if (typed.type === "table")
+    if (typed.type === "table") {
+      const range = offsets(typed);
+      if (range) tables.push(range);
       for (const { at } of openCells(source, typed)) texts.push({ range: { from: at, to: at }, within });
+    }
     if (typed.type === 'code' && typeof typed.value === 'string') {
       const range = offsets(typed);
       if (range) {
@@ -323,7 +332,7 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
 
   const leaves: TextLeaf[] = texts
     .filter(({ range }) => !insideUnsupported(range))
-    .map(({ range, within, spaces = '' }) => {
+    .map(({ range, within, spaces = '', afterMark }) => {
       const literal = components.some(component => component.editableChildren && range.from >= component.from && range.to <= component.to);
       const to = range.to + (literal ? spaces.length : 0);
       return {
@@ -331,7 +340,7 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
         to,
         expected: source.slice(range.from, to),
         ...(within ? { within } : {}),
-        ...(range.from === range.to && CLOSES_TIGHTLY.test(source.slice(0, range.from)) ? { tight: true } : {}),
+        ...((range.from === range.to || afterMark) && CLOSES_TIGHTLY.test(source.slice(0, range.from)) ? { tight: true } : {}),
         ...(literal ? { literal: true } : {}),
       };
     });
@@ -350,6 +359,7 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
         .map(({ from, to, expected }) => ({ from, to, expected })),
     ],
     components,
+    tables,
     ...blockMap,
   };
 }
@@ -408,7 +418,7 @@ const editableChildNames = new Set([
 ]);
 
 /** Text that ends in closing marks which a letter right after them would stop from closing. */
-const CLOSES_TIGHTLY = /(?:_|[^\p{L}\p{N}\s*~][*~]+)$/u;
+export const CLOSES_TIGHTLY = /(?:_|[^\p{L}\p{N}\s*~][*~]+)$/u;
 const FORMATTED = new Set(['strong', 'emphasis', 'delete', 'inlineCode', 'link']);
 
 /**
@@ -650,7 +660,10 @@ function markPlugin(
       slotByRange.set(`${slot.from}:${slot.to}`, slot.index);
     const insideUnsupported = (from: number, to: number): boolean =>
       unsupportedRanges.some((range) => from >= range.from && to <= range.to);
+    // Markdown table rows stay one line even in a multiline component.
+    let table: SourceRange | null = null;
     const isLiteral = (from: number, to: number): boolean =>
+      !(table && from >= table.from && to <= table.to) &&
       slots.some((slot) => slot.editableChildren && from >= slot.from && to <= slot.to);
     // Ranges already wrapped: `visit` descends into the replacement children,
     // so without this the new child text node would wrap itself forever.
@@ -674,16 +687,17 @@ function markPlugin(
         typed.children = [];
         return;
       }
-      if (typed.type === 'table')
+      if (typed.type === 'table') {
+        table = offsets(typed as Positioned);
         for (const { cell, at } of openCells(source, typed)) {
           if (insideUnsupported(at, at)) continue;
           cell.children = [...cell.children, { type: 'mdxJsxTextElement', name: 'SourceText', attributes: [
             { type: 'mdxJsxAttribute', name: 'from', value: expressionLiteral(String(at)) },
             { type: 'mdxJsxAttribute', name: 'to', value: expressionLiteral(String(at)) },
             { type: 'mdxJsxAttribute', name: 'expected', value: '' },
-            ...(isLiteral(at, at) ? [{ type: 'mdxJsxAttribute', name: 'literal', value: null }] : []),
           ], children: [] }];
         }
+      }
       if (typed["type"] === "text") {
         const value = typed["value"];
         if (typeof value !== "string" || value.trim() === "") return;

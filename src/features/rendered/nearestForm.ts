@@ -1,5 +1,5 @@
 import { Fragment, Slice, type Mark, type MarkType, type Node as PMNode } from "prosemirror-model";
-import { Mapping, ReplaceStep, StepMap, Transform, type Step } from "prosemirror-transform";
+import { AddMarkStep, Mapping, RemoveMarkStep, ReplaceStep, StepMap, Transform, type Step } from "prosemirror-transform";
 import { fluidSchema } from "./fluidSchema";
 
 /**
@@ -12,6 +12,29 @@ import { fluidSchema } from "./fluidSchema";
  * (`changeTo`), and redoes on it the edits it made since (`rebaseSteps`).
  * The app and the frame both use this module.
  */
+
+/**
+ * Markdown can wrap existing code in a link or emphasis. Applying Code
+ * replaces formatting on text only. Make that change in the editor as
+ * well as the writer, so confirmation never replaces newly formatted text.
+ */
+export function formatCode(tr: Transform, steps: readonly Step[] = tr.steps) {
+  // A single command can add one mark per paragraph. Earlier replacements
+  // (such as removing the typed backticks) have different coordinates.
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    if (!(step instanceof AddMarkStep || step instanceof RemoveMarkStep)) break;
+    if (!(step instanceof AddMarkStep) || step.mark.type !== fluidSchema.marks.code) continue;
+    tr.doc.nodesBetween(step.from, step.to, (node, pos) => {
+      if (!node.isInline) return;
+      for (const mark of node.marks) {
+        if (node.isText ? mark.type !== fluidSchema.marks.code : mark.type === fluidSchema.marks.code)
+          tr.removeMark(Math.max(pos, step.from), Math.min(pos + node.nodeSize, step.to), mark);
+      }
+    });
+  }
+  return tr.doc;
+}
 
 /** Formatting whose delimiters cannot have a space or tab just inside them. */
 const DELIMITED: readonly MarkType[] = [
@@ -109,6 +132,13 @@ export function openingSpaces(doc: PMNode, pos: number): Fragment | null {
   return spaces ? parent.content.cut(at, at + spaces.length) : null;
 }
 
+/** The line of text `pos` is in, as far as there: where it starts, and how many spaces it starts with. */
+export function lineBefore(doc: PMNode, pos: number): { start: number; spaces: number } {
+  const { parent, parentOffset: at } = doc.resolve(pos);
+  const line = /[^\n]*$/.exec(textIn(parent, 0, at))![0];
+  return { start: pos - line.length, spaces: /^[ \t]*/.exec(line)![0].length };
+}
+
 /** Whether two documents differ only by whitespace and line breaks Markdown cannot hold. */
 export function sameMarkdownForm(a: PMNode, b: PMNode): boolean {
   return a.eq(b) || markdownForm(a).doc.eq(markdownForm(b).doc);
@@ -134,6 +164,10 @@ function takeLinks(tr: Transform, to: PMNode): boolean {
  * stretch where the two differ.
  */
 export function changeTo(from: PMNode, to: PMNode): Transform {
+  // A link alone moves no position. Normalizing the entire note first
+  // could also move a deliberately marked space in an unrelated paragraph.
+  const links = new Transform(from);
+  if (from.eq(to) || takeLinks(links, to)) return links;
   const form = markdownForm(from);
   if (form.doc.eq(to) || takeLinks(form, to)) return form;
   const tr = new Transform(from);
@@ -168,14 +202,21 @@ function withLinkThere(redone: Step, step: Step, made: PMNode, onto: PMNode): St
 }
 
 /** `step` with `spaces` after what it puts in its place. */
-function withSpaces({ from, to, slice }: ReplaceStep, spaces: Fragment): Step {
+function withSpaces({ from, to, slice }: ReplaceStep, spaces: Fragment, following: Fragment | null): Step {
+  // Carry a separately typed space with the word. A later reply can
+  // remove it from the start of the line before this step is sent.
+  if (following) {
+    to += following.size;
+    spaces = spaces.append(following);
+  }
   const after = (blocks: Fragment, open: number): Fragment =>
     open ? blocks.replaceChild(blocks.childCount - 1, blocks.lastChild!.copy(after(blocks.lastChild!.content, open - 1))) : blocks.append(spaces);
   return new ReplaceStep(from, to, new Slice(after(slice.content, slice.openEnd), slice.openStart, slice.openEnd));
 }
 
-/** Spaces Markdown dropped at the start of a line, before which steps put something: at `pos` in the document those made, the last of them being step `last`. */
-type Dropped = { pos: number; last: number; spaces: Fragment };
+/** A gap after step `last`, at `pos` in the shorter document and `original` on screen.
+ * A later edit of the gap itself needs the spaces back before it can be replayed. */
+type Dropped = { pos: number; original: number | null; last: number; spaces: Fragment; followedBySpace: boolean };
 
 /**
  * Steps made one after another from `from`, redone one after another from
@@ -196,7 +237,8 @@ export function rebaseSteps(
   const plain = redo(steps, from, to, []);
   if (!plain?.spaces.length) return plain;
   const end = plain.docs.at(-1)!;
-  const between = plain.spaces.filter(({ pos }) => /\S/.test(textBefore(end, pos)) && pos < end.resolve(pos).end() && /\S/.test(textBefore(end, pos + 1)));
+  const between = plain.spaces.filter(({ pos, original, followedBySpace }) => original === null ||
+    (/\S/.test(textBefore(end, pos)) && pos < end.resolve(pos).end() && (followedBySpace || /\S/.test(textBefore(end, pos + 1)))));
   return between.length ? redo(steps, from, to, between) : { ...plain, spaces: [] };
 }
 
@@ -210,18 +252,41 @@ function redo(steps: readonly Step[], from: PMNode, to: PMNode, back: readonly D
   mapping.appendMapping(changeTo(from, to).mapping);
   /** How many maps lead to each of `docs`. */
   const maps = [mapping.maps.length];
+  // Once restoring a separator makes the two documents identical, going
+  // back through its deletion would collapse its two sides to one position.
+  let aligned = count + 1;
+  const mapAt = (i: number) => i >= aligned ? new Mapping() : mapping.slice(count - i, maps[i]);
   const redone: Step[] = [];
   const docs = [to];
   let spaces: Dropped[] = [];
   let made: PMNode | null = from;
+  // As in the editor after an acknowledgement, an edit elsewhere ends
+  // the opportunity to put back the separator of a deleted first word.
+  let first = steps[0] instanceof ReplaceStep ? steps[0].to : null;
   for (let i = 0; i < count; i++) {
-    const own = steps[i], mapped = own.map(mapping.slice(count - i));
+    const own = steps[i], through = mapAt(i);
+    const dropped = made && own instanceof ReplaceStep && first !== null && made.resolve(first).sameParent(made.resolve(own.to))
+      ? openingSpaces(made, own.to) : null;
+    if (first !== null) first = own.getMap().map(first);
+    // The near side of removed leading spaces is before anything typed
+    // on their far side. ProseMirror normally puts a replacement after it.
+    let mapped = own.map(through);
+    if (made && own instanceof ReplaceStep && mapped instanceof ReplaceStep && through.map(own.from, -1) < mapped.from) {
+      const starts = spaces.some((entry) => entry.original === own.from);
+      const inside = spaces.some(({ original, spaces }) => original !== null && original < own.from && own.from <= original + spaces.size);
+      if (starts || (!inside && openingSpaces(made, own.from))) {
+        mapped = own.map({ map: (pos) => through.map(pos, -1), mapResult: (pos) => through.mapResult(pos, -1) });
+      }
+    }
     const step: Step | null = mapped && made ? withLinkThere(mapped, own, made, docs[i]) : mapped;
-    const dropped = made && own instanceof ReplaceStep ? openingSpaces(made, own.to) : null;
     made = made && own.apply(made).doc;
     const place = step instanceof ReplaceStep ? step.to : -1;
-    const returned = step instanceof ReplaceStep ? back.find(({ last }) => last === i)?.spaces : undefined;
-    const all = returned ? withSpaces(step as ReplaceStep, returned) : step;
+    // Once the documents match, even a suffix of a previously restored
+    // run of spaces is already on screen. Replay later edits exactly once.
+    const gap = i < aligned && step instanceof ReplaceStep ? back.find(({ last }) => last === i) : undefined;
+    const returned = gap?.spaces;
+    const following = gap?.followedBySpace ? openingSpaces(docs[i], place) : null;
+    const all = returned ? withSpaces(step as ReplaceStep, returned, following) : step;
     const doc = all?.apply(docs[i]).doc;
     if (!step || !all || !doc) return null;
     // The redone step mirrors the one undone, so a position in what it typed comes back to its place.
@@ -230,11 +295,35 @@ function redo(steps: readonly Step[], from: PMNode, to: PMNode, back: readonly D
     // The caret right before the spaces that are back stays there: they count as put in a place further on.
     const more = new StepMap(returned ? [end + 1, 0, returned.size] : []);
     mapping.appendMap(more);
-    spaces = spaces.map((entry) => ({ ...entry, pos: more.map(map.map(entry.pos)), last: entry.pos === place ? i : entry.last }));
-    if (dropped && !openingSpaces(docs[i], place) && !spaces.some(({ last }) => last === i)) spaces.push({ pos: end, last: i, spaces: dropped });
+    if (returned && made?.eq(doc)) aligned = Math.min(aligned, i + 1);
+    // An edit just after a dropped space looks like one just before it
+    // in the shortened document. Only the latter extends the first word.
+    spaces = spaces.flatMap((entry) => {
+      if (entry.original === null) return [entry];
+      if (own instanceof ReplaceStep && own.to > entry.original && own.from < entry.original + entry.spaces.size) {
+        // On the first pass remember where to restore the whole gap. On the
+        // second the edit acted on those spaces and they are ordinary text.
+        return back.length ? [] : [{ ...entry, original: null }];
+      }
+      const original = own.getMap().map(entry.original);
+      const before = own instanceof ReplaceStep && own.to === entry.original;
+      const pos = more.map(map.map(entry.pos, before ? 1 : -1));
+      return [{ ...entry, pos, original, last: before ? i : entry.last }];
+    });
+    // Deleting a space that Markdown already removed can leave an empty
+    // step. It did not put another word in front of a separator.
+    if (dropped && own instanceof ReplaceStep && !doc.eq(docs[i]) && !spaces.some(({ last }) => last === i)) {
+      const missing = dropped.size - (openingSpaces(docs[i], place)?.size ?? 0);
+      // A space typed on the far side belongs to the following text. It
+      // cannot take the place of the one that separated the words.
+      if (missing > 0) spaces.push({
+        pos: end, original: own.getMap().map(own.to), last: i,
+        spaces: dropped.cut(0, missing), followedBySpace: missing < dropped.size,
+      });
+    }
     redone.push(all);
     docs.push(doc);
     maps.push(mapping.maps.length);
   }
-  return { steps: redone, docs, mapping: (i) => mapping.slice(count - i, maps[i]), spaces };
+  return { steps: redone, docs, mapping: mapAt, spaces };
 }

@@ -1,7 +1,8 @@
 import { sourceInstallScript } from "../../mobile/src/sourceBridge.ts"
 import { createSourceSession, type RecoveryDraft } from "../../mobile/src/sourceSession.ts"
 import { expect, test, type Page } from "../browser/fixtures.ts"
-import { fakeSupabase, person, quiet, signedIn } from "../browser/fake-supabase.ts"
+import { fakeSupabase, person, quiet, signedIn, somebodyElse } from "../browser/fake-supabase.ts"
+import { file, isLive, shared, theyType } from "../browser/live-notes-support.ts"
 import { APP_URL } from "../browser/urls.ts"
 import { phoneBackend, phoneOrigin } from "./httpsWorkbench.ts"
 
@@ -34,7 +35,7 @@ async function phoneSource(page: Page) {
   return source
 }
 
-test("Keep both recovers the offline phone save and the desktop save after reconnect and reopen", async ({ page, browser, appErrors }) => {
+test("Keep both recovers the offline phone save and the desktop save after reconnect and reopen", { tag: "@ordinary-editor" }, async ({ page, browser, appErrors }) => {
   appErrors.expect("was changed on another device too, so its sync stopped.")
   appErrors.expect("Changed in two places: choose which version to keep")
   const phone = await fakeSupabase(page, { origin: phoneBackend })
@@ -142,4 +143,49 @@ test("a phone waiting on a missing file link opens it when that file arrives", a
   await expect(preview(page).getByRole("heading", { name: "Newly synced survey" })).toBeVisible()
   await expect(missing).toHaveCount(0)
   await expect(page).toHaveURL(url + path)
+})
+
+test("in a live note, the phone's own editor types beside others, and an offline Save is kept and goes out", { tag: "@ordinary-editor" }, async ({ page }) => {
+  const phone = await fakeSupabase(page, { origin: phoneBackend, live: true })
+  const id = crypto.randomUUID()
+  const project = phone.server.remote(person.id)
+  await project.createProject(id, "Field log")
+  await project.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: note, content: initial }])
+  phone.server.share(id, somebodyElse.id, "editor")
+  await signedIn(page)
+  await page.goto(`${phoneOrigin}/projects/${id}/${note}`)
+  await expect(preview(page).getByRole("heading", { name: "Field log" })).toBeVisible()
+  const live = { fake: phone, id, as: person.id }
+  await isLive(live, note)
+  await quiet(phone)
+  const source = await phoneSource(page)
+  const typed = (text: string) => {
+    const editor = source.snapshot().editor!
+    source.edit(editor.scope, editor.generation, text)
+  }
+  try {
+    typed(initial + phoneLine)
+    // Someone else types while the phone's words are on their way: both stay, and the phone shows both.
+    await theyType(live, note, "Field", "Their ")
+    const both = initial.replace("Field", "Their Field") + phoneLine
+    await expect.poll(() => shared(live, note), { timeout: 15_000 }).toBe(both)
+    await expect.poll(() => source.snapshot()).toMatchObject({ busy: null, error: null, editor: { text: both, remoteText: null } })
+
+    phone.offline = true
+    await page.context().setOffline(true)
+    typed(both + " And a crab.")
+    source.act("save")
+    await expect.poll(() => source.snapshot()).toMatchObject({ busy: null, queued: null, error: null, editor: { text: both + " And a crab." } })
+    source.act("close")
+    await expect.poll(() => source.snapshot().editor).toBeNull()
+    await theyType(live, note, "Field", "newest ")
+    phone.offline = false
+    await page.context().setOffline(false)
+    const all = both.replace("Field", "newest Field") + " And a crab."
+    await expect.poll(() => shared(live, note), { timeout: 30_000 }).toBe(all)
+    await expect.poll(() => file(live, note), { timeout: 30_000 }).toBe(all)
+    await expect(preview(page).getByText(`${phoneLine} And a crab.`)).toBeVisible()
+  } finally {
+    source.dispose()
+  }
 })

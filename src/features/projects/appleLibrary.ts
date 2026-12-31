@@ -70,7 +70,7 @@ export async function findFiles(
   const allowed = new Set(projects.map(entry => entry.id))
   const cached: ProjectSearchHit[] = []
   const remote = account.online && !account.local && navigator.onLine
-    ? searchAllProjects(query.trim(), signal).catch(() => ({ hits: [], warning: "Online search could not finish. Showing saved files." }))
+    ? searchAllProjects(account.userId, query.trim(), signal).catch(() => ({ hits: [], warning: "Online search could not finish. Showing saved files." }))
     : Promise.resolve({ hits: [], warning: "Searching downloaded file names on this device." })
   for (const entry of projects) {
     signal.throwIfAborted()

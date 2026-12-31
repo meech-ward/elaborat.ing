@@ -206,13 +206,16 @@ export const savedToken = (file: Pick<LocalFile, "content" | "kind" | "asset">):
 
 export const isDirty = (file: LocalFile): boolean => fileState(file) !== "clean"
 
+/** A file with changes the server does not have: saved but not synced, unsaved edits, or a conflict. */
+export const hasUnsyncedWork = (file: LocalFile): boolean => isDirty(file) || file.draft !== null || file.conflict !== null
+
 /**
  * A file's paired D2 companions. A `.d2` source pairs with `<name>.excalidraw`
  * (its native scene) and `<name>.d2.json` (its sidecar); the companions pair
  * back with the source. They are always synced together.
  */
 export function companionPaths(path: string): string[] {
-  if (path.endsWith(".d2")) {
+  if (path.toLowerCase().endsWith(".d2")) {
     const stem = path.slice(0, -".d2".length)
     return [`${stem}.excalidraw`, `${path}.json`]
   }
@@ -230,6 +233,11 @@ export function companionPaths(path: string): string[] {
 /** The partition key: which backend and which account a device's data belongs to. */
 export function partitionKey(backendUrl: string, userId: string): string {
   return JSON.stringify([new URL(backendUrl).origin, z.uuid().parse(userId)])
+}
+/** The account of a partition key, or of a project's key in it (`workspacePersistenceKey`). */
+export function accountOf(key: string): string {
+  const parts = JSON.parse(key) as string[]
+  return parts[0].startsWith("[") ? accountOf(parts[0]) : parts[1]
 }
 
 /**

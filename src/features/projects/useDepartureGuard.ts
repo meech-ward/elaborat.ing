@@ -55,8 +55,11 @@ export function useDepartureGuard(projectId: string, opened: boolean) {
       router.history.block({
         enableBeforeUnload: false,
         blockerFn: async ({ nextLocation, action }) => {
+          // Consume Back in compact Focus without pushing a synthetic entry.
+          if (action === "BACK" && !window.dispatchEvent(new Event("elaborating:back-from-focus", { cancelable: true }))) return true
           const request = ++routeRequest.current
-          const next = parseProjectLocation(nextLocation.href)
+          // As the app reads it: in a chat's panel the browser's own address starts with /embed.
+          const next = parseProjectLocation(router.parseLocation(nextLocation).href)
           if (next.kind === "project" && next.projectId === projectId) return false
           const currentLocation = router.history.location
           const browserEntry = z.object({ __TSR_index: z.int() }).safeParse(window.history.state)

@@ -8,15 +8,20 @@ import { z } from "zod/mini"
  * revision on the private Realtime channel `project:<id>`, which only people
  * who can read the project may join (`supabase/schemas/change_signals.sql`).
  * A signal says nothing about which files changed: on a newer revision, pull
- * with `ProjectSync.refresh()`.
+ * with `ProjectSync.refresh()`. `quiet` says that the revision holds nothing
+ * but one thing (`OnlyNew`).
  *
  * Realtime does not replay signals sent while this device was disconnected.
  * A caller that must not miss a change refreshes whenever `onStatus` reports
  * `SUBSCRIBED`, which happens on every join, including rejoins.
  */
 
+/** What people typed in live notes, or suggestions on a note, which are in no file. */
+export type OnlyNew = "typing" | "suggestions"
+const only = (quiet: unknown): OnlyNew | null => (quiet === true ? "typing" : quiet === "suggestions" ? quiet : null)
+
 /** A signal's payload. Realtime adds a message `id`, which is not needed here. */
-const ChangeSignal = z.object({ revision: z.int().check(z.positive()) })
+const ChangeSignal = z.object({ revision: z.int().check(z.positive()), quiet: z.optional(z.unknown()) })
 
 export function projectChangesTopic(projectId: string): string {
   return `project:${projectId}`
@@ -29,13 +34,14 @@ export class ProjectChanges {
 
   /**
    * Joins the channel for one project. `revision` is the newest revision this
-   * device already has; `onNewer` is called with each newer one announced.
+   * device already has; `onNewer` is called with each newer one announced, and
+   * with what is new in it when that is only one thing.
    */
   constructor(
     private readonly supabase: Pick<SupabaseClient, "channel" | "removeChannel">,
     readonly projectId: string,
     revision: number,
-    private readonly onNewer: (revision: number) => void,
+    private readonly onNewer: (revision: number, only: OnlyNew | null) => void,
     onStatus?: (status: REALTIME_SUBSCRIBE_STATES, error?: Error) => void,
   ) {
     this.latest = revision
@@ -61,7 +67,9 @@ export class ProjectChanges {
     if (this.closed) return
     const signal = ChangeSignal.safeParse(payload)
     if (!signal.success || signal.data.revision <= this.latest) return
+    // A revision not heard of can hold more, such as a picture the typed text shows.
+    const next = signal.data.revision === this.latest + 1
     this.latest = signal.data.revision
-    this.onNewer(signal.data.revision)
+    this.onNewer(signal.data.revision, next ? only(signal.data.quiet) : null)
   }
 }

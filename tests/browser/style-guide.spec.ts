@@ -236,3 +236,9 @@ test.describe("on a phone", () => {
     }
   })
 })
+
+test("sample comment text does not count as an unsent draft", async ({ page }) => {
+  await page.goto(styleGuideUrl)
+  await expect(page.getByRole("textbox", { name: "Comment near the limit" })).toBeVisible()
+  expect(await page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true })))).toBe(true)
+})

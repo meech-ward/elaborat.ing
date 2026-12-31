@@ -189,9 +189,15 @@ export function highlightCode(code: string, language: string): string | null {
   if (cached !== undefined) return cached;
   const primitive = highlighter ??= createShikiPrimitive({
     themes: [createCssVariablesTheme({ name: 'document' })],
-    langs: Object.values(languageGroups),
+    // Every language is here from the start, so none has to be made again as
+    // those it can hold (`embeddedLangsLazy`) come after it. The whole tab
+    // waited for that, in Firefox for seconds.
+    langs: Object.values(languageGroups).flat().map(grammar => ({ ...grammar, embeddedLangsLazy: [] })),
     engine: createJavaScriptRegexEngine(),
   });
+  // Notation transformers remove comments and sometimes entire lines.
+  // Record the source location while Shiki still has every line.
+  const offsets = /\[!code/i.test(code) ? [0, ...Array.from(code.matchAll(/\n/g), match => match.index + 1)] : null;
   let retried = false;
   let result: string;
   try {
@@ -221,6 +227,12 @@ export function highlightCode(code: string, language: string): string | null {
       theme: 'document',
       tokenizeTimeLimit: 2_000,
       transformers: [
+        {
+          name: 'source-line-offset',
+          line(node, line) {
+            if (offsets) node.properties['data-source-offset'] = offsets[line - 1];
+          },
+        },
         transformerNotationHighlight(),
         transformerNotationFocus(),
         transformerNotationDiff(),

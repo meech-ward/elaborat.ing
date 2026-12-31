@@ -140,6 +140,7 @@ const FEATURES: Feature[] = [
  * against module ids.
  */
 const HEAVY: Array<{ name: string; modules: RegExp }> = [
+  { name: "drawing imports", modules: /(?:node_modules\/lz-string\/|src\/features\/drawings\/parse\.ts$)/ },
   { name: "monaco-editor", modules: /node_modules\/monaco-editor\// },
   { name: "@excalidraw/excalidraw", modules: /node_modules\/@excalidraw\// },
   { name: "@terrastruct/d2", modules: /node_modules\/@terrastruct\// },
@@ -148,6 +149,7 @@ const HEAVY: Array<{ name: string; modules: RegExp }> = [
   // The parser and compiler; not the small micromark-util-* helpers, such as the one that decodes a link's destination.
   { name: "the MDX compiler", modules: /node_modules\/(@mdx-js\/mdx|micromark|micromark-core-commonmark|micromark-extension-[\w-]+|mdast-util-[\w-]+|remark-[\w-]+|unified)\// },
   { name: "prettier", modules: /node_modules\/prettier\// },
+  { name: "Yjs", modules: /node_modules\/(yjs|lib0)\// },
   { name: "Component export capture", modules: /(?:node_modules\/html-to-image\/|virtual:preview-frame\/capture)/ },
   { name: "DOCX export", modules: /node_modules\/(docx|jszip)\// },
   { name: "the preview frame", modules: /^virtual:preview-frame/ },

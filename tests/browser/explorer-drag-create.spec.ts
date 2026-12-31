@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, quiet, signedIn, SUPABASE, type FakeSupabase } from "./fake-supabase.ts"
 import { APP_URL } from "./urls.ts"
+import { showView } from "./views.ts"
 
 // Explorer moves use the same revision-checked save and reference rewriting
 // as the Move dialog. Creation follows the latest selected folder or file.
@@ -119,7 +120,7 @@ test("a native drawing can be dropped into a folder, reloaded without its old pa
   await expect(file(page, "archive/sketch.excalidraw")).toHaveCount(0)
 })
 
-test("dragging refuses a taken destination and unsaved edits without changing files", async ({ page, appErrors }) => {
+test("dragging refuses a taken destination and unsaved edits without changing files", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   const { fake, id } = await openProject(page, {
     files: { "draft.md": "# Original\n", "archive/draft.md": "# Existing copy\n" },
     folders: ["later"], path: "draft.md",
@@ -266,4 +267,33 @@ test.describe("on a phone", () => {
     await expect(page.getByRole("button", { name: "Back to files and projects" })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
   })
+})
+
+test("closing a tab preserves a new folder choice when the location catches up", async ({ page }) => {
+  await openProject(page, { files: { "index.md": "# Index\n", "docs/a.md": "# A\n" }, folders: ["archive"], path: "index.md" })
+  await expandTo(page, "docs")
+  await file(page, "docs/a.md").click()
+  await expect(page.getByRole("tab", { name: "docs/a.md" })).toHaveAttribute("aria-selected", "true")
+  const index = page.getByRole("tab", { name: "index.md" })
+  await index.click()
+  await file(page, "archive").click()
+  await index.press("Delete")
+  await expect(index).toHaveCount(0)
+  await expect(page).toHaveURL(/docs\/a\.md$/)
+  await startNew(page, kinds[0], "archive")
+})
+
+test("browser navigation to a different file chooses its own folder", async ({ page }) => {
+  await openProject(page, { files: { "index.md": "# Index\n\nRead [the first one](docs/a.md).\n", "docs/a.md": "# A\n" }, folders: ["archive"], path: "index.md" })
+  // Back goes to another file after a link was followed. One picked in the explorer takes the place of the file before it.
+  await showView(page, "Rendered")
+  const note = page.frameLocator('iframe[title="Isolated document preview"]')
+  await note.getByRole("link", { name: "the first one", exact: true }).click()
+  await note.getByRole("button", { name: "Open link", exact: true }).click()
+  await expect(page).toHaveURL(/docs\/a\.md$/)
+  await expect(page.getByRole("tab", { name: "docs/a.md", exact: true })).toHaveAttribute("aria-selected", "true")
+  await file(page, "archive").click()
+  await page.goBack()
+  await expect(page.getByRole("tab", { name: "index.md" })).toHaveAttribute("aria-selected", "true")
+  await startNew(page, kinds[0], "")
 })

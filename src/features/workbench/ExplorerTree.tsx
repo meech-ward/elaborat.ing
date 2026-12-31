@@ -36,6 +36,8 @@ export interface ExplorerTreeProps {
   onCloseFile?: (path: string) => void;
   /** The file has no saved copy: renaming it only changes the name it will be saved under. */
   isNeverSaved?: (path: string) => boolean;
+  /** A live note, whose text goes along when it is renamed. */
+  isLive?: (path: string) => boolean;
   /** The file has unsaved edits on this device, also with no tab open: an embedded note's, say. */
   isUnsaved?: (path: string) => boolean;
   onToggleFolder: (path: string) => void;
@@ -71,6 +73,7 @@ export function ExplorerTree({
   onCloseFile,
   isNeverSaved = () => false,
   isUnsaved = () => false,
+  isLive,
   onToggleFolder,
   onSelectFolder,
   onOpenFile,
@@ -150,6 +153,7 @@ export function ExplorerTree({
       size={size}
       active={file.path === activeFile}
       dirty={tabByPath.get(file.path)?.dirty ?? isUnsaved(file.path)}
+      travels={isLive && (() => isLive(file.path))}
       unsavedDraft={tabByPath.get(file.path)?.revision === null}
       onClose={onCloseFile && tabByPath.has(file.path) ? () => onCloseFile(file.path) : undefined}
       neverSaved={isNeverSaved(file.path)}

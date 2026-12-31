@@ -129,6 +129,7 @@ test("the owner shares a project from its page; a viewer has no Share button", a
   await page.getByRole("button", { name: "Share project" }).click()
   const dialog = page.getByRole("dialog", { name: "Members of Team notes" })
   await dialog.getByLabel("Role for member@example.com").click()
+  page.once("dialog", confirmation => void confirmation.accept())
   await page.getByRole("option", { name: "Viewer", exact: true }).click()
   await expect(dialog.getByRole("status")).toHaveText("member@example.com is now a viewer.")
   expect(server.projects.get(mine)!.members.get(MEMBER)?.role).toBe("viewer")

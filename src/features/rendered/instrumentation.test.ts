@@ -100,6 +100,18 @@ describe('instrumentMdxSource', () => {
     expect(code.match(/expected: ""/g)).toHaveLength(1);
   });
 
+  test('a Markdown table inside a component still has single-line editable cells', async () => {
+    for (const name of ['Card', 'Callout']) {
+      const source = `<${name}>\n\n| a | b |\n| - | - |\n|  | **x** |\n\n</${name}>\n`;
+      const { components, tables, leaves } = await instrumentMdxSource(source);
+      const code = await compileForPreview(source, components, 'mdx');
+      expect(code).toContain('expected: ""');
+      expect(code).not.toContain('literal: true');
+      expect(tables).toHaveLength(1);
+      expect(leaves.every(leaf => leaf.from >= tables[0].from && leaf.to <= tables[0].to)).toBe(true);
+    }
+  });
+
   test('a table cell that ends in formatted text has a place for text after it, but not after an address', async () => {
     const source = '| **b** | `c` | [w](https://e.org) | https://e.org | a **b** c |\n| - | - | - | - | - |\n';
     for (const instrument of [instrumentMdxSource, instrumentMarkdownSource]) {

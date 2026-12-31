@@ -13,6 +13,7 @@ import type { ConflictChoice, ConflictResolution } from "@/features/project-stor
 import { SourceEditor, type SourceEditorApi } from "@/features/source";
 import { d2ErrorLines } from "@/features/structured/d2ErrorLines";
 import { compileD2Diagram } from "@/features/structured/compiler";
+import { conflictNotes, diagramNotes, keptPlaces } from "@/features/structured/diagramNotes";
 import { diagramSidecarText } from "@/features/structured/diagramPersistence";
 import { changedGeneratedLabels, isNodeLabel, synchronizeLabels, type LabelEdit } from "@/features/structured/labelSync";
 import {
@@ -131,6 +132,10 @@ export function DiagramView({
   // The code those were found in.
   const [diagnosed, setDiagnosed] = useState<string | null>(null);
   const [conflicts, setConflicts] = useState<MergeConflict[]>([]);
+  // The notes about the drawing that were read and put away.
+  const [notesRead, setNotesRead] = useState<string | null>(null);
+  // What opening made of the saved code, and whether that compiled.
+  const [atOpen, setAtOpen] = useState<{ scene: DrawingScene; ok: boolean } | null>(null);
   const [mode, setMode] = useState<CanvasView>(() => canvasViewFrom(readProjectView(client.persistenceKey, path)));
   useEffect(() => {
     writeProjectView(client.persistenceKey, path, mode);
@@ -249,7 +254,21 @@ export function DiagramView({
     return !scenesEqual(savedScene, scene);
   }, [scene, savedScene]);
   const sidecarText = useMemo(() => (scene ? diagramSidecarText(baseline, scene) : null), [baseline, scene]);
-  const dirty = source !== savedSource || sceneDirty || sidecarText !== savedSidecarText;
+  // Without what was deleted on the canvas since: it is not there any more. A
+  // viewer changed nothing.
+  const kept = useMemo(() => {
+    if (readOnly) return [];
+    const there = new Set(scene?.elements.flatMap((element) => (element.isDeleted ? [] : [element.id])));
+    return conflicts.filter((conflict) => there.has(conflict.elementId));
+  }, [conflicts, readOnly, scene]);
+  // A canvas made here from newer code than the saved one is no edit of
+  // somebody who only reads, and neither is the empty one of code that does
+  // not compile. (Anyone else's is saved at once, below.)
+  const nobodys = useMemo(
+    () => (Boolean(readOnly) || atOpen?.ok === false) && source === savedSource && atOpen !== null && scene !== null && scenesEqual(atOpen.scene, scene),
+    [readOnly, atOpen, source, savedSource, scene],
+  );
+  const dirty = !nobodys && (source !== savedSource || sceneDirty || sidecarText !== savedSidecarText);
 
   // Unsaved edits to any of the three files are kept on the device.
   const persistDraft = useCallback(async () => {
@@ -284,9 +303,9 @@ export function DiagramView({
       dirty,
       saving,
       pending: !booted || regenerating || pendingLabels.length > 0,
-      reconciled: booted && !bootError && baseRevision !== null && !conflict && !changedElsewhere && !conflicted && conflicts.length === 0 && pendingLabels.length === 0,
+      reconciled: booted && !bootError && baseRevision !== null && !conflict && !changedElsewhere && !conflicted && pendingLabels.length === 0,
     };
-  }, [dirty, saving, booted, regenerating, pendingLabels.length, bootError, baseRevision, conflict, changedElsewhere, conflicted, conflicts.length]);
+  }, [dirty, saving, booted, regenerating, pendingLabels.length, bootError, baseRevision, conflict, changedElsewhere, conflicted]);
   useLayoutEffect(() => {
     onOperationSession?.(path, {
       state: () => ({ ...operation.current, choosing: choosing.current, editing: performance.now() - editedAt.current < EDITING_PAUSE_MS }),
@@ -301,8 +320,11 @@ export function DiagramView({
     return () => onOperationSession?.(path, null);
   }, [onOperationSession, path, persistDraft, locked]);
 
-  // Load: read the generated files, compile the source, and merge.
+  // Reconnecting replaces the store, not the open document. Only a new
+  // opening (including showSaved) should compile the original source again.
+  const loaded = useRef<typeof opened | null>(null);
   useEffect(() => {
+    if (loaded.current === opened) return;
     let alive = true;
     void (async () => {
       try {
@@ -324,6 +346,7 @@ export function DiagramView({
         });
         if (!alive) return;
         setScene(result.scene);
+        setAtOpen(result.scene && { scene: result.scene, ok: result.ok });
         setBaseline(result.baseline);
         setDiagnostics(result.diagnostics);
         setDiagnosed(opened.source);
@@ -335,6 +358,7 @@ export function DiagramView({
         generatedAtOpen.current = result.ok && result.scene !== result.persistedScene && !result.conflicts.length;
         setSavingAtOpen(generatedAtOpen.current);
         if (!result.ok) setMode("source");
+        loaded.current = opened;
         setBootError(null);
       } catch (error) {
         if (alive) setBootError(message(error));
@@ -373,10 +397,11 @@ export function DiagramView({
       setDiagnostics(result.diagnostics);
       setDiagnosed(source);
       setConflicts(result.conflicts);
+      const places = keptPlaces(result.conflicts);
       setNotice(
         result.ok
-          ? result.conflicts.length > 0
-            ? `Regenerated, keeping your version in ${result.conflicts.length} ${result.conflicts.length === 1 ? "place" : "places"}.`
+          ? places > 0
+            ? `Regenerated, keeping your version in ${places} ${places === 1 ? "place" : "places"}.`
             : "Regenerated. Freehand additions and moved shapes were kept."
           : "The code does not compile, so the last valid canvas was kept.",
       );
@@ -507,6 +532,8 @@ export function DiagramView({
       setConflict(null);
       setChangedElsewhere(null);
       setPersistenceFailure(null);
+      // What was kept of the person's is what is saved now.
+      setConflicts([]);
       recordFileSave(path)
       setNotice(`Saved ${path} and its generated files.`);
       return true;
@@ -621,7 +648,7 @@ export function DiagramView({
   const checking = useRef(false);
   useEffect(() => {
     if (!booted || savedRevision === undefined || savedRevision === null || savedRevision === baseRevision || saving) return;
-    if (changedElsewhere === savedRevision || checking.current) return;
+    if ((dirty && changedElsewhere === savedRevision) || checking.current) return;
     checking.current = true;
     void (async () => {
       try {
@@ -632,7 +659,7 @@ export function DiagramView({
         checking.current = false;
       }
     })();
-  }, [booted, savedRevision, baseRevision, saving, changedElsewhere, reopen]);
+  }, [booted, savedRevision, baseRevision, saving, dirty, changedElsewhere, reopen]);
 
   // `shown`: what the last render holds, as its `persistDraft` keeps it.
   const shown = useRef({ source, scene, dirty, persistDraft });
@@ -781,7 +808,9 @@ export function DiagramView({
 
   const duplicateKey = commandShortcut("D", isApplePlatform());
   const errors = diagnostics.filter((entry) => entry.severity === "error");
-  const warnings = diagnostics.filter((entry) => entry.severity !== "error");
+  // "flow.d2:3:8: …": the editor underlines the line and column a message begins with.
+  const firstError = shownErrors?.[0]?.message ?? null;
+  const notes = diagramNotes(diagnostics, !readOnly);
   // In Split the canvas is view-only while the code does not compile.
   const canvasViewOnly = Boolean(readOnly) || (view === "split" && errors.length > 0);
 
@@ -804,24 +833,20 @@ export function DiagramView({
           { label: "PNG", onSelect: () => void exportPng() },
         ] satisfies MenuEntry[]}
       />
-      {persistenceFailure && <Banner role="alert" tone="danger" className="canvas-save-failure" action={<BannerAction onClick={() => {
-        if (persistenceFailure.retry === "save") void save();
-        else void persistDraft().then(() => setPersistenceFailure(null), error => setPersistenceFailure({ message: message(error), retry: "draft" }));
-      }}>Retry local save</BannerAction>}>Your edits are still open. {persistenceFailure.message}</Banner>}
 
       {/* The saved state, the diagram's counts and the last notice, for
           screen readers: Save and the tab's unsaved dot show it on screen. */}
       <div aria-live="polite" className="sr-only">
         <span>{dirty ? "Unsaved changes. " : "Saved. "}</span>
         <span>
-          {scene.elements.length} elements · {conflicts.length} conflicts.{" "}
+          {scene.elements.length} elements · {keptPlaces(kept)} conflicts.{" "}
         </span>
         {saving && <span>Saving…</span>}
         {notice && <span>{notice}</span>}
         {pendingLabels.length > 0 && <span role={labelError ? "alert" : "status"}>{labelError ?? "Updating the code with the canvas label…"}</span>}
       </div>
 
-      {persistenceFailure && <Banner role="alert" tone="danger" className="mt-2" action={<BannerAction onClick={() => {
+      {persistenceFailure && <Banner role="alert" tone="danger" className="mt-2 canvas-save-failure" action={<BannerAction onClick={() => {
         if (persistenceFailure.retry === "save") void save();
         else void persistDraft().then(() => setPersistenceFailure(null), error => setPersistenceFailure({ message: message(error), retry: "draft" }));
       }}>Retry local save</BannerAction>}>Your edits are still open. {persistenceFailure.message}</Banner>}
@@ -833,29 +858,28 @@ export function DiagramView({
               [{entry.code}] {entry.message}
             </p>
           ))}
-          <p className="mt-1">The last valid canvas is kept, and saved files are untouched.</p>
+          {scene.elements.length > 0 && <p className="mt-1">The last valid canvas is kept, and saved files are untouched.</p>}
         </Banner>
       )}
-      {warnings.length > 0 && (
+      {notes.length > 0 && notes.join("\n") !== notesRead && (
         <Banner className="mt-2">
-          {warnings.map((entry, index) => (
-            <p key={index} className="font-mono text-xs">
-              [{entry.code}] {entry.message}
+          {notes.map((note, index) => (
+            <p key={note}>
+              {note}
+              {index === notes.length - 1 && <> <BannerAction onClick={() => setNotesRead(notes.join("\n"))}>Dismiss</BannerAction></>}
             </p>
           ))}
         </Banner>
       )}
-      {conflicts.length > 0 && (
+      {/* Only somebody who can edit has changed anything, and can do something about it. */}
+      {kept.length > 0 && (
         <Banner role="alert" className="mt-2">
-          <p className="font-medium">Where the code and your canvas changes disagree, your version was kept:</p>
-          <ul className="mt-1 list-disc pl-5 font-mono text-xs">
-            {conflicts.map((entry, index) => (
-              <li key={index}>
-                {entry.elementId} ({entry.kind}): {entry.message}
-              </li>
-            ))}
-          </ul>
-          <p className="mt-1">Reset layout takes the generated version instead.</p>
+          {conflictNotes(kept).map((note) => (
+            <p key={note}>{note}</p>
+          ))}
+          <p className="mt-1">
+            Reset layout takes the generated version instead. <BannerAction onClick={() => setConflicts([])}>Dismiss</BannerAction>
+          </p>
         </Banner>
       )}
 
@@ -905,7 +929,7 @@ export function DiagramView({
           documentId={1}
           editorLanguage="d2"
           visible={active && view !== "canvas"}
-          renderError={shownErrors?.[0]?.message ?? null}
+          renderError={firstError?.startsWith(`${path}:`) ? firstError.slice(path.length + 1) : firstError}
           onChange={changeSource}
           onCursor={() => {}}
           onSave={() => (readOnly ? setNotice(readOnly) : void save())}
@@ -915,8 +939,8 @@ export function DiagramView({
       </div>
       <div hidden={view === "source"} className="wb-native-stage" data-canvas-stage="" ref={stageRef}>
         <DrawingCanvas
+          diagram
           immersive={focus}
-          generated
           scene={scene}
           onChange={changeCanvas}
           theme={theme}

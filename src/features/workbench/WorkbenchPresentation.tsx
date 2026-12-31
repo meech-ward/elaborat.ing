@@ -3,7 +3,7 @@ import type { ChromeInsets } from "../../../shared/mobileChrome"
 import { cornerControls, foldInsets } from "./mobileGeometry"
 
 const unfolded = { top: 0, right: 0, bottom: 0, left: 0 }
-export const WorkbenchPresentation = createContext({ focus: false, folds: unfolded, topInset: 0, bottomInset: 0, textScale: 1, exitFocus: () => {} })
+export const WorkbenchPresentation = createContext({ installed: false, focus: false, folds: unfolded, topInset: 0, bottomInset: 0, textScale: 1, exitFocus: () => {} })
 export const useWorkbenchPresentation = () => useContext(WorkbenchPresentation)
 
 declare global { interface Window { __elaboratingGeometry?: ChromeInsets } }

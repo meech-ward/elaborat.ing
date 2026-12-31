@@ -17,7 +17,7 @@ const NOTE = "# Split\n\nFirst paragraph here.\n\nSecond paragraph here.\n"
 const projectUrl = (id: string, path?: string) => new URL(`projects/${id}${path ? `/${path}` : ""}`, APP_URL).href
 const paragraph = (page: Page, text: string) => page.frameLocator(FRAME).locator("p").filter({ hasText: text })
 const sourceText = (page: Page) => page.locator(".monaco-editor:visible .view-lines")
-const saves = (fake: FakeSupabase) => fake.requests.filter((request) => request.url().endsWith("/rpc/save_files")).length
+const saves = (fake: FakeSupabase) => fake.requests.filter((request) => /\/rpc\/(save_files|save_live_note)$/.test(request.url())).length
 const view = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
 
 async function openNote(page: Page) {
@@ -144,7 +144,7 @@ test("Split has no accessibility problems at 1280", async ({ page }) => {
   expect(results.violations.map((violation) => ({ id: violation.id, nodes: violation.nodes.map((node) => node.target) }))).toEqual([])
 })
 
-test("Save stays on while the person types in the rendered note, and a save pressed then waits for the typing", async ({ page }) => {
+test("Save stays on while the person types in the rendered note, and a save pressed then waits for the typing", { tag: "@private-draft" }, async ({ page }) => {
   const { fake, id } = await openNote(page)
   await page.getByRole("button", { name: "Rendered" }).click()
   const frame = page.frameLocator('iframe[title="Isolated document preview"]')
@@ -169,7 +169,7 @@ test("Save stays on while the person types in the rendered note, and a save pres
   expect(blinks).toBe(0)
 })
 
-test("Cmd+S pressed inside the rendered note saves it", async ({ page }) => {
+test("Cmd+S pressed inside the rendered note saves it", { tag: "@private-draft" }, async ({ page }) => {
   const { fake, id } = await openNote(page)
   await page.getByRole("button", { name: "Rendered" }).click()
   const frame = page.frameLocator('iframe[title="Isolated document preview"]')

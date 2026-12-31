@@ -13,11 +13,17 @@ export type LiveStatus = {
   connection: "joining" | "online" | "offline" | "waiting"
   /** Why the server takes nothing typed here until something changes. The text stays here. */
   refusal: LiveCode | null
+  /** What the server last said is wrong. Null while `refusal` goes on when the person may still read the note. */
+  stopped: LiveCode | null
+  /** Nobody has the note open live any more, and this person cannot start that. */
+  ended: boolean
   canEdit: boolean
   /** Something typed here is not on the server. */
   pending: boolean
   /** It is on its way: everything in Live, otherwise what a Save covered. */
   sending: boolean
+  /** Some of it is private and waits for a Save. */
+  draft: boolean
   /** This browser's storage holds all of it. */
   stored: boolean
   /** In Manual: newer shared text waits to be taken in. */
@@ -60,10 +66,14 @@ const browserClock: LiveClock = {
 export class LiveConnection {
   /** Someone else, or an agent, has the note open. */
   together = false
+  /** Since when something typed here waits, or since something last arrived. */
+  waitingSince: number | null = null
   private status: LiveStatus
   private connection: LiveStatus["connection"] = "joining"
   private readonly listeners = new Set<() => void>()
-  private readonly stops: (() => void)[]
+  private readonly stop: () => void
+  /** Leaves the note's channel. Null while this person has no access to it. */
+  private leave: (() => void) | null = null
   private readonly timers = new Map<string, () => void>()
   private news: LiveSignal[] = [{}]
   private wants = { send: true, version: false }
@@ -73,6 +83,14 @@ export class LiveConnection {
   private failures = 0
   private running: Promise<void> | null = null
   private closed = false
+  /** A slow response must not start a second copy of the same write. */
+  private watchResponse() {
+    return this.clock.after(8_000, () => {
+      if (this.closed || this.connection === "offline") return
+      this.connection = "waiting"
+      this.publish()
+    })
+  }
 
   constructor(
     readonly session: LiveSession,
@@ -80,14 +98,19 @@ export class LiveConnection {
     private readonly clock: LiveClock = browserClock,
   ) {
     this.status = this.look()
-    this.stops = [
-      session.onText(({ remote }) => {
-        if (!remote) this.typed()
-        this.publish()
-      }),
-      server.subscribe((signal) => this.hear(signal)),
-    ]
+    this.stop = session.onText(({ remote }) => {
+      if (!remote) this.typed()
+      this.publish()
+    })
+    this.listen()
     void this.run()
+  }
+  /** Someone who was removed from the project leaves its channel, and joins it again when they are back. */
+  private listen() {
+    if (this.closed || this.session.stopped === "access") {
+      this.leave?.()
+      this.leave = null
+    } else this.leave ??= this.server.subscribe((signal) => this.hear(signal))
   }
 
   snapshot = () => this.status
@@ -98,9 +121,9 @@ export class LiveConnection {
     }
   }
   private look(): LiveStatus {
-    const { mode, stopped, canEdit, pending, sending, stored, incoming, kept, path } = this.session
+    const { mode, stopped, ended, canEdit, pending, sending, draft, stored, incoming, kept, path } = this.session
     const refusal = stopped ?? (sending && !canEdit ? "access" : null)
-    return { mode, connection: this.connection, refusal, canEdit, pending, sending, stored, incoming, kept, path }
+    return { mode, connection: this.connection, refusal, stopped, ended, canEdit, pending, sending, draft, stored, incoming, kept, path }
   }
   /** Tells the editor only when something it shows is different, so typing does not render it at every key. */
   private publish() {
@@ -128,6 +151,7 @@ export class LiveConnection {
   }
 
   private typed() {
+    this.waitingSince ??= Date.now()
     void this.session.persist().then(
       () => this.publish(),
       () => {
@@ -169,6 +193,7 @@ export class LiveConnection {
     if (this.running || this.closed || this.timers.has("retry")) return
     this.running = this.rounds().finally(() => {
       this.running = null
+      this.listen()
       this.publish()
     })
     return this.running
@@ -178,6 +203,7 @@ export class LiveConnection {
       const { news, wants } = this
       this.news = []
       this.wants = { send: false, version: false }
+      const answered = this.watchResponse()
       try {
         const refused = this.session.stopped
         // A signal can be the echo of what was sent meanwhile.
@@ -203,6 +229,8 @@ export class LiveConnection {
         this.publish()
         this.at("retry", code === "account-limit" ? RETRY_MAX : wait * (0.75 + this.clock.random() / 2), () => void this.run())
         return
+      } finally {
+        answered()
       }
     }
   }
@@ -211,6 +239,7 @@ export class LiveConnection {
     if (await this.session.send()) this.arrived()
   }
   private arrived() {
+    this.waitingSince = this.session.pending ? Date.now() : null
     this.sent++
     this.at("version", VERSION_QUIET, () => this.ask({ version: true }), true)
     this.at("version-max", VERSION_MAX, () => this.ask({ version: true }))
@@ -230,17 +259,23 @@ export class LiveConnection {
    */
   async save(): Promise<number> {
     const sent = this.session.send(true)
+    const answered = this.watchResponse()
     this.publish()
     try {
       if (!(await sent)) throw new LiveRemoteError(this.session.stopped ?? "busy")
       this.arrived()
+      // A draft from before Live can now return to Live. A slow file
+      // version must not leave the next keystrokes in a private draft.
+      this.publish()
       const version = await this.version(true)
       this.connection = "online"
       return version
     } catch (error) {
+      if (error instanceof LiveRemoteError && error.code === "network") this.connection = "offline"
       this.ask({ send: true, version: true })
       throw error
     } finally {
+      answered()
       this.publish()
     }
   }
@@ -262,6 +297,11 @@ export class LiveConnection {
   /** Throws a private draft away. Undo brings it back until the note is closed. */
   async discard() {
     await this.session.discard().finally(() => this.publish())
+    this.ask({ send: true })
+  }
+  /** `work` changes the session beside what goes through here. */
+  told<T>(work: () => Promise<T>): Promise<T> {
+    return work().finally(() => this.publish())
   }
   /** The person settled a passage that both sides changed. */
   settle(passage: Kept) {
@@ -279,7 +319,8 @@ export class LiveConnection {
     await this.session.persist().catch(() => {})
     await this.flush()
     this.closed = true
-    for (const stop of this.stops) stop()
+    this.stop()
+    this.listen()
     this.cancel(...this.timers.keys())
     await this.running
     this.listeners.clear()

@@ -79,6 +79,12 @@ Deploy the generated database migration, then the app, then the
 `project_url` and `embed_secret_key` to call `drawing-previews`, as the search
 pipeline calls `embed`. It performs a bounded backfill of existing drawings.
 
+For note and diagram search, deploy the updated `embed` function before applying
+`20261230154200_queue_note_and_diagram_search.sql`. The migration queues files
+missing passages and notes that may have headings without body text. Existing
+jobs stay in the queue. New jobs wait five minutes for earlier work to finish.
+Search catches up as the worker processes them.
+
 Build the app before deploying those functions. It generates a separate,
 immutable renderer and the function's matching manifest. The normal workflow
 retains the current and two prior renderer builds before replacing assets, so

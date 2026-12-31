@@ -341,9 +341,11 @@ requires no sign-in, and cancels on a changed bundle or known revocation.
   commented on moves above the sheet.)
 
 - Several people and agents in one note at the same time. The database, the
-  function, the agent tools, the project sync and the client library are built
-  and tested locally, and switched off. Next: the ordinary note editor on live
-  text, then checks on a hosted project. See [Live notes](live-notes.md).
+  function, the agent tools, the project sync and the ordinary note editor on
+  live text are built and tested locally, and switched off, and so is what people
+  see: who is here, what changed, and the choice of how to save. Next:
+  suggestions and exports on live text, then checks on a hosted project. See
+  [Live notes](live-notes.md).
 
 ## Phase 5: images in notes and drawings
 

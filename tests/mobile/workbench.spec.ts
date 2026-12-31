@@ -52,7 +52,7 @@ test("cancelling a native file read leaves the original document active and a la
   await expect(page).toHaveURL(/\/index\.md$/)
 })
 
-test("the phone workbench saves a rendered edit and reopens it from the file list", async ({ page }) => {
+test("the phone workbench saves a rendered edit and reopens it from the file list", { tag: "@private-draft" }, async ({ page }) => {
   const { fake, id, note } = await openNotebook(page)
   const back = page.getByRole("button", { name: "Back to files and projects" })
   await back.tap()
@@ -83,7 +83,7 @@ async function openNativeLink(page: Page, url: string) {
   expect(handled).toBe(true)
 }
 
-test("a native link goes through the workbench's departure guard and retains the draft", async ({ page, appErrors }) => {
+test("a native link goes through the workbench's departure guard and retains the draft", { tag: "@private-draft" }, async ({ page, appErrors }) => {
   await recordFrameMessages(page)
   const { fake, id, url, note } = await openNotebook(page)
   await note.getByText("Original entry.").click()

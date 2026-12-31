@@ -18,9 +18,32 @@ export interface StoreState extends DocumentSnapshot {
   docId: number
 }
 
-/** `initialText` is the saved copy's text, or "" for a note that was never saved. */
-export function createDocumentStore(initialText: string, format: DocumentSnapshot["format"]) {
-  let state: StoreState = { text: initialText, revision: 1, format, dirty: false, docId: 1 }
+/** How an editor describes what was typed, for a store that keeps its own undo history. */
+export interface TypedEdit {
+  /** Edits in a row with one group are one step to undo. */
+  group?: string
+  /** Where the person was before and after it, in source offsets. */
+  before?: { anchor: number; head: number }
+  after?: { anchor: number; head: number }
+}
+
+/** Where a document's text is kept: here (`createDocumentStore`), or in live text (`LiveTextStore`). */
+export interface DocumentStore {
+  snapshot(): StoreState
+  /** Source typed in an editor. `patches` say exactly what changed, for a store that needs the places. */
+  setText(text: string, patches?: readonly SourcePatch[], typed?: TypedEdit): StoreState
+  replaceDocument(text: string, format: DocumentSnapshot["format"]): StoreState
+  restoreUnsaved(text: string, format: DocumentSnapshot["format"], savedText: string): StoreState
+  applyPatches(revision: number, patches: SourcePatch[]): StoreState
+  markSaved(text?: string): StoreState
+}
+
+/**
+ * `initialText` is the saved copy's text, or "" for a note that was never
+ * saved. `from` is an open document that goes on here: its text, identity and revision.
+ */
+export function createDocumentStore(initialText: string, format: DocumentSnapshot["format"], from?: StoreState): DocumentStore {
+  let state: StoreState = from ? { ...from, dirty: from.text !== initialText } : { text: initialText, revision: 1, format, dirty: false, docId: 1 }
   let saved = initialText
 
   const snapshot = (): StoreState => ({ ...state })
@@ -93,5 +116,3 @@ export function createDocumentStore(initialText: string, format: DocumentSnapsho
     },
   }
 }
-
-export type DocumentStore = ReturnType<typeof createDocumentStore>

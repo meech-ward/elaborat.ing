@@ -7,6 +7,9 @@ import { observeMobileWorkspaceInput } from "./mobileWorkspaceInput"
 
 export const nativeChrome = () => typeof document !== "undefined" && window === window.top && document.documentElement.dataset.nativeChrome === "1"
 
+/** The last of the actions, once a note is live: the places of the others stay, and so do their commands. */
+export const LIVE_ACTION = "live"
+
 export function recordFileSave(path: string) {
   if (typeof document !== "undefined" && document.documentElement.dataset.nativeLibrary === "1") {
     window.dispatchEvent(new CustomEvent("elaborating:file-saved:v1", { detail: path }))

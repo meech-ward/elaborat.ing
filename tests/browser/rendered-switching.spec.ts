@@ -48,29 +48,20 @@ test("typing in Rendered and Source in turn shows no render error, and saves exa
   const { fake, id } = await openNote(page)
   await page.getByRole("button", { name: "Rendered" }).click()
   const first = page.frameLocator(FRAME).locator("p").filter({ hasText: "First paragraph" })
-  async function appendToFirst(text: string) {
-    await first.click()
-    // This journey checks retained edits, not repeated-click selection. Set
-    // the public DOM caret explicitly so rapid clicks cannot select a block.
-    await first.evaluate(async element => {
-      const range = document.createRange()
-      range.selectNodeContents(element)
-      range.collapse(false)
-      const selection = document.getSelection()!
-      selection.removeAllRanges()
-      selection.addRange(range)
-      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-    })
-    await page.keyboard.type(text)
-  }
-  await appendToFirst(" rendered")
+  await first.click()
+  await page.keyboard.press("End")
+  await page.keyboard.type(" rendered")
   for (let round = 0; round < 4; round++) {
     await page.getByRole("button", { name: "Source" }).click()
     await page.locator(".monaco-editor:visible .view-lines").first().click()
     await page.keyboard.press("ControlOrMeta+End")
     await page.keyboard.type(` s${round}abcdefgh`)
     await page.getByRole("button", { name: "Rendered" }).click()
-    await appendToFirst(` r${round}`)
+    // Three clicks on one spot, each within half a second, select the paragraph.
+    await page.waitForTimeout(500)
+    await first.click()
+    await page.keyboard.press("End")
+    await page.keyboard.type(` r${round}`)
   }
   await page.getByRole("button", { name: "Source" }).click()
   await page.locator(".monaco-editor:visible .view-lines").first().click()
@@ -136,4 +127,20 @@ test.describe("with service workers allowed", () => {
     await expect(page.frameLocator(FRAME).locator("p").filter({ hasText: "First paragraph here." })).toBeVisible()
     expect(errors).toEqual([])
   })
+})
+
+test("separate clicks with typing in between never select and replace a paragraph", async ({ page }) => {
+  const { fake, id } = await openNote(page)
+  await page.getByRole("button", { name: "Rendered" }).click()
+  const first = page.frameLocator(FRAME).locator("p").first()
+  await expect(first).toHaveText("First paragraph here.")
+  const box = (await first.boundingBox())!
+  for (const letter of "ABC") {
+    await page.mouse.click(box.x + 2, box.y + 6)
+    expect(await first.evaluate(node => node.ownerDocument.getSelection()?.isCollapsed)).toBe(true)
+    await page.keyboard.type(letter)
+  }
+  await expect(first).toHaveText("CBAFirst paragraph here.")
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect.poll(() => fake.server.content(id, PATH)).toBe(NOTE.replace("First", "CBAFirst"))
 })

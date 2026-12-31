@@ -12,9 +12,9 @@ import { embedded } from "@/features/embed/mode"
 import { categoryTree, MAX_CATEGORY_LEVELS, useProjectCategories, type ProjectCategory } from "@/features/project-categories"
 import type { CategoryDialog } from "./CategoryDialogs"
 import { libraryFor, moveLocalProjectTo, useLibraryState, type ProjectAccount } from "./account"
-import { DeletedProjectBanner } from "./DeletedProject"
-import { useProjectDownload } from "./DownloadProject"
+import { useProjectDownload } from "./useProjectDownload"
 import { ImportProjectButton, ImportReport, useProjectImport } from "./ImportProject"
+import { LazyDeletedProjectBanner } from "./LazyDeletedProject"
 import { LazyMembersDialog } from "./LazyMembersDialog"
 import { statusLabel, syncDot } from "./statusLabel"
 import { useBackgroundRefresh } from "./useBackgroundRefresh"
@@ -332,7 +332,7 @@ export function ProjectList({ account, categorySelection }: { account: ProjectAc
           {offline ? <Banner tone="info">Offline: showing the projects on this device. Changes sync when you are back online.</Banner> : null}
           {categories.state.offline && !offline ? <Banner tone="info">Organizing categories needs a connection. Your saved categories are still available.</Banner> : null}
           {state.deleted.map((project) => (
-            <DeletedProjectBanner key={project.id} library={library} project={project} onError={onError} />
+            <LazyDeletedProjectBanner key={project.id} library={library} project={project} onError={onError} />
           ))}
           {error ? <Banner tone="danger">{error}</Banner> : null}
           {categories.state.error && !categoryDialog && creating.length === 0 ? <Banner tone={categories.state.offline ? "info" : "danger"}>{categories.state.error}</Banner> : null}

@@ -222,6 +222,8 @@ function pushScene(api: NativeAPI, target: DrawingScene, onError?: (message: str
     (api.updateScene as (sceneData: NativeUpdateScene) => void)({
       elements: toShownElements(target.elements),
       appState: toNativeAppState(target.appState),
+      // Make the external scene the baseline before the first authored edit.
+      captureUpdate: 'NEVER',
     });
     const fileList = toNativeFileList(target.files);
     if (fileList.length > 0) {
@@ -351,7 +353,6 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
   // is a referential no-op, never an authored edit.
   const pushedRef = useRef<DrawingScene>(scene);
   // External scene that arrived before the vendor API was ready.
-  const pendingRef = useRef<DrawingScene | null>(null);
   // The canvas has shown its first scene.
   const loadedRef = useRef(false);
   // What the canvas shows over raw (palette colours); never saved.
@@ -387,13 +388,34 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
   // (or went to an element from the comments). The view follows arriving
   // elements only when the canvas has been left alone (followArrivals).
   const heldRef = useRef(new Set<number>());
+  // The hand samples moves once per frame. A short drag can end after
+  // the last sample, leaving the canvas a few pixels from its start.
+  const hand = useRef<{ id: number; x: number; y: number; view: CanvasViewport } | null>(null);
   const usedAtRef = useRef(-Infinity);
   useEffect(() => {
     const release = (event: PointerEvent) => {
-      if (heldRef.current.delete(event.pointerId)) usedAtRef.current = performance.now();
+      if (!heldRef.current.delete(event.pointerId)) return;
+      const released = usedAtRef.current = performance.now();
+      const start = hand.current;
+      hand.current = null;
+      if (!start || start.id !== event.pointerId || event.type !== "pointerup") return;
+      const dx = event.clientX - start.x, dy = event.clientY - start.y;
+      if (!dx && !dy) return;
+      // Let the canvas flush its last queued move before correcting it.
+      requestAnimationFrame(() => {
+        const api = apiRef.current;
+        if (!api || usedAtRef.current !== released || !wrapperRef.current?.isConnected) return;
+        const state = api.getAppState();
+        const { zoom, scrollX, scrollY } = start.view;
+        if (state.zoom.value !== zoom || state.activeTool.type !== "hand") return;
+        const x = scrollX + dx / zoom, y = scrollY + dy / zoom;
+        if (Math.hypot(state.scrollX - x, state.scrollY - y) * zoom > 1)
+          setViewport(api, { zoom, scrollX: x, scrollY: y });
+      });
     };
     // Safari sends a pinch on a trackpad as gesture events of its own.
     const pinch = () => {
+      hand.current = null;
       usedAtRef.current = performance.now();
     };
     const wrapper = wrapperRef.current;
@@ -437,6 +459,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
   /** The person used the canvas. On the canvas itself, not its controls, a sketch still going shows the rest at once. */
   const onUse = (event: SyntheticEvent) => {
     usedAtRef.current = performance.now();
+    if (event.type === 'wheel') hand.current = null;
     if (event.target instanceof Element && event.target.closest('.excalidraw')) drawingInRef.current?.sketch.finish();
   };
 
@@ -519,6 +542,11 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
   };
   const onUseDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     heldRef.current.add(event.pointerId);
+    const state = apiRef.current?.getAppState();
+    hand.current = heldRef.current.size === 1 && event.button === 0 && state?.activeTool.type === "hand" &&
+      event.target instanceof HTMLCanvasElement && event.target.matches(".excalidraw canvas.interactive")
+      ? { id: event.pointerId, x: event.clientX, y: event.clientY, view: { zoom: state.zoom.value, scrollX: state.scrollX, scrollY: state.scrollY } }
+      : null;
     onUse(event);
     if (pickToComment) onPickDown(event);
   };
@@ -542,17 +570,17 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
     });
   };
 
-  // Read by the native canvas on mount only; later scenes arrive through
-  // updateScene, so this stays stable across re-renders and StrictMode.
-  const [initialData] = useState<NativeProps['initialData']>(() => {
-    const initial = presented(present, scene);
+  // The library reads initialData on mount, after installing its API. Read
+  // the latest scene then, including any save received while it was loading.
+  const initialData = useCallback(() => {
+    const initial = presented(presentRef.current, rawRef.current);
     return {
       elements: toNativeElements(initial.elements),
       appState: toNativeAppState(initialCanvasAppState(initial.appState)),
-      files: toNativeFiles(scene.files),
+      files: toNativeFiles(rawRef.current.files),
       scrollToContent: true,
     };
-  });
+  }, []);
 
   // External scene identities (agent edits, reloads) replace the raw
   // authority and reset the library baseline, so the vendor echo of the
@@ -652,8 +680,6 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
           drawingInRef.current = { arriving, sketch };
           sketchSound.set({ ...sketchSound.get(), playing: true });
         }
-      } else {
-        pendingRef.current = scene;
       }
     } else if (restyled) {
       baselineRef.current = null;
@@ -664,8 +690,6 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
       const api = apiRef.current;
       if (api) {
         pushPresentation(api, rawRef.current, presented(present, rawRef.current), onErrorRef.current ?? undefined);
-      } else {
-        pendingRef.current = rawRef.current;
       }
     }
   }, [scene, present, drawIn, compact, shownNow, sketchSound, appleCanvas]);
@@ -760,7 +784,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
   const handleLibraryChange: NativeOnChange = (elements, appState, files) => {
     if (appState.contextMenu && props.onImageFiles && !viewOnly && props.active !== false) {
       const menu = drawingPasteMenu(appState.contextMenu, appState, () =>
-        wrapperRef.current?.isConnected && imagePasteRef.current ? { scene: rawRef.current, insert: imagePasteRef.current } : null);
+        wrapperRef.current?.isConnected && imagePasteRef.current ? { insert: imagePasteRef.current } : null);
       if (menu) apiRef.current?.updateScene({ appState: { contextMenu: menu }, captureUpdate: 'NEVER' });
     }
     ui.set(canvasUiFrom(appState, ui.get()));
@@ -780,7 +804,9 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
       if (!loadedRef.current) {
         loadedRef.current = true;
         if (appleCanvas) setToolsReady(true);
-        if (appleCanvas && !viewOnly && !props.generated) apiRef.current?.setActiveTool({ type: "hand" });
+        // A first drag over a shape on a touch screen should pan. Never reset
+        // the chosen tool on a resize, focus change or incoming scene.
+        if (!viewOnly && (appleCanvas ? !props.diagram : matchMedia("(pointer: coarse)").matches)) apiRef.current?.setActiveTool({ type: "hand" });
         placeScene();
         watchArea();
         onShownRef.current?.();
@@ -843,7 +869,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
   };
 
   useAppleCanvas({
-    active: appleCanvas && toolsReady && shownNow, generated: Boolean(props.generated), editable: !viewOnly && !props.generated,
+    active: appleCanvas && toolsReady && shownNow, generated: Boolean(props.diagram), editable: !viewOnly && !props.diagram,
     immersive: Boolean(props.immersive), api: () => apiRef.current, commands, ui,
   });
 
@@ -972,7 +998,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
             handleKeyboardGlobally={false}
             UIOptions={UI_OPTIONS}
             detectScroll={props.active !== false}
-            viewModeEnabled={Boolean(viewOnly || appleCanvas && props.generated)}
+            viewModeEnabled={Boolean(viewOnly || appleCanvas && props.diagram)}
             zenModeEnabled={embedded ?? false}
             autoFocus={autoFocus ?? false}
             excalidrawAPI={(api: NativeAPI) => {
@@ -982,11 +1008,6 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
                 const hit = pointerDown.hit.element;
                 lastSpotRef.current = hit ? { elementId: hit.id, point: elementPoint(pinElements([hit])[0], pointerDown.origin) } : null;
               });
-              const pending = pendingRef.current;
-              if (pending !== null) {
-                pendingRef.current = null;
-                pushScene(api, presented(presentRef.current, pending), onErrorRef.current ?? undefined);
-              }
             }}
             onChange={handleLibraryChange}
             onScrollChange={(scrollX, scrollY, zoom) => {
@@ -1009,11 +1030,11 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
           )}
           <CanvasControls
             immersive={props.immersive || appleCanvas}
-            generated={props.generated}
             store={ui}
             commands={commands}
             areaRef={areaRef}
             size={compact ? 'touch' : 'default'}
+            diagram={props.diagram}
             viewOnly={viewOnly ?? false}
             comment={canComment && comments ? { shortcut: comments.shortcut, onComment: commentOnSelected } : null}
             sound={{ store: sketchSound, onToggle: toggleSound }}

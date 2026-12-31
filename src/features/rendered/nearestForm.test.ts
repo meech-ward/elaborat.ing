@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { MarkType, Node as PMNode } from "prosemirror-model";
 import { Transform } from "prosemirror-transform";
 import { fluidSchema } from "./fluidSchema";
-import { changeTo, openingSpaces, rebaseSteps, sameMarkdownForm } from "./nearestForm";
+import { changeTo, lineBefore, openingSpaces, rebaseSteps, sameMarkdownForm } from "./nearestForm";
 
 const { em, strong, link } = fluidSchema.marks;
 const text = (value: string, ...marks: MarkType[]) =>
@@ -64,10 +64,16 @@ test("a space the source drops at the start of a line is back when a word is put
     expect(redone.mapping(typed.steps.length).map(4 + value.length)).toBe(4 + value.length);
   }
   expect(after(type("Plan")).redone.spaces).toMatchObject([{ pos: 8 }]);
+  // An arrow can cross the space while the earlier deletion is being acknowledged.
+  const restored = after(type("Plan")).redone;
+  expect(restored.mapping(4).map(9)).toBe(9);
+  expect(after((tr) => (type("Plan")(tr), type("!", 9)(tr))).redone.docs.at(-1)!.eq(doc(p(text("A")), p(text("Plan !b "), text("c", strong))))).toBe(true);
   expect(after(type("Plan ")).redone.spaces).toEqual([]);
   // The line above joined to it, a word typed elsewhere since, and one typed and taken back.
   expect(after((tr) => void tr.join(3)).redone.docs.at(-1)!.eq(doc(p(text("A b "), text("c", strong))))).toBe(true);
   expect(after((tr) => (type("Plan")(tr), type("x", 2)(tr))).redone.docs.at(-1)!.eq(doc(p(text("Ax")), p(text("Plan b "), text("c", strong))))).toBe(true);
+  // Editing the other line first ends the replacement, even before the note answers.
+  expect(after((tr) => (type("x", 2)(tr), type("s", 5)(tr))).redone.docs.at(-1)!.eq(doc(p(text("Ax")), p(text("sb "), text("c", strong))))).toBe(true);
   expect(after((tr) => (type("Pl")(tr), void tr.delete(4, 6))).redone.docs.at(-1)!.eq(taken)).toBe(true);
   expect(after(type("x", 6)).redone.docs.at(-1)!.eq(doc(p(text("A")), p(text("bx "), text("c", strong))))).toBe(true);
 });
@@ -82,6 +88,13 @@ test("of several spaces the source drops at the start of a line, those after a w
   expect(rebaseSteps(new Transform(made).insert(5, text("P")).steps, made, taken)).toBeNull();
   expect([4, 5, 6].map((at) => openingSpaces(made, at)?.textBetween(0, openingSpaces(made, at)!.size) ?? null)).toEqual(["  ", " ", null]);
   expect(openingSpaces(doc(p(text("a  b"))), 3)).toBeNull();
+});
+
+test("the line before a place starts after the last break, and its opening spaces count as far as there", () => {
+  const note = doc(p(text("  a b"), fluidSchema.node("hard_break"), text(" \tc\nd")));
+  expect([1, 2, 3, 6].map((at) => lineBefore(note, at))).toEqual([{ start: 1, spaces: 0 }, { start: 1, spaces: 1 }, { start: 1, spaces: 2 }, { start: 1, spaces: 2 }]);
+  expect([7, 8, 9, 10].map((at) => lineBefore(note, at))).toEqual([{ start: 7, spaces: 0 }, { start: 7, spaces: 1 }, { start: 7, spaces: 2 }, { start: 7, spaces: 2 }]);
+  expect(lineBefore(note, 12)).toEqual({ start: 11, spaces: 0 });
 });
 
 test("taking the link of an address moves no position, so the caret in it stays put", () => {
@@ -110,4 +123,100 @@ test("letters typed on in an address take the link it has now, not the one it ha
   // A link pasted there is its own.
   const pasted = new Transform(made).insert(12, fluidSchema.text("two", [at("other.md")]));
   expect(rebaseSteps(pasted.steps, made, address("exam-ple", "exam-ple"))!.docs.at(-1)!.nodeAt(12)!.marks[0].attrs.href).toBe("other.md");
+});
+
+test("updating a link leaves the caret in place with a preserved bold space elsewhere", () => {
+  const intro = p(text("bold ", strong));
+  const url = "https://example.com/page";
+  const before = doc(intro, p(text(url, link)));
+  const after = doc(intro, p(fluidSchema.text(url, [link.create({ href: url })])));
+  const change = changeTo(before, after);
+  const at = intro.nodeSize + 1 + "https://exam".length;
+  expect(change.doc.eq(after)).toBe(true);
+  expect(change.mapping.map(at)).toBe(at);
+});
+
+test("deleting an old leading space does not split a word typed after it", () => {
+  const before = doc(p(text(" able")));
+  const typed = new Transform(before).insert(2, text(" un")).delete(1, 2);
+  const redone = rebaseSteps(typed.steps, before, doc(p(text("able"))))!;
+  expect(redone.docs.at(-1)!.textContent).toBe(" unable");
+});
+
+test("deleting one of the separators while the first word is pending removes just that one", () => {
+  for (const gap of ["  ", "\t "]) {
+    const before = doc(p(text(gap + "two")));
+    const typed = new Transform(before).insert(1, text("Red")).delete(4, 5);
+    const taken = doc(p(text("two")));
+    expect(rebaseSteps(typed.steps, before, taken)!.docs.at(-1)!.textContent).toBe("Red two");
+    typed.insert(4, text("!"));
+    expect(rebaseSteps(typed.steps, before, taken)!.docs.at(-1)!.textContent).toBe("Red! two");
+  }
+});
+
+test("removing the replacement and its space cannot bring the deleted word back", () => {
+  const before = doc(p(text(" b")));
+  const typed = new Transform(before).insert(1, text("x")).delete(1, 3).insert(1, text("x"));
+  expect(rebaseSteps(typed.steps, before, doc(p(text("b"))))!.docs.at(-1)!.textContent).toBe("xb");
+});
+
+test("replacing part of a space run must not shift a later deletion", () => {
+  const before = doc(p(text("  ab")));
+  const typed = new Transform(before).insert(1, text(" ")).replaceWith(2, 3, text("X")).delete(5, 6);
+  const redone = rebaseSteps(typed.steps, before, doc(p(text("ab"))))!;
+  expect(redone.docs.at(-1)!.textContent).toBe(" X a");
+});
+
+test("typing on both sides of a dropped space keeps the order on screen", () => {
+  const before = doc(p(text(" able")));
+  const typed = new Transform(before).insert(2, text("R")).insert(1, text("u"));
+  const taken = doc(p(text("able")));
+  expect(rebaseSteps(typed.steps, before, taken)!.docs.at(-1)!.textContent).toBe("u Rable");
+  typed.delete(2, 3);
+  expect(rebaseSteps(typed.steps, before, taken)!.docs.at(-1)!.textContent).toBe("uRable");
+});
+
+test("typing on both sides and deleting the following word cannot bring it back", () => {
+  const before = doc(p(text(" b")));
+  const typed = new Transform(before).insert(2, text(" ")).insert(1, text("un")).delete(5, 6).delete(4, 5);
+  expect(rebaseSteps(typed.steps, before, doc(p(text("b"))))!.docs.at(-1)!.textContent.trim()).toBe("un");
+});
+
+test("replacing across an already shortened gap does not leave its old text behind", () => {
+  const before = doc(p(text("  a")));
+  const typed = new Transform(before).insert(3, text(" ")).insert(1, text("X")).insert(5, text("P ")).replaceWith(2, 6, text("P "));
+  expect(rebaseSteps(typed.steps, before, doc(p(text("a"))))!.docs.at(-1)!.textContent).toBe(typed.doc.textContent);
+});
+
+test("a space typed after the removed ones keeps its place on the far side", () => {
+  const before = doc(p(text("\t a")));
+  const typed = new Transform(before).insert(3, text(" ")).insert(1, text("  ")).insert(5, text(" Z")).insert(3, text("Y"));
+  const result = rebaseSteps(typed.steps, before, doc(p(text("a"))))!;
+  expect(result.docs.at(-1)!.textContent).toBe("  Y\t  Z a");
+  expect(result.docs.at(-1)!.eq(typed.doc)).toBe(true);
+});
+
+test("editing another paragraph ends the first-word replacement while the reply is in flight", () => {
+  const before = doc(p(text(" two")), p(text("End")));
+  const typed = new Transform(before).insert(7, text("!")).insert(1, text("s"));
+  const taken = doc(p(text("two")), p(text("End")));
+  expect(rebaseSteps(typed.steps, before, taken)!.docs.at(-1)!.eq(doc(p(text("stwo")), p(text("!End"))))).toBe(true);
+});
+
+test("a space typed beyond the separator remains separate from the one being restored", () => {
+  const before = doc(p(text(" b")));
+  const typed = new Transform(before).insert(2, text(" ")).insert(1, text("Y"));
+  const result = rebaseSteps(typed.steps, before, doc(p(text("b"))))!;
+  expect(result.docs.at(-1)!.textContent).toBe("Y  b");
+  // The space typed first is itself dropped by the next Markdown reply.
+  const next = rebaseSteps(result.steps.slice(1), result.docs[1], doc(p(text("b"))))!;
+  expect(next.docs.at(-1)!.textContent).toBe("Y  b");
+  expect(next.mapping(1).map(2)).toBe(2);
+});
+
+test("deleting from the middle of a dropped gap leaves the space typed before it", () => {
+  const before = doc(p(text("  a")));
+  const typed = new Transform(before).insert(1, text(" ")).delete(3, 5).delete(2, 3);
+  const result = rebaseSteps(typed.steps, before, doc(p(text("a"))));
+  expect(result?.docs.at(-1)?.textContent).toBe(" ");
 });

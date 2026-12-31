@@ -1,10 +1,10 @@
 import { NodeSelection, Selection, TextSelection, type Command, type EditorState, type Transaction } from "prosemirror-state";
-import { Fragment, Slice, type Node as PMNode } from "prosemirror-model";
+import { Fragment, Slice, type Node as PMNode, type ResolvedPos } from "prosemirror-model";
 import { canJoin, Mapping, ReplaceStep, Transform, type Step } from "prosemirror-transform";
 import { joinTextblockBackward, joinTextblockForward, setBlockType } from "prosemirror-commands";
 import { liftListItem, wrapInList } from "prosemirror-schema-list";
 import { fluidSchema } from "./fluidSchema";
-import { changeTo } from "./nearestForm";
+import { changeTo, lineBefore } from "./nearestForm";
 
 /**
  * A paragraph that is only a code fence's opening line, as typed: three or
@@ -185,14 +185,19 @@ export function listsJoined(before: PMNode, after: PMNode): Transform | null {
 /**
  * Enter over a selection of more than one block, or of all of a paragraph
  * under an item's first: what is selected goes, and `enter` is Enter where it
- * was, unless that leaves an empty line to write on.
+ * was, unless that leaves an empty line to write on. So do spaces typed at the
+ * start of a line, before its text: Markdown has none there, and Enter is what
+ * it is at that start.
  */
 export const enterOver = (enter: Command): Command => (state, dispatch, view) => {
   const { selection } = state, { $from, $to } = selection;
   const under = $from.depth > 1 && $from.node(-1).type === fluidSchema.nodes.list_item && $from.index(-1) > 0;
   const line = !$from.sameParent($to) || (under && !$from.parentOffset && $to.parentOffset === $to.parent.content.size);
-  if (!(selection instanceof TextSelection) || selection.empty || !line) return enter(state, dispatch, view);
-  const out = state.tr.deleteSelection(), joined = listsJoined(state.doc, out.doc);
+  const { start, spaces } = lineBefore(state.doc, $from.pos);
+  // Code has the spaces it starts with.
+  const opening = selection.empty && spaces > 0 && start + spaces === $from.pos && $from.parentOffset < $from.parent.content.size && !state.doc.rangeHasMark(start, $from.pos, fluidSchema.marks.code);
+  if (!(selection instanceof TextSelection) || !(opening || (line && !selection.empty))) return enter(state, dispatch, view);
+  const out = opening ? state.tr.delete(start, $from.pos) : state.tr.deleteSelection(), joined = listsJoined(state.doc, out.doc);
   let made = asOneStep(state, joined?.doc ?? out.doc, joined ? out.selection.map(joined.doc, joined.mapping) : out.selection);
   if (made.selection.$from.parent.content.size) enter(state.apply(made), (tr) => (made = asOneStep(state, tr.doc, tr.selection)), view);
   dispatch?.(made.scrollIntoView());
@@ -334,18 +339,22 @@ export function leftBreak(before: PMNode, after: PMNode): { steps: Step[]; base:
 /**
  * The spaces an edit leaves alone on the last line of a paragraph, as taking
  * out the word before them does, or null. Markdown cannot write them, so they
- * go with the word, which leaves the line break before them (`leftBreak`).
+ * go with the word, which leaves the line break before them (`leftBreak`). So
+ * do those alone in a paragraph that cannot be empty (`isNeverEmpty`), as
+ * typing one over its only word does: the line then waits for text.
  */
 export function loneSpaces(before: PMNode, after: PMNode): { from: number; to: number } | null {
   const start = before.content.findDiffStart(after.content);
-  if (start === null || after.content.size >= before.content.size) return null;
+  if (start === null) return null;
   const end = before.content.findDiffEnd(after.content)!.b;
   let spaces: { from: number; to: number } | null = null;
   after.nodesBetween(Math.min(start, end), Math.max(start, end), (node, pos) => {
     if (!node.isTextblock) return true;
     const text = node.textBetween(0, node.content.size, undefined, (leaf) => (leaf.type === fluidSchema.nodes.hard_break ? "\n" : "\ufffc"));
-    const lone = /(?<=\n)[ \t]+$/.exec(text);
-    if (lone) spaces = { from: pos + 1 + lone.index, to: pos + 1 + text.length };
+    const lone = /(?<=^|\n)[ \t]+$/.exec(text);
+    // Formatted, they are written as they are.
+    if (lone && (lone.index ? after.content.size < before.content.size : node.type === fluidSchema.nodes.paragraph && !node.firstChild!.marks.length && isNeverEmpty(after.resolve(pos + 1))))
+      spaces = { from: pos + 1 + lone.index, to: pos + 1 + text.length };
     return false;
   });
   return spaces;
@@ -567,6 +576,11 @@ export const selectIsland =
   (state, dispatch) => {
     const { $from, empty } = state.selection;
     if (!empty || !$from.parent.isTextblock || !$from.depth) return false;
+    // A picture or a value in the line, right beside the caret.
+    if ((direction < 0 ? $from.nodeBefore : $from.nodeAfter)?.type === fluidSchema.nodes.inline_object) {
+      dispatch?.(state.tr.setSelection(NodeSelection.create(state.doc, $from.pos - (direction < 0 ? 1 : 0))).scrollIntoView());
+      return true;
+    }
     if ($from.parentOffset !== (direction < 0 ? 0 : $from.parent.content.size)) return false;
     const at = direction < 0 ? $from.before() : $from.after();
     const $at = state.doc.resolve(at);
@@ -575,6 +589,12 @@ export const selectIsland =
     dispatch?.(state.tr.setSelection(NodeSelection.create(state.doc, direction < 0 ? at - island.nodeSize : at)).scrollIntoView());
     return true;
   };
+
+/** The block a selected island is: itself, or the paragraph a picture is alone in. Null for one among words. */
+export function blockOf({ node, $from, from, to }: NodeSelection): { from: number; to: number } | null {
+  if (node.isBlock) return { from, to };
+  return $from.parent.childCount === 1 ? { from: $from.before(), to: $from.after() } : null;
+}
 
 /**
  * Backspace or Delete with an island selected (a drawing, a table, a
@@ -585,10 +605,9 @@ export const selectIsland =
 export const removeIsland: Command = ({ selection, doc, tr }, dispatch) => {
   const { object, inline_object, paragraph } = fluidSchema.nodes;
   if (!(selection instanceof NodeSelection)) return false;
-  const { $from, node, from, to } = selection;
+  const { node, from, to } = selection;
   if (node.type !== object && node.type !== inline_object) return false;
-  // A picture alone in its paragraph is the whole block.
-  const block = node.type === object ? { from, to } : $from.parent.childCount === 1 ? { from: $from.before(), to: $from.after() } : null;
+  const block = blockOf(selection);
   if (!block) dispatch?.(tr.delete(from, to).setMeta("removesIsland", -1).scrollIntoView());
   else {
     // The only block of the note, a quote or a list item leaves an empty line.
@@ -626,22 +645,29 @@ export const emptyNestedItemEnter: Command = (state, dispatch, view) => {
 };
 
 /**
- * Whether the caret is in an empty paragraph Markdown has no form for: one
- * among other blocks in a quote; one in a list item anywhere but on its
- * marker's line, or on that line with a paragraph after it; or one more
- * beside another at the note's top level than blank lines can hold. The
- * editor shows it, and does not send it until text is typed in it
- * (fluidEditor.ts).
+ * Whether Markdown has no form for the paragraph at `$at` when it is empty: one
+ * among other blocks in a quote, or in a list item anywhere but on its
+ * marker's line, or on that line with a paragraph after it.
+ */
+function isNeverEmpty($at: ResolvedPos): boolean {
+  if ($at.depth < 2) return false;
+  const holder = $at.node(-1);
+  if (holder.childCount === 1) return false;
+  if (holder.type !== fluidSchema.nodes.list_item) return true;
+  return $at.index(-1) > 0 || holder.child(1).type === fluidSchema.nodes.paragraph;
+}
+
+/**
+ * Whether the caret is in an empty paragraph Markdown has no form for
+ * (`isNeverEmpty`), or one more beside another at the note's top level than
+ * blank lines can hold. The editor shows it, and does not send it until text
+ * is typed in it (fluidEditor.ts).
  */
 export function awaitsText({ doc, selection }: { doc: PMNode; selection: Selection }): boolean {
   if (!selection.empty || selection.$from.doc !== doc) return false;
   const { $from } = selection;
   if (!$from.depth || !isEmptyLine($from.parent)) return false;
-  if ($from.depth === 1) return !holdsEmptyParagraphs(doc);
-  const holder = $from.node(-1);
-  if (holder.childCount === 1) return false;
-  if (holder.type !== fluidSchema.nodes.list_item) return true;
-  return $from.index(-1) > 0 || holder.child(1).type === fluidSchema.nodes.paragraph;
+  return $from.depth === 1 ? !holdsEmptyParagraphs(doc) : isNeverEmpty($from);
 }
 
 /** Whether `doc` is `base` with only empty lines, or spaces and line breaks, added between its blocks. */

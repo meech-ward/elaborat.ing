@@ -34,7 +34,7 @@ export type { MenuEntry } from "./menuRows"
 export interface MenuChoice {
   label: string
   value: string
-  options: readonly { value: string; label: string; keyShortcuts?: string }[]
+  options: readonly { value: string; label: string; icon?: ReactNode; keyShortcuts?: string }[]
   onValueChange: (value: string) => void
 }
 
@@ -60,6 +60,7 @@ type DropdownContentProps = Omit<ComponentProps<typeof DropdownMenuContent>, "ch
 export function ActionMenu({
   entries,
   choice,
+  status,
   heading,
   trigger,
   contentProps,
@@ -69,6 +70,7 @@ export function ActionMenu({
   heading?: ReactNode
   /** A choice shown first, as radio items under its label; choosing closes the menu. */
   choice?: MenuChoice
+  status?: string
   /** The element that opens the menu; Base UI renders it as the trigger. */
   trigger: ReactElement
   /** Placement and extra props for the popup (align, side, className, aria-label, finalFocus ...). */
@@ -78,6 +80,7 @@ export function ActionMenu({
     <DropdownMenu {...root}>
       <DropdownMenuTrigger render={trigger} />
       <DropdownMenuContent {...contentProps}>
+        {status && <p role="status" className="px-2 py-1.5 text-xs text-muted-foreground">{status}</p>}
         {heading && <DropdownMenuGroup><DropdownMenuLabel className="max-w-[min(28rem,80vw)] whitespace-normal break-words">{heading}</DropdownMenuLabel></DropdownMenuGroup>}
         {choice && (
           <DropdownMenuGroup>
@@ -85,7 +88,7 @@ export function ActionMenu({
             <DropdownMenuRadioGroup value={choice.value} onValueChange={(value: string) => choice.onValueChange(value)}>
               {choice.options.map((option) => (
                 <DropdownMenuRadioItem key={option.value} value={option.value} closeOnClick aria-keyshortcuts={option.keyShortcuts}>
-                  {option.label}
+                  {option.icon}{option.label}
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>

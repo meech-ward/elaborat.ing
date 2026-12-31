@@ -7,7 +7,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(66);
+select plan(72);
 
 -- Alice owns the project; Bob is an editor and Dave a viewer, both accepted.
 -- Erin was a member until Alice removed her. Frank has nothing to do with it.
@@ -304,6 +304,14 @@ select is(
   'The list leaves out the diagram''s generated files'
 );
 select is(public.count_agent_changes(pg_temp.project()), 2, 'and so does the count');
+select is(
+  (select jsonb_agg(c -> 'path' order by c ->> 'path')
+     from jsonb_array_elements(pg_temp.contents('d/flow.d2', true) -> 'companions') c
+     where c -> 'previous' = 'null'::jsonb and (c ->> 'latest')::boolean and not (c ->> 'deleted')::boolean),
+  '["d/flow.d2.json","d/flow.excalidraw"]'::jsonb,
+  'Reverting a creation can identify exactly the two files created with the source'
+);
+select ok(not (pg_temp.contents('d/flow.d2') ? 'companions'), 'Showing a diff does not fetch the canvas');
 select pg_temp.act('alice', true);
 select lives_ok(
   $$ select pg_temp.save(format('[{"op":"delete","path":"d/flow.d2","base_version":%1$s},{"op":"delete","path":"d/flow.excalidraw","base_version":%1$s},
@@ -314,6 +322,13 @@ select is(
   (select jsonb_agg(c -> 'path') from jsonb_array_elements(public.list_agent_changes(pg_temp.project(), null, 1) -> 'changes') c),
   '["d/flow.d2"]'::jsonb,
   'and only the diagram shows deleted'
+);
+select is(
+  (select jsonb_object_agg(c -> 'previous' ->> 'path', c -> 'previous' ->> 'content')
+     from jsonb_array_elements(pg_temp.contents('d/flow.d2', true) -> 'companions') c
+     where (c ->> 'deleted')::boolean),
+  '{"d/flow.d2.json":"{}","d/flow.excalidraw":"{}"}'::jsonb,
+  'Reverting the deletion receives the previous canvas and layout, excluding the separate drawing'
 );
 
 select lives_ok(
@@ -361,6 +376,20 @@ select throws_ok($$ select public.list_agent_versions(pg_temp.project(), current
 select pg_temp.act('erin');
 select throws_ok($$ select public.list_agent_versions(pg_temp.project(), current_setting('test.big')::uuid) $$, '42501', 'Project unavailable', 'nor someone who was removed');
 select is(has_function_privilege('anon', 'public.list_agent_versions(uuid, uuid)', 'execute') or has_function_privilege('anon', 'private.list_agent_versions(uuid, uuid)', 'execute'), false, 'nor someone who is signed out');
+
+select pg_temp.act('alice', true);
+select pg_temp.save('[{"op":"put","path":"d/map.D2","content":"x"},{"op":"put","path":"d/map.excalidraw","content":"ink"},
+  {"op":"put","path":"d/map.D2.json","content":"layout"}]');
+select is(jsonb_array_length(pg_temp.contents('d/map.D2', true) -> 'companions'), 2, 'An uppercase diagram also has both companions');
+select is(jsonb_array_length(public.list_agent_changes(pg_temp.project(), null, 1) -> 'changes'), 1, 'The two companions stay under that diagram');
+select pg_temp.save(format('[{"op":"delete","path":"d/map.D2","base_version":%s}]', pg_temp.version('d/map.D2')));
+select pg_temp.act('alice');
+select pg_temp.save(format('[{"op":"put","path":"d/map.excalidraw","content":"new ink","base_version":%s}]', pg_temp.version('d/map.excalidraw')));
+select throws_ok(
+  $$ select pg_temp.contents('d/map.D2', true) $$, '22023',
+  'A newer file uses the diagram name. Sync this project before reverting.',
+  'Revert cannot adopt a newer canvas that this device has not downloaded yet'
+);
 
 select * from finish();
 rollback;

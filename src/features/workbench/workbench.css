@@ -56,6 +56,8 @@ html[data-embed] .wb-app { height: 100%; }
 }
 .wb-session > :is([role="alert"], [data-slot="alert"]) {
   flex-shrink: 0;
+  /* As wide as its margins leave it: at 100% it runs over the right edge. */
+  width: auto;
   max-height: 180px;
   overflow: auto;
   margin: 5px 10px;
@@ -100,6 +102,7 @@ html[data-embed] .wb-app { height: 100%; }
 }
 .wb-native-view > [role="alert"] {
   flex-shrink: 0;
+  width: auto;
   max-height: 160px;
   overflow: auto;
   font-size: 12px;
@@ -218,8 +221,7 @@ html[data-native-chrome="1"] [data-files-screen] {
 }
 html[data-native-chrome="1"] .wb-app[data-compact="true"][data-focus="true"],
 .wb-app[data-compact="true"][data-focus="true"] { padding: 0; }
-.wb-app[data-compact="true"][data-focus="true"] .wb-session,
-.wb-app[data-compact="true"][data-focus="true"] .wb-native-stage:not(:has(.excalidraw)) { padding-top: 0; }
+.wb-app[data-compact="true"][data-focus="true"] .wb-session { padding-top: 0; }
 .wb-app[data-compact="true"][data-focus="true"] [data-slot="phone-header"] { display: none; }
 .wb-focus-control { position: absolute; z-index: 35; right: var(--control-right, max(16px, env(safe-area-inset-right))); bottom: var(--control-bottom-right, 16px); }
 /* Keep the same button when a window resizes. Compact controls use the
@@ -235,125 +237,73 @@ html[data-native-chrome="1"] .wb-app[data-compact="true"][data-focus="true"],
   .wb-app[data-compact="true"] [data-slot="phone-header"] { padding: 6px 10px; }
   .wb-app[data-compact="true"] .wb-session,
   .wb-app[data-compact="true"] .wb-native-stage:not(:has(.excalidraw)) { padding-top: 52px; }
-  html[data-native-chrome="1"] .wb-app[data-compact="true"] .wb-session,
-  html[data-native-chrome="1"] .wb-app[data-compact="true"] .wb-native-stage:not(:has(.excalidraw)),
-  .wb-app[data-compact="true"][data-focus="true"] .wb-session { padding-top: 0; }
 }
-/* Content extends beneath chrome; only controls consume the safe areas. */
-html[data-native-surface="1"] .wb-app[data-compact="true"] { padding: 0; }
-.wb-app[data-compact="true"] .wb-session { padding-top: 0; }
-.wb-app[data-compact="true"] [data-slot="phone-header"] {
-  padding: var(--control-top-left, max(16px, var(--safe-top, env(safe-area-inset-top)))) var(--control-right, 16px) 12px var(--control-left, 16px);
+/* Float the phone header over the scrolling document. Its initial clearance
+   lives inside the document, so hiding the bar never resizes the reader. */
+.wb-app[data-phone] { --bar-room: 64px; }
+.wb-app[data-phone][data-focus="true"] { --bar-room: calc(64px + env(safe-area-inset-top)); }
+.wb-app[data-phone] .wb-session { --text-top: 68px; }
+.wb-app[data-phone] .wb-session:where([data-reading], :has(.wb-source-stage:not([hidden]) .touch-source)) { padding-top: 0; }
+.wb-app[data-phone] .wb-session .cm-scroller { scroll-padding-top: var(--text-top); }
+/* The editor moves the line numbers down by the same amount itself. */
+.wb-app[data-phone] .wb-session .cm-content { padding-top: var(--text-top); }
+.wb-app[data-phone] .wb-session [data-live-notice] { top: var(--text-top); }
+.wb-app[data-phone] .wb-rendered-stage [data-slot="progress"] { position: absolute; top: calc(var(--text-top) - 4px); }
+/* What there is to say about the note comes before its text, so it stands
+   below the header, which then stays while the text scrolls. */
+.wb-app[data-phone] .wb-session:has(
+  > :is([role="alert"], [role="status"], .local-suggestions):not(.sr-only),
+  .wb-rendered-stage:not([hidden]) [role="alert"]
+) {
+  --text-top: 12px;
+  padding-top: var(--bar-room);
 }
-.wb-app[data-compact="true"] .wb-session [data-slot="phone-header"] {
-  padding-top: max(16px, var(--safe-top, env(safe-area-inset-top)));
+/* A canvas's code starts below the button that ends full screen. */
+.wb-app[data-phone][data-focus="true"] .wb-native-stage:not(:has(.excalidraw)) { padding-top: var(--bar-room); }
+/* The full screen button is beside a notice of the project's. */
+.wb-app[data-phone] .wb-notice { margin-right: 64px; }
+.wb-app[data-phone] [data-slot="phone-header"] {
+  padding: 10px 56px 10px 10px;
+  gap: 4px;
 }
-.wb-app[data-compact="true"][data-top-hidden="true"] .wb-session [data-slot="phone-header"] {
-  visibility: hidden; pointer-events: none;
+/* A note's text scrolls behind it. A canvas fills the screen under its buttons. */
+.wb-app[data-phone] .wb-session [data-slot="phone-header"] {
+  background: linear-gradient(var(--panel), color-mix(in srgb, var(--panel) 92%, transparent) 85%, transparent);
 }
-.wb-app[data-compact="true"] .wb-session::after {
-  content: ""; pointer-events: none; position: absolute; z-index: 20; inset: 0 0 auto;
-  height: var(--document-top-inset, 76px);
-  backdrop-filter: blur(12px); background: color-mix(in srgb, var(--panel) 55%, transparent);
-  mask-image: linear-gradient(#000 70%, transparent);
+.wb-app[data-phone] [data-slot="phone-header"] > div:last-child { gap: 4px; }
+.wb-phone-focus {
+  position: absolute;
+  z-index: 35;
+  top: calc(10px + env(safe-area-inset-top));
+  right: calc(10px + env(safe-area-inset-right));
 }
-.wb-app[data-compact="true"][data-top-hidden="true"] .wb-session::after {
-  height: max(var(--safe-top, env(safe-area-inset-top)), 12px);
+/* Leave the save state readable even with all five file buttons present. */
+.wb-app[data-phone] [data-slot="phone-header"] [role="status"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
-.wb-app[data-focus="true"] .wb-session::after { display: none; }
-.wb-app[data-focus="true"] :is(.wb-view-controls, [data-slot="phone-header"], .wb-tabline, .wb-notice,
-  .touch-source [role="toolbar"], .touch-source [data-selection-actions]) { display: none; }
-.wb-app[data-focus="true"] { padding: 0 !important; }
-.wb-app[data-focus="true"] .wb-session { padding-top: 0; }
-.touch-source-tools {
-  position: absolute; z-index: 30; inset-inline: 16px; bottom: max(76px, calc(var(--visual-viewport-bottom, 0px) + 12px));
-  display: flex; overflow: hidden; max-width: calc(100% - 32px);
-  background: var(--panel); border: 1px solid var(--panel-border); border-radius: 16px;
-  box-shadow: 0 4px 18px var(--shadow);
+@media (max-width: 359px) {
+  .wb-app[data-phone] [data-slot="phone-header"] { padding-inline: 4px 48px; gap: 2px; }
+  .wb-phone-focus { right: calc(4px + env(safe-area-inset-right)); }
 }
-/* In phone landscape the WebKit accessory can occupy another row above
-   the keyboard. Leave a complete line visible between the two bars. */
-@media (orientation: landscape) and (max-height: 500px) {
-  html[data-native-library="1"] .touch-source[data-editing="true"] {
-    --source-top-inset: calc(var(--native-top, 0px) + 4px) !important;
-  }
-  html[data-native-library="1"] .touch-source-tools {
-    bottom: calc(var(--visual-viewport-bottom, 0px) + 2px);
-  }
-  html[data-native-library="1"] .touch-source-tools button { min-height: 44px; }
+.wb-app[data-phone] .touch-source [aria-label="Source tools"],
+.wb-app[data-phone] .touch-source [aria-label="Source tools"] + .shrink-0 {
+  order: 1;
+  overflow-x: auto;
 }
-.touch-source-tools button { display: grid; place-items: center; flex: 0 0 48px; min-height: 48px; }
-.touch-source-tools svg { width: 20px; height: 20px; }
-.touch-source-formats { display: flex; flex: 1 1 auto; min-width: 0; overflow-x: auto; overscroll-behavior: contain; }
-.wb-app[data-focus="true"] .wb-native-view > :not([data-canvas-stage], .wb-native-stage, [aria-live]) { display: none !important; }
+/* The canvas reads its visible rectangle from this element. Keep it
+   measurable so entering Focus cannot move the scene or trigger Fit. */
+.wb-app[data-phone][data-focus="true"] [data-slot="canvas-controls"] { visibility: hidden; }
+.wb-app[data-reading-down]:not(:has(
+  .wb-session-host:not([hidden]) > .wb-session > :is([role="alert"], [role="status"], .local-suggestions):not(.sr-only),
+  .wb-session-host:not([hidden]) .wb-rendered-stage:not([hidden]) [role="alert"]
+)) :is([data-slot="phone-header"], .wb-phone-focus),
+.wb-app[data-compact="true"][data-focus="true"] :is(
+  [data-slot="canvas-comments"],
+  .layer-ui__wrapper, .App-bottom-bar, [data-slot="image-actions"], [aria-label="Source tools"], [aria-label="Source tools"] + .shrink-0,
+  .rendered-comment-rail,
+  input[type="file"], [data-slot="comment-marker"], [data-slot="selected-element-comment"]
+) { display: none; }
 @media (prefers-reduced-transparency: reduce) {
-  .wb-app[data-compact="true"] .wb-session::after { backdrop-filter: none; background: var(--panel); mask-image: none; }
+  .wb-app[data-phone] .wb-session [data-slot="phone-header"] { background: var(--panel); }
 }
-html[data-native-reduce-transparency="1"] .wb-app[data-compact="true"] .wb-session::after {
-  backdrop-filter: none; background: var(--panel); mask-image: none;
-}
-
-/* Only the first banner needs to clear the bar. A workbench notice
-   already moves the whole session below it. */
-.wb-app[data-compact="true"]:not([data-focus="true"]):not(:has(.wb-notice)) .wb-session:has(> :is([role="alert"], [data-slot="alert"])) {
-  padding-top: max(var(--native-top, 0px), var(--safe-top, 0px), 52px);
-}
-.wb-app[data-compact="true"][data-focus="true"] .wb-session > [data-slot="alert"] { display: none; }
-.wb-app[data-compact="true"] .wb-notice { margin-top: max(80px, var(--native-top, 0px)); }
-.wb-app[data-compact="true"] .wb-notice + .wb-notice { margin-top: 8px; }
-.wb-app[data-focus="true"] .wb-native-view .wb-native-source { display: none !important; }
-.wb-app[data-focus="true"] .wb-native-view { grid-template-columns: minmax(0, 1fr); }
-.wb-app[data-focus="true"] [data-canvas-stage] { --canvas-area-top: 0px !important; --canvas-area-left: 0px !important; --canvas-area-right: 0px !important; }
-/* Expanded windows keep the same safe frame for tabs and panels when
-   switching files. The fixed canvas stage already spans the whole window.
-   Resizing the panel group while its drawing hides can trip WebKit's
-   ResizeObserver loop limit. Compact windows have zero padding above. */
-/* A partial fold gives the persistent document one continuous usable pane. */
-.wb-app > .wb-body { margin: var(--fold-top, 0px) var(--fold-right, 0px) var(--fold-bottom, 0px) var(--fold-left, 0px); }
-/* A compact Duo can put UIKit controls on either side. Keep document lines
-   and their keyboard toolbar clear while their background remains full bleed.
-   Canvas presentation owns its floating controls and uses the entire surface. */
-html[data-native-surface="1"] .wb-app[data-compact="true"]:not([data-focus="true"]):not(:has(.wb-session-host:not([hidden]) .wb-native-view:not([data-view="source"]))) > .wb-body {
-  padding-left: calc(max(var(--control-margin, 0px), var(--native-left, 0px) - var(--fold-left, 0px)) + var(--control-gutter, 0px));
-  padding-right: calc(max(var(--control-margin, 0px), var(--native-right, 0px) - var(--fold-right, 0px)) + var(--control-gutter, 0px));
-}
-
-/* Keep code and line numbers readable through the last visible row. A docked
-   keyboard already shortens the rendered viewport. The floating actions sit
-   immediately above it, inside that shorter viewport. */
-html[data-native-edge-controls="1"] .wb-app[data-compact="true"]:not([data-focus="true"]) {
-  --source-controls: calc(max(16px, var(--native-bottom, 0px)) + 54px);
-  --keyboard-controls: clamp(0px, 100dvh - var(--native-top, 0px) - 72px, 70px);
-}
-/* The new host overlays the scroll view. CodeMirror already leaves 140px
-   after the last line inside .cm-content. Reserving another inset outside
-   the scroller would clip every line above an opaque bottom strip. */
-html[data-native-edge-controls="1"]:not([data-native-library="1"]) .touch-source[data-editing="false"] {
-  padding-bottom: var(--source-controls, 0px);
-}
-html[data-native-edge-controls="1"] .wb-app[data-compact="true"][data-rendered-keyboard]:not([data-focus="true"]) {
-  padding-bottom: var(--keyboard-controls, 0px);
-}
-
-/* Use the native pane dimensions. A keyboard can make the remaining
-   web viewport wider than it is tall even on a portrait phone.
-   The older host uses a 48-point target and a 16-point margin. */
-html[data-native-edge-controls="1"] .wb-app[data-compact="true"][data-side-controls]:not([data-focus="true"]) {
-  --control-margin: 16px;
-  --control-gutter: 48px;
-  --source-controls: 0px;
-  --keyboard-controls: 0px;
-}
-
-/* C6 has 52-point actions. Reserve a gap beyond both side controls,
-   including the upper pane of a half-open display. */
-html[data-native-library="1"] .wb-app[data-compact="true"][data-side-controls]:not([data-focus="true"]) {
-  --control-margin: 14px;
-  --control-gutter: 58px;
-}
-
-/* UIKit owns the installed app's navigation material and device-edge controls. */
-html[data-native-chrome="1"] .wb-app[data-compact="true"] .wb-session::after { display: none; }
-html[data-native-edge-controls="1"] :is(.wb-focus-control, .wb-view-controls) { display: none; }
-html[data-native-surface="1"], html[data-native-surface="1"] body { height: 100%; overflow: hidden; overscroll-behavior: none; }
-html[data-native-surface="1"] .wb-app { position: fixed; inset: 0; height: 100%; }

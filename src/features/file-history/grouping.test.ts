@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { formatHistoryDay, formatHistoryTimestamp, groupVersions, historyAuthorName, historyAuthorNames, historyDay, historyOrigin, writtenLive, HISTORY_TIME_ZONE } from "./grouping"
-import type { FileVersion } from "./remote"
+import { formatHistoryDay, formatHistoryTimestamp, groupVersions, historyAuthorName, historyAuthorNames, historyDay, historyOrigin, versionKey, withNewest, writtenLive, HISTORY_TIME_ZONE } from "./grouping"
+import type { FileHistoryPage, FileVersion } from "./remote"
 
 const FILE = "10000000-0000-4000-8000-000000000001"
 const AUTHOR = "20000000-0000-4000-8000-000000000001"
@@ -87,5 +87,32 @@ describe("UTC daily history", () => {
     expect(names([{ user_id: ben }])).toBe("Zoe and Ben")
     expect(names([{ user_id: cy }, { user_id: ben }])).toBe("Zoe, Ben, and Cy")
     expect(names([{ user_id: null }, { user_id: null }])).toBe("Zoe and Deleted account")
+  })
+
+  describe("the newest days loaded again", () => {
+    const loaded: FileHistoryPage = {
+      versions: [row(20, "2026-11-13T10:00:00Z", { first_version: 17 }), row(9, "2026-11-12T10:00:00Z"), row(5, "2026-11-11T10:00:00Z")], more: true, previous: row(2, "2026-11-10T10:00:00Z"),
+    }
+    const numbers = (page: FileHistoryPage) => page.versions.map(({ version }) => version)
+
+    test("adds what is new and keeps every earlier day that was loaded", () => {
+      const next = withNewest(loaded, { versions: [row(25, "2026-11-14T09:00:00Z", { origin: "restore", origin_version: 9 }), row(20, "2026-11-13T10:00:00Z", { first_version: 17 })], more: true, previous: row(9, "2026-11-12T10:00:00Z") })
+      expect(numbers(next)).toEqual([25, 20, 9, 5])
+      expect(next).toMatchObject({ more: true, previous: { version: 2 } })
+      // The same row, so nothing that shows it loads again.
+      expect(next.versions[1]).toBe(loaded.versions[0])
+      expect(numbers(withNewest({ ...loaded, more: false, previous: null }, { versions: [row(25, "2026-11-14T09:00:00Z")], more: true, previous: row(20, "2026-11-13T10:00:00Z") }))).toEqual([25, 20, 9, 5])
+    })
+    test("has a version once when it grew, also into the next day", () => {
+      const grown = row(24, "2026-11-14T00:10:00Z", { first_version: 17 })
+      const next = withNewest(loaded, { versions: [row(25, "2026-11-14T09:00:00Z"), grown], more: true, previous: row(9, "2026-11-12T10:00:00Z") })
+      expect(numbers(next)).toEqual([25, 24, 9, 5])
+      expect([versionKey(grown), versionKey(loaded.versions[0]), versionKey(loaded.versions[1])]).toEqual([17, 17, 9])
+    })
+    test("is all there is when nothing earlier is left to load", () => {
+      const next = withNewest({ ...loaded, versions: loaded.versions.slice(0, 1) }, { versions: [row(25, "2026-11-14T09:00:00Z"), ...loaded.versions], more: false, previous: null })
+      expect(numbers(next)).toEqual([25, 20, 9, 5])
+      expect(next).toMatchObject({ more: false, previous: null })
+    })
   })
 })

@@ -4,7 +4,7 @@ import { accountName } from "../../src/features/auth/accountName.ts"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
 import { RemoteError } from "../../src/features/project-storage/remote.ts"
 import { FakeAgentChanges } from "./fake-agent-changes.ts"
-import { FakeComments } from "./fake-comments.ts"
+import { commentsFor, FakeComments } from "./fake-comments.ts"
 import { FakeLiveServer, liveNotesFor, LostReply } from "./fake-live-notes.ts"
 import { FakeProjectCategories } from "./fake-project-categories.ts"
 import { FakeNoteReviewError, FakeNoteReviews, noteReviewsFor } from "./fake-note-reviews.ts"
@@ -28,13 +28,17 @@ export const person = {
   user_metadata: {},
   created_at: "2026-09-26T00:00:00Z",
 }
-export const session = () => ({
-  access_token: "header.eyJzdWIiOiIwYjZhNGE1MiJ9.signature",
+/** A second person of a test, for a page of their own. */
+export const somebodyElse: typeof person = { ...person, id: "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f", email: "other@example.com" }
+const firstPerson = person
+/** Each person has a token of their own, so a test can tell whose sign-in a request was sent with. */
+export const session = (user: typeof person = person) => ({
+  access_token: `header.${Buffer.from(JSON.stringify({ sub: user.id.split("-")[0] })).toString("base64url")}.signature`,
   token_type: "bearer",
   expires_in: 3600,
   expires_at: Math.floor(Date.now() / 1000) + 3600,
   refresh_token: "refresh-token",
-  user: person,
+  user,
 })
 
 export const CORS = {
@@ -62,6 +66,23 @@ export async function receiveTestImage(server: FakeProjectServer, url: URL, byte
 export const otpCode = "123456"
 export const emailTokenHash = "synthetic-email-token-hash-123456"
 
+const { ELABORATING_BROWSER_TEST_LIVE: everywhere } = process.env
+/**
+ * ELABORATING_BROWSER_TEST_LIVE switches live editing on for every test that
+ * does not say: 1, or `manual`, where what is typed stays a private draft until
+ * Save. A test tagged `@private-draft` is about text that waits for Save, so it
+ * runs as `manual` with 1 too. One tagged `@ordinary-editor` is about what only
+ * a note that is not live does; what a live note does instead is in
+ * live-editor.spec.ts.
+ */
+export const liveEverywhere: boolean | "manual" = everywhere === "manual" ? "manual" : everywhere === "1"
+/** The path of a picture added to a note, by the name it came with. In a live note its name ends with letters of its own. */
+export const addedPicture = (stem: string, before = "", after = "") => {
+  // The source editor shows a space as a hard one.
+  const plain = (text: string) => text.replace(/[^\w\s]/g, "\\$&").replace(/ /g, "\\s")
+  return new RegExp(`${plain(before)}images/${stem}${liveEverywhere ? "-[0-9a-f]{8}" : ""}\\.png${plain(after)}`)
+}
+
 type Options = {
   server?: FakeProjectServer
   /** The public test backend origin embedded in this build. */
@@ -78,8 +99,13 @@ type Options = {
   unconfirmed?: boolean
   /** The session is over a day old, so a password change needs the emailed code (`otpCode`) first. */
   staleSession?: boolean
-  /** Live editing is switched on. ELABORATING_BROWSER_TEST_LIVE=1 switches it on for every test that does not say. */
-  live?: boolean
+  /**
+   * Live editing is switched on. With `manual`, every hosted note is live too,
+   * and what is typed stays a private draft until Save.
+   */
+  live?: boolean | "manual"
+  /** Who the page is signed in as: `person` unless given (sign in with `signedIn(page, session(somebodyElse))`). */
+  as?: typeof person
 }
 
 /** A passkey the stand-in Auth registered for `person`, with the browser's credential id. */
@@ -116,8 +142,8 @@ export type FakeSupabase = {
   offline: boolean
   /** Set once the `delete-account` function has deleted the person's account. */
   accountDeleted: boolean
-  /** Push a change signal for a project over Realtime. `quiet`: nothing but typing is new. */
-  signal(projectId: string, revision: number, quiet?: boolean): void
+  /** Push a change signal for a project over Realtime. `quiet`: nothing but typing is new, or nothing but suggestions. */
+  signal(projectId: string, revision: number, quiet?: boolean | "suggestions"): void
   liveSignal(fileId: string, event?: string, payload?: object): void
   /** The Realtime topics the page has left, such as `realtime:project:<id>`. */
   left: string[]
@@ -150,6 +176,9 @@ export function readVersions(server: FakeProjectServer, user: string, url: URL, 
     if (op === "eq") return mine === theirs
     if (op === "lt") return mine < theirs
     if (op === "gte") return mine >= theirs
+    if (op === "gt") return mine > theirs
+    if (op === "lte") return mine <= theirs
+    if (op === "in") return value.slice(1, -1).split(",").includes(String(mine))
     throw new Error(`No fake for ${op}`)
   }
   for (const [column, condition] of params) {
@@ -185,6 +214,7 @@ const errorCode: Record<RemoteError["kind"], string> = { network: "", access: "4
 
 /** Answer Supabase for `page`, as `person`. */
 export async function fakeSupabase(page: Page, options: Options = {}): Promise<FakeSupabase> {
+  const person = options.as ?? firstPerson
   const server = options.server ?? new FakeProjectServer()
   server.emails.set(person.id, person.email)
   const remote = server.remote(person.id)
@@ -195,7 +225,7 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
   const panelPasses = new Set<string>()
   const fake: FakeSupabase = {
     server,
-    comments: new FakeComments(server),
+    comments: commentsFor(server),
     categories: new FakeProjectCategories(server),
     agentChanges: new FakeAgentChanges(server),
     reviews: noteReviewsFor(server),
@@ -221,7 +251,18 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
       for (const socket of sockets) socket.send(JSON.stringify([null, null, `realtime:live:${fileId}`, "broadcast", { type: "broadcast", event, payload }]))
     },
   }
-  if (options.live ?? process.env.ELABORATING_BROWSER_TEST_LIVE === "1") fake.live.enabled = true
+  // Loaded only then: released iPhone apps run their own tests with this file, beside a Playwright of theirs.
+  const tags = liveEverywhere ? (await import("@playwright/test")).test.info().tags : []
+  const live = options.live ?? (tags.includes("@ordinary-editor") ? false : liveEverywhere && tags.includes("@private-draft") ? "manual" : liveEverywhere)
+  if (live) fake.live.enabled = true
+  if (live === "manual")
+    // As if the person had chosen it for every note (src/features/collaboration/mode.ts).
+    await page.addInitScript(() => {
+      const { getItem } = Storage.prototype
+      Storage.prototype.getItem = function (key) {
+        return getItem.call(this, key) ?? (key.startsWith("live-mode:") ? "manual-live" : null)
+      }
+    })
   fake.live.pages.push(fake)
   const json = (route: Route, body: unknown, status = 200) =>
     route.fulfill({ status, headers: CORS, contentType: "application/json", body: JSON.stringify(body) })
@@ -262,7 +303,7 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
           }
           if (options.unconfirmed) return json(route, { code: 400, error_code: "email_not_confirmed", msg: "Email not confirmed" }, 400)
         }
-        return json(route, { ...session(), user: me() })
+        return json(route, { ...session(person), user: me() })
       }
       // Auth's password rules, as supabase/config.toml sets them: 10 or more, letters and digits.
       const weak = (password: string) =>
@@ -339,7 +380,7 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
         // Auth answers a credential it has no record of as a failed verification.
         if (!passkey) return json(route, { code: 400, error_code: "webauthn_verification_failed", msg: "Credential verification failed" }, 400)
         passkey.last_used_at = new Date().toISOString()
-        return json(route, session())
+        return json(route, session(person))
       }
       if (path.endsWith("/passkeys") && request.method() === "GET") {
         return json(route, fake.passkeys.map(({ id, friendly_name, created_at, last_used_at }) => ({ id, friendly_name, created_at, last_used_at })))
@@ -351,7 +392,7 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
       }
       if (path.endsWith("/verify")) {
         const body = request.postDataJSON() ?? {}
-        if (body.email === person.email && body.token === otpCode || body.type === "email" && body.token_hash === emailTokenHash) return json(route, session())
+        if (body.email === person.email && body.token === otpCode || body.type === "email" && body.token_hash === emailTokenHash) return json(route, session(person))
         return json(route, { code: 403, error_code: "otp_expired", msg: "Token has expired or is invalid" }, 403)
       }
       // A provider sign-in starts with the browser going to Auth's authorize URL.
@@ -521,8 +562,10 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
     }
 
     // Version history, which orders, filters and pages the rows themselves.
-    if (path.endsWith("/file_versions") && query("project_id", "eq") && query("version", "gt") === undefined)
+    if (path.endsWith("/file_versions") && query("project_id", "eq") && (query("file_id", "eq") || query("version", "gt") === undefined))
       return answer(route, async () => readVersions(server, person.id, url, request.headers().accept))
+
+    if (path.endsWith("/note_review_decisions")) return answer(route, async () => fake.reviews.decisionRows(person.id, url.searchParams))
 
     // Table reads (everything fits in the first page here)
     if (url.searchParams.has("or") || (path.endsWith("/project_folders") && query("path", "gt") !== undefined)) return json(route, [])

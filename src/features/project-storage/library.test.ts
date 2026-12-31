@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test"
 import { MemoryProjectDatabase } from "./database"
 import { ProjectLibrary, offlineRemote } from "./library"
+import { RemoteError } from "./remote"
 import { partitionKey } from "./model"
 import { FakeProjectServer, OTHER, OWNER, put } from "./testing"
 import { ProjectFileStore } from "./fileStore"
+import { unsentKey } from "../suggestions/unsentHere"
 import { MissingFileError, projectWorkspace, type WorkspaceChange } from "../workbench/workspaceStore"
 
 const partition = partitionKey("https://example.supabase.co", OWNER)
@@ -113,6 +115,28 @@ test("workspace file subscriptions ignore catalog and sync status but publish sa
   await here.syncProject(id)
   expect(changes).toEqual(["files"])
   expect((await client.read("a.md")).content).toBe("saved elsewhere")
+  stop()
+})
+
+test("a review revision reaches the workspace once even when the file is unchanged", async () => {
+  const server = new FakeProjectServer()
+  const { db, library: here } = library(server)
+  const id = await here.create("Shared notes")
+  const store = new ProjectFileStore(db, partition, id)
+  await put(store, "draft.md", "Before")
+  await here.syncProject(id)
+  const changes: WorkspaceChange[] = []
+  const client = projectWorkspace(store, {
+    afterSave: () => {}, subscribeSync: listener => here.subscribeFiles(id, listener),
+  })
+  const stop = client.subscribe(change => changes.push(change))
+  await here.load()
+  changes.length = 0
+  server.projects.get(id)!.revision++
+  await here.syncProject(id)
+  await here.syncProject(id)
+  expect(changes).toEqual(["files"])
+  expect((await client.read("draft.md")).content).toBe("Before")
   stop()
 })
 
@@ -483,6 +507,95 @@ test("leaving is refused, naming the files, while this device has changes the se
   await expect(here.leave(id)).rejects.toThrow(problem)
   expect((await server.remote(OWNER).listProjects()).map((project) => project.id)).toEqual([id])
   expect((await store.read("notes/a.md")).content).toBe("edited here")
+})
+
+test("leaving is refused while suggestions on a live note were not sent, naming the note", async () => {
+  const server = new FakeProjectServer()
+  const id = await othersProject(server, "Their notes")
+  await server.remote(OTHER).saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "notes/a.md", content: "a" }])
+  server.share(id, OWNER, "commenter")
+  const { library: here } = library(server)
+  await here.refresh()
+  await here.open(id)
+  const file = server.projects.get(id)!.files.get("notes/a.md")!,
+    items = new Map([[unsentKey(JSON.stringify([partition, id]), file.id, "tab"), "{}"]]),
+    before = globalThis.localStorage
+  Object.defineProperty(globalThis, "localStorage", { value: { get length() { return items.size }, key: (n: number) => [...items.keys()][n] ?? null }, configurable: true, writable: true })
+  try {
+    const problem = "Not left: Their notes has suggestions on this device that were not sent (notes/a.md). Open that note while you are online first, so nothing is lost."
+    expect(await here.leaveProblem(id)).toBe(problem)
+    await expect(here.leave(id)).rejects.toThrow(problem)
+    items.clear()
+    expect(await here.leaveProblem(id)).toBeNull()
+  } finally {
+    Object.defineProperty(globalThis, "localStorage", { value: before, configurable: true, writable: true })
+  }
+})
+
+test("an editor who became the owner since the last refresh keeps the offline project", async () => {
+  const server = new FakeProjectServer()
+  const id = await othersProject(server, "Shared")
+  server.share(id, OWNER, "editor")
+  const {db, library: here} = library(server)
+  await here.refresh()
+  await here.open(id)
+  await server.remote(OTHER).transferProject(id, OWNER)
+  // Which of the two says it depends on whether the new role arrived here first.
+  await expect(here.leave(id)).rejects.toThrow(/not a member|owner cannot leave/)
+  expect((await new ProjectFileStore(db, partition, id).read("notes/a.md")).content).toBe("a")
+})
+
+test("a revoked member can remove a clean offline copy twice", async () => {
+  const server = new FakeProjectServer()
+  const id = await othersProject(server, "Shared")
+  server.share(id, OWNER, "viewer")
+  const { db, library: here } = library(server)
+  await here.refresh()
+  await here.open(id)
+  await server.remote(OTHER).shareProject(id, OWNER, null)
+  await here.refresh()
+  await here.leave(id)
+  await here.leave(id)
+  expect(await db.listProjects(partition)).toEqual([])
+  expect(here.getState().entries).toEqual([])
+})
+
+test("leaving after a lost answer, a sign-in refusal or a new draft", async () => {
+  const server = new FakeProjectServer()
+  const id = await othersProject(server, "Shared")
+  server.share(id, OWNER, "editor")
+  const remote = server.remote(OWNER)
+  const db = new MemoryProjectDatabase()
+  const store = new ProjectFileStore(db, partition, id)
+  let calls = 0
+  const here = new ProjectLibrary(db, { ...remote, async leaveProject(project) {
+    calls++
+    if (calls === 1) throw new RemoteError("access", "Sign in again")
+    if (calls === 3) await store.persistDrafts([{path: "new.md", content: "mine", baseRevision: null}])
+    await remote.leaveProject(project)
+    throw new RemoteError("network", "lost reply")
+  } }, partition)
+  await here.refresh()
+  await here.open(id)
+  await expect(here.leave(id)).rejects.toThrow("Sign in again")
+  await expect(here.leave(id)).rejects.toThrow("needs a connection")
+  await expect(here.leave(id)).rejects.toThrow(/kept the project.*restore editing access/)
+  await here.refresh()
+  expect(await here.leaveProblem(id)).toContain("new.md")
+  await expect(here.leave(id)).rejects.toThrow("restore editing access")
+})
+
+test("leaving cannot discard an owner's copy or a member's unsynced folder", async () => {
+  const server = new FakeProjectServer()
+  const {db, library: here} = library(server)
+  const owned = await here.create("Mine")
+  await expect(here.leave(owned)).rejects.toThrow("owner")
+  const id = await othersProject(server, "Shared")
+  server.share(id, OWNER, "editor")
+  await here.refresh()
+  await here.open(id)
+  await db.transaction(partition, "readwrite", tx => tx.putFolder({partition, projectId: id, path: "Drafts", local: true, base: false, batch: null}))
+  await expect(here.leave(id)).rejects.toThrow("Drafts")
 })
 
 test("leaving needs a connection", async () => {
@@ -877,4 +990,28 @@ test("a project someone was removed from still says their access ended", async (
   await here.refresh()
   expect(here.getState().deleted).toEqual([])
   expect(here.getState().entries).toMatchObject([{ id, status: "stopped", stopped: "access-lost" }])
+})
+
+test("a new project must fit the server title limit before it is saved here", async () => {
+  const { library: here } = library(new FakeProjectServer())
+  const title = "🌙".repeat(160)
+  await expect(here.create(title + "a")).rejects.toThrow("160 characters")
+  expect(here.getState().entries).toEqual([])
+  const id = await here.create(" " + title + " ")
+  expect((await here.syncProject(id)).status).toBe("synced")
+  expect(here.getState().entries[0].title).toBe(title)
+})
+
+test("an unavailable catalog is not evidence that a new project link is missing", async () => {
+  const server = new FakeProjectServer()
+  const other = library(server).library
+  const id = await other.create("Shared")
+  await other.syncProject(id)
+  const here = library(server).library
+  server.offline = true
+  await expect(here.open(id)).rejects.toMatchObject({ kind: "network" })
+  expect(here.getState().offline).toBe(true)
+  server.offline = false
+  expect(await here.open(id)).toBe(true)
+  expect(await here.open(crypto.randomUUID())).toBe(false)
 })

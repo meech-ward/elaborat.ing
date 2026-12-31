@@ -2,15 +2,16 @@ import { useCallback, useRef, useState, type RefObject } from "react";
 import { LocalConflictError } from "@/features/project-storage/fileStore";
 import type { DeletePlan, DeleteRequest } from "./deletePlan";
 import { openFilesProblem } from "./moveSessions";
-import type { OperationSession } from "./operationSession";
+import { versionLiveNotes, type OperationSession } from "./operationSession";
 import type { OpenTab } from "./tabs";
-import { projectFiles } from "./useFileMoves";
+import { ChangedError, comparable, livePaths, projectFiles, whileOthersSave } from "./useFileMoves";
 import type { WorkspaceStore } from "./workspaceStore";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** What the files looked like when the confirmation opened; a delete saves only if nothing it lists has changed. */
-const planKey = (plan: DeletePlan) => JSON.stringify([plan.files, plan.folders, plan.references, plan.blockers, plan.changes]);
+const planKey = (plan: DeletePlan, live: ReadonlySet<string>) =>
+  JSON.stringify([plan.files, plan.folders, plan.references.map((reference) => (live.has(reference.path) ? reference.path : reference)), plan.blockers, plan.changes.map((change) => comparable(change, live))]);
 
 /** One line for the notice after a delete. */
 function summary(request: DeleteRequest, done: DeletePlan): string {
@@ -59,10 +60,11 @@ export function useFileDeletes({ client, tabs, sessions, busyRef, onBusy, notify
   const planFor = useCallback(async (next: DeleteRequest) => {
     // An open editor's last draft write lands first, so the plan sees its unsaved edits.
     await client.flushLocalDrafts();
+    await versionLiveNotes(sessions.current, client.sharedReviews && (() => client.sharedReviews!.refresh()));
     // The planner, with the MDX parser that finds references, loads with the first delete.
-    const [{ files, folders, explicit }, { planDelete }] = await Promise.all([projectFiles(client), import("./deletePlan")]);
+    const [{ files, folders, explicit }, { planDelete }] = await Promise.all([projectFiles(client, livePaths(sessions.current)), import("./deletePlan")]);
     return planDelete(files, folders, explicit, next);
-  }, [client]);
+  }, [client, sessions]);
   // The plan's own blockers already say what to do; the open tabs are checked when there are none.
   const sessionProblem = (next: DeletePlan) => (next.blockers.length ? null : openFilesProblem(next.files, tabs.current, sessions.current));
 
@@ -86,26 +88,32 @@ export function useFileDeletes({ client, tabs, sessions, busyRef, onBusy, notify
     }
   };
 
+  /** Plan again from the files as they are now, and delete if it is what the person confirmed. */
+  const attempt = async (request: DeleteRequest, plan: DeletePlan): Promise<DeletePlan> => {
+    const current = await planFor(request);
+    const live = livePaths(sessions.current);
+    if (planKey(current, live) !== planKey(plan, live)) throw new StalePlanError(current);
+    const blocker = current.blockers[0];
+    if (blocker) throw new Error(`${blocker.path}: ${blocker.reason}`);
+    const problem = openFilesProblem(current.files, tabs.current, sessions.current);
+    if (problem) throw new Error(problem);
+    for (const path of current.files) sessions.current.get(path)?.freeze();
+    try {
+      await client.save(current.changes);
+    } catch (cause) {
+      if (cause instanceof LocalConflictError) throw new ChangedError(cause.path, live.has(cause.path), "deleted");
+      throw cause;
+    } finally {
+      for (const path of current.files) sessions.current.get(path)?.release();
+    }
+    return current;
+  };
   const apply = async (request: DeleteRequest, plan: DeletePlan, preserveLocation = false) => {
     if (busyRef.current) throw new Error("Another delete is in progress.");
     busyRef.current = true;
     onBusy(true);
     try {
-      const current = await planFor(request);
-      if (planKey(current) !== planKey(plan)) throw new StalePlanError(current);
-      const blocker = current.blockers[0];
-      if (blocker) throw new Error(`${blocker.path}: ${blocker.reason}`);
-      const problem = openFilesProblem(current.files, tabs.current, sessions.current);
-      if (problem) throw new Error(problem);
-      for (const path of current.files) sessions.current.get(path)?.freeze();
-      try {
-        await client.save(current.changes);
-      } catch (cause) {
-        if (cause instanceof LocalConflictError) throw new Error(`${cause.path} changed just now, so nothing was deleted. Try again.`);
-        throw cause;
-      } finally {
-        for (const path of current.files) sessions.current.get(path)?.release();
-      }
+      const current = await whileOthersSave(() => attempt(request, plan));
       onDeleted(current.files, preserveLocation);
       return current;
     } finally {

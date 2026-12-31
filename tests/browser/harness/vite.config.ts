@@ -8,8 +8,9 @@ import { excalidrawSubsetWorker } from "../../../vite-plugins/excalidraw-subset-
 import { nativeFontAssets } from "../../../vite-plugins/native-font-assets.ts"
 import { previewFrame } from "../../../vite-plugins/preview-frame.ts"
 
-// The same plugins and React setup as the app's vite.config.ts, for two
-// test-only pages: a drawing (index.html) and a rendered note (rendered.html).
+// The same plugins and React setup as the app's vite.config.ts, for
+// test-only pages: a drawing (index.html), a rendered note (rendered.html) and
+// the source editor on live text (source.html).
 export default defineConfig({
   root: import.meta.dirname,
   plugins: [
@@ -35,6 +36,7 @@ export default defineConfig({
       input: {
         index: path.join(import.meta.dirname, "index.html"),
         rendered: path.join(import.meta.dirname, "rendered.html"),
+        source: path.join(import.meta.dirname, "source.html"),
       },
     },
   },

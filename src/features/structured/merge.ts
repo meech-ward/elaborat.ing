@@ -11,9 +11,15 @@
  * - both changed the same field -> keep the user's value and report a
  *   conflict naming the field;
  * - the user soft-deleted a generated element (`isDeleted`) the source
- *   still generates -> the tombstone stays, with an info diagnostic;
+ *   still generates -> the tombstone stays, with an info diagnostic, or a
+ *   warning when the source asks for something new of it (other words, another
+ *   colour). One the source dropped as well is gone on both sides, with
+ *   nothing to report;
  * - the source dropped an element the user never touched -> it is removed;
  * - the source dropped an element the user changed -> kept + conflict.
+ *
+ * A label is placed in its shape or on its arrow, never by hand, so its place
+ * and size are no change of the user's (`placeLabels`).
  *
  * Elements the generator never owned (freehand annotations, unbound
  * arrows, anything without a `d2:` id) pass through untouched, in order.
@@ -128,6 +134,59 @@ function elementTouched(base: GeneratedElementRecord | undefined, element: Excal
 
 type ExcalidrawElementSnapshot = Record<string, unknown>;
 
+const isLabel = (el: ExcalidrawElementSkeleton) => el.type === 'text' && typeof el.containerId === 'string';
+const LABEL_BOX: ReadonlySet<string> = new Set(['x', 'y', 'width', 'height']);
+/** What a label's size is measured from. */
+const LABEL_WORDS = ['text', 'fontSize', 'fontFamily', 'textAlign', 'verticalAlign'];
+const sameIn = (keys: Iterable<string>, a: ExcalidrawElementSkeleton, b: ExcalidrawElementSkeleton) => [...keys].every((key) => valuesEqual(a[key], b[key]));
+
+/** The middle of what an element covers. An arrow's points can lie on any side of its start. */
+function middle(el: ExcalidrawElementSkeleton): { x: number; y: number } {
+  const points = Array.isArray(el.points) ? (el.points as number[][]) : [];
+  const along = (start: number, size: number, axis: 0 | 1) => {
+    if (points.length === 0) return start + size / 2;
+    const all = points.map((point) => point[axis]);
+    return start + (Math.min(...all) + Math.max(...all)) / 2;
+  };
+  return { x: along(el.x, el.width, 0), y: along(el.y, el.height, 1) };
+}
+
+/**
+ * The canvas measures and places a label itself whenever its words change, or
+ * what holds it. Field by field that box would be a change of the user's, kept
+ * around words the source has changed since, or left behind by its shape. So a
+ * label takes the box that goes with the words it now has, where its shape or
+ * arrow now is.
+ */
+function placeLabels(
+  merged: ExcalidrawElementSkeleton[],
+  currentById: ReadonlyMap<string, ExcalidrawElementSkeleton>,
+  freshById: ReadonlyMap<string, ExcalidrawElementSkeleton>,
+): ExcalidrawElementSkeleton[] {
+  const byId = new Map(merged.map((el) => [el.id, el]));
+  return merged.map((label) => {
+    if (!isLabel(label) || !isGeneratedId(label.id)) return label;
+    const holderId = label.containerId as string;
+    const holder = byId.get(holderId), current = currentById.get(label.id), fresh = freshById.get(label.id);
+    const held = currentById.get(holderId), generated = freshById.get(holderId);
+    if (!holder || !current) return label;
+    // The canvas placed it for just this.
+    if (held && sameIn(LABEL_WORDS, label, current) && sameIn(GEOMETRY_FIELDS, holder, held)) return { ...label, ...boxOf(current) };
+    const [from, then] = fresh && generated && sameIn(LABEL_WORDS, label, fresh) ? [fresh, generated] : [current, held];
+    if (!then) return label;
+    if (sameIn(GEOMETRY_FIELDS, holder, then)) return { ...label, ...boxOf(from) };
+    const now = middle(holder), before = middle(then);
+    return { ...label, ...boxOf(from), x: from.x + now.x - before.x, y: from.y + now.y - before.y };
+  });
+}
+
+/** What the code says of an element, apart from where that puts it. */
+const LOOKS = ['type', 'text', 'startArrowhead', 'endArrowhead', ...STYLE_KEYS.filter((key) => !GEOMETRY_FIELDS.has(key))];
+/** What an element is part of: a label of its shape or arrow, a row of its table. */
+const holderOf = (id: string) => /^(.+?):(?:label|col:.*)$/s.exec(id)?.[1] ?? id;
+
+const boxOf = ({ x, y, width, height }: ExcalidrawElementSkeleton) => ({ x, y, width, height });
+
 function classifyConflict(fields: string[]): MergeConflict['kind'] {
   if (fields.length > 0 && fields.every((f) => GEOMETRY_FIELDS.has(f))) return 'moved';
   if (fields.length > 0 && fields.every((f) => STYLE_FIELD_SET.has(f))) return 'styled';
@@ -209,6 +268,19 @@ export function mergeRegeneration(request: RegenerationRequest): MergeResult {
   const out: ExcalidrawElementSkeleton[] = [];
   const emitted = new Set<string>();
 
+  const gone = (id: string) => (currentById.get(id)?.isDeleted ?? true) === true;
+  /** The user deleted this element, now or in an earlier round. */
+  const keepDeleted = (base: GeneratedElementRecord, fresh: ExcalidrawElementSkeleton): void => {
+    const asksElse = !sameIn(LOOKS, snapshotOf(base) as ExcalidrawElementSkeleton, fresh);
+    const holder = holderOf(fresh.id);
+    diagnostics.push({
+      severity: asksElse ? 'warning' : 'info',
+      code: 'merge/kept-deletion',
+      message: `Kept deletion of "${fresh.id}": you deleted it and the source still generates it. Reset overrides to bring it back.`,
+      elementId: holder !== fresh.id && gone(holder) ? holder : fresh.id,
+    });
+  };
+
   const push = (el: ExcalidrawElementSkeleton): void => {
     if (emitted.has(el.id)) return;
     emitted.add(el.id);
@@ -235,6 +307,10 @@ export function mergeRegeneration(request: RegenerationRequest): MergeResult {
         });
         continue; // drop it
       }
+      if (current.isDeleted === true) {
+        push(current); // Undo on the canvas can still bring it back.
+        continue;
+      }
       conflicts.push({
         elementId: current.id,
         kind: 'removed-by-source',
@@ -248,16 +324,12 @@ export function mergeRegeneration(request: RegenerationRequest): MergeResult {
     if (userDeleted) {
       // A deletion dominates: keep the tombstone exactly as the user left
       // it rather than repainting its fields from the fresh output.
-      diagnostics.push({
-        severity: 'info',
-        code: 'merge/kept-deletion',
-        message: `Kept deletion of "${current.id}": you deleted it and the source still generates it. Reset overrides to bring it back.`,
-        elementId: current.id,
-      });
+      keepDeleted(base, fresh);
       push(current);
       continue;
     }
-    const { merged, bothChanged } = mergeElementFields(current.id, base, current, fresh);
+    const { merged, bothChanged: changed } = mergeElementFields(current.id, base, current, fresh);
+    const bothChanged = isLabel(merged) ? changed.filter((field) => !LABEL_BOX.has(field)) : changed;
     if (bothChanged.length > 0) {
       const kind = classifyConflict(bothChanged);
       conflicts.push({
@@ -278,18 +350,13 @@ export function mergeRegeneration(request: RegenerationRequest): MergeResult {
     if (base && currentById.has(fresh.id)) continue; // handled above
     if (base && !currentById.has(fresh.id)) {
       // User deleted this generated element in a previous round: keep it deleted.
-      diagnostics.push({
-        severity: 'info',
-        code: 'merge/kept-deletion',
-        message: `Kept deletion of "${fresh.id}": you deleted it and the source still generates it. Reset overrides to bring it back.`,
-        elementId: fresh.id,
-      });
+      keepDeleted(base, fresh);
       continue;
     }
     push(fresh);
   }
 
-  return { scene: { ...currentScene, elements: out }, baseline: freshBaseline, conflicts, diagnostics };
+  return { scene: { ...currentScene, elements: placeLabels(out, currentById, freshById) }, baseline: freshBaseline, conflicts, diagnostics };
 }
 
 /**

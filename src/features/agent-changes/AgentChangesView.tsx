@@ -1,19 +1,24 @@
 import { ImageVersions } from "../images/ImageVersions"
 import { downloadImageAsset } from "../images/assetDownload"
 import { Bot, ChevronDown, CircleAlert, X } from "lucide-react"
-import { Fragment, useCallback, useEffect, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { flushSync } from "react-dom"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { personName } from "@/features/auth/accountName"
+import { askWhetherLive, bringBack, revertWords, useLiveKnown } from "@/features/collaboration/bringBack"
 import { useProjectComments } from "@/features/comments"
 import { AgentChangeRow, Banner, DiffBlock, EmptyState, LoadingLine, type AgentChangeAction } from "@/features/design-system"
 import { LocalConflictError } from "@/features/project-storage/fileStore"
 import { RemoteError } from "@/features/project-storage/remote"
 import { editorLanguageForPath, kindForPath } from "@/features/workbench/session"
 import type { WorkspaceFileRef } from "@/features/workbench/workspaceStore"
+import { showWords } from "@/lib/onScreen"
 import { cn } from "@/lib/utils"
+import { diagramPath, linkedDiagram } from "./linkedDiagram"
 import type { AgentChangesSurfaceProps } from "./AgentChangesSurface"
+import { revertDiagram } from "./revertDiagram"
 import { DIFF_LIMIT_BYTES, type AgentChange } from "./remote"
 import type { ProjectAgentChanges } from "./store"
 
@@ -53,6 +58,10 @@ function revertAction(change: AgentChange): "restore" | "delete" | null {
 /** Revert needs the previous version's text: the agent deleted the file or changed its text. */
 const restoresText = (change: AgentChange) => change.deleted || !change.previous?.same_content
 
+/** Only the text of a note changed. Where notes are live the server undoes that in the note's newest text, and what was written since stays. */
+const onlyText = ({ path, kind, deleted, previous }: AgentChange) =>
+  kindForPath(path) === "note" && kind !== "image" && !deleted && previous !== null && !previous.deleted && previous.path === path && !previous.same_content
+
 /** The change shows a diff: a text file the agent changed or created. */
 function showsDiff(change: AgentChange): boolean {
   const action = actionOf(change)
@@ -67,13 +76,18 @@ const diffSize = (change: AgentChange) => (change.size ?? 0) + (change.previous?
  * (`local`), so that copy must be the agent's version (none, when the agent
  * deleted the file): newer means the file changed again, even if the list
  * loaded before that; older means the agent's version has not synced here.
+ * `byServer`: the server undoes it in the text as it is by then. A draft of
+ * the ordinary editor goes into the live note when that opens, and only while
+ * this device still has the version it was typed on, so that comes first.
  */
-function revertBlocked(change: AgentChange, local: WorkspaceFileRef | undefined, reverted: boolean): string | null {
+function revertBlocked(change: AgentChange, local: WorkspaceFileRef | undefined, reverted: boolean, byServer = false): string | null {
   if (reverted) return "Reverted"
   const at = local?.server?.version
-  if (!change.latest || (at !== undefined && at > change.version)) return "Changed again since"
-  if (change.deleted ? at !== undefined : at !== change.version) return `This device has not synced version ${change.version} yet`
-  if (local && (local.draft || local.unsynced || local.conflict)) return "Unsynced edits on this device"
+  if (!byServer) {
+    if (!change.latest || (at !== undefined && at > change.version)) return "Changed again since"
+    if (change.deleted ? at !== undefined : at !== change.version) return `This device has not synced version ${change.version} yet`
+  }
+  if (local && (local.draft || local.unsynced || local.conflict)) return byServer ? "Unsynced edits on this device. Open the note first." : "Unsynced edits on this device"
   return null
 }
 
@@ -110,8 +124,19 @@ export function AgentChangesView({
   const [results, setResults] = useState<ReadonlyMap<string, { text: string; done: boolean }>>(new Map())
   const [attempt, setAttempt] = useState(0)
   const [diffs, setDiffs] = useState<ReadonlyMap<string, Diff>>(new Map())
+  const controller = comments?.controller
+  const [verifiedCanvas, setVerifiedCanvas] = useState(false)
+  const currentDiagram = () => focus && diagramPath(focus, controller?.getState().target ?? null)
+  const canvas = useSyncExternalStore(controller?.subscribe ?? (() => () => {}), () => verifiedCanvas ? currentDiagram() : null)
   const [focusMissing, setFocusMissing] = useState(false)
   const scrolled = useRef(false)
+  /** Requests to undo something in a live note that got no answer yet. */
+  const [ids] = useState(() => new Map<string, string>())
+  const scope = workspace.persistenceKey
+  const known = useLiveKnown(scope)
+  const [unanswered, setUnanswered] = useState(false)
+  const inNote = (change: AgentChange) => onlyText(change) && kindForPath(files.get(change.file_id)?.path ?? "") === "note"
+  const byServer = (change: AgentChange) => known === true && inNote(change)
 
   // A change's two texts, when its diff shows.
   const loadDiff = useCallback(
@@ -161,13 +186,15 @@ export function AgentChangesView({
             gap = oldest
           } else missing = true
         }
+        const diagram = missing && focus ? await linkedDiagram(store, focus, () => controller?.getState().target ?? null) : null
         // Revert's state needs this device's copies.
         await listing
         if (!active) return
         const first = all[0]
         const seen = page.seen
         setLoaded({ changes: all, seen, more, gap })
-        setFocusMissing(missing)
+        setFocusMissing(missing && !diagram)
+        setVerifiedCanvas(Boolean(diagram))
         // The newest change starts open, and so does the one a link opened; their diffs load.
         const open = all.filter((change, index) => (index === 0 && change.version > seen) || (!missing && keyOf(change) === focusKey))
         setExpanded(new Set(open.map(keyOf)))
@@ -187,7 +214,21 @@ export function AgentChangesView({
     return () => {
       active = false
     }
-  }, [attempt, focus, focusKey, loadDiff, refreshFiles, store])
+  }, [attempt, controller, focus, focusKey, loadDiff, refreshFiles, store])
+
+  // Before a note was opened nobody has asked yet whether notes are live here. It matters only for what this person could undo.
+  const asksAbout = known === null && !readOnly && !unanswered ? loaded?.changes.find(inNote)?.file_id : undefined
+  useEffect(() => {
+    if (!asksAbout) return
+    let active = true
+    askWhetherLive(scope, store.projectId, asksAbout).catch(() => {
+      if (active) setUnanswered(true)
+    })
+    return () => {
+      active = false
+    }
+  }, [asksAbout, scope, store])
+  const asking = (change: AgentChange) => asksAbout !== undefined && inNote(change)
 
   // The change a link opened comes into view and takes the keyboard.
   useEffect(() => {
@@ -249,7 +290,27 @@ export function AgentChangesView({
     if (!action) return
     setReverting(key)
     const say = (text: string, done: boolean) => setResults((current) => new Map(current).set(key, { text, done }))
+    // Pressed before it is known whether notes are live, it waits for the answer.
+    if (byServer(change) || (asking(change) && (await askWhetherLive(scope, store.projectId, change.file_id).catch(() => false)))) {
+      const outcome = await bringBack({ scope, projectId: store.projectId, fileId: change.file_id, action: "revert", version: change.version }, ids)
+      flushSync(() => {
+        say(revertWords(outcome), outcome.result === "done" || outcome.result === "same")
+        setReverting((now) => (now === key ? null : now))
+      })
+      const words = document.querySelector(`[data-change-key="${key}"] [role="status"]`)
+      showWords(words, words?.closest('[data-slot="scroll-area-viewport"]'))
+      return
+    }
     try {
+      if (change.path.toLowerCase().endsWith(".d2")) {
+        const saved = await store.remote.contents(store.projectId, change.file_id, change.version, true)
+        await revertDiagram(workspace, change, saved)
+        const affected = saved.companions?.map((part) => part.path).join(", ")
+        const result = change.deleted ? `${change.path} is back.` : `${change.path}.`
+        say(`Reverted: ${result}${affected ? ` Also reverted ${affected}.` : " No other files were changed."}`, true)
+        await refreshFiles().catch(() => {})
+        return
+      }
       // The text Revert saves: the version before, from its diff when that loaded (none: Revert deletes the file, or only moves it back).
       let content: string | null = null
       if (action === "restore" && restoresText(change) && change.previous?.kind !== "image") {
@@ -291,7 +352,7 @@ export function AgentChangesView({
       } else if (content !== null) {
         // The agent deleted the file: it comes back where it was.
         if (listed.some((file) => file.path === path)) return say(`Not reverted: another file is at ${path} now.`, false)
-        await workspace.write(path, { content, expectedRevision: null })
+        await workspace.save([{ kind: "write", path, content, expectedRevision: null, requireClean: true, expectedServer: null }])
         say(`Reverted: ${path} is back, with version ${before}'s text.`, true)
       }
       await refreshFiles().catch(() => {})
@@ -327,6 +388,7 @@ export function AgentChangesView({
     const isExpanded = expanded.has(key)
     const diff = diffs.get(key)
     const thread = change.thread
+    const blocked = revertBlocked(change, local, result?.done === true, byServer(change))
     let body
     if (kind === "image") {
       body = isExpanded ? <ImageVersions projectId={store.projectId} before={change.previous?.asset ?? null} after={change.deleted ? null : change.asset ?? null} /> : null;
@@ -418,8 +480,10 @@ export function AgentChangesView({
             }}
             onOpen={local ? () => open(local.path) : undefined}
             onRevert={readOnly || !revertAction(change) ? undefined : () => void revert(change)}
-            revertBlocked={revertBlocked(change, local, result?.done === true)}
+            // While it is asked nothing is said that the answer takes back.
+            revertBlocked={blocked && asking(change) ? true : blocked}
             reverting={reverting === key}
+            revertStays={byServer(change) || asking(change)}
             status={result?.text}
           >
             {body}
@@ -454,7 +518,16 @@ export function AgentChangesView({
     const listClass = cn("m-0 flex list-none flex-col p-0", touch ? "gap-2.5" : "gap-2")
     content = (
       <>
-        {focusMissing && <Banner tone="info">That version is not an agent change.</Banner>}
+        {canvas && focus && (
+          <div data-change-key={focusKey} className="rounded-md border p-3 text-sm">
+            <p className="m-0 font-medium">{canvas} · Canvas changed in version {focus.version}</p>
+            <Button variant="inline" size="inline" onClick={() => {
+              const path = currentDiagram()
+              if (path) open(path)
+            }}>Open current diagram</Button>
+          </div>
+        )}
+        {(focusMissing || (verifiedCanvas && !canvas)) && <Banner tone="info">That version is not an agent change.</Banner>}
         {fresh.length > 0 ? (
           <section aria-label="New since you last looked" className="flex flex-col gap-2">
             <h3 className="m-0 flex h-6 items-center gap-1.5 px-1 text-[11px] leading-none font-semibold tracking-[0.07em] text-dim uppercase">
@@ -465,8 +538,8 @@ export function AgentChangesView({
         ) : (
           <EmptyState
             icon={<Bot />}
-            title={loaded.changes.length === 0 && !loaded.more ? "No agent changes yet" : "Nothing new"}
-            description={
+            title={canvas ? "Nothing new in the file list" : loaded.changes.length === 0 && !loaded.more ? "No agent changes yet" : "Nothing new"}
+            description={canvas ? "Canvas changes are shown with their diagram." :
               loaded.changes.length === 0 && !loaded.more
                 ? "When an agent saves a file in this project, it shows here."
                 : "No agent has saved a file here since you last looked."
