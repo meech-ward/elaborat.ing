@@ -1164,6 +1164,8 @@ matters.
   `supabase/functions/mcp-server/tools/componentSources.ts`); where those fit
   in the chat card, its preview says the next file is missing, not that the
   files pass 2 MiB.
+- On a phone's files screen the row above the project scrolls sideways, but the cut
+  edge does not say so: "Back to document" ends outside a screen of 390 px.
 - Undo can take two presses for one word in a component's text. When the answer to a
   change made just before, in a code block or another field, comes between two
   letters, the browser starts a new step there. Nothing is lost, and the steps stay

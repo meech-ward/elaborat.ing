@@ -351,8 +351,7 @@ html[data-native-chrome="1"] .wb-app[data-compact="true"] [data-canvas-stage] { 
 html[data-native-chrome="1"] [data-files-screen] { top: var(--native-top, 0px); bottom: var(--native-bottom, 0px); }
 html[data-native-chrome="1"] .wb-app[data-compact="true"][data-focus="true"],
 .wb-app[data-compact="true"][data-focus="true"] { padding: 0; }
-.wb-app[data-compact="true"][data-focus="true"] .wb-session,
-.wb-app[data-compact="true"][data-focus="true"] .wb-native-stage:not(:has(.excalidraw)) { padding-top: 0; }
+.wb-app[data-compact="true"][data-focus="true"] .wb-session { padding-top: 0; }
 .wb-app[data-compact="true"][data-focus="true"] [data-slot="phone-header"] { display: none; }
 .wb-exit-focus { position: absolute; z-index: 35; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, var(--native-bottom, env(safe-area-inset-bottom))); }
 @media (max-width: 650px), (pointer: coarse) and (max-height: 500px) {
@@ -364,9 +363,6 @@ html[data-native-chrome="1"] .wb-app[data-compact="true"][data-focus="true"],
   .wb-app[data-compact="true"] [data-slot="phone-header"] { padding: 6px 10px; }
   .wb-app[data-compact="true"] .wb-session,
   .wb-app[data-compact="true"] .wb-native-stage:not(:has(.excalidraw)) { padding-top: 52px; }
-  html[data-native-chrome="1"] .wb-app[data-compact="true"] .wb-session,
-  html[data-native-chrome="1"] .wb-app[data-compact="true"] .wb-native-stage:not(:has(.excalidraw)),
-  .wb-app[data-compact="true"][data-focus="true"] .wb-session { padding-top: 0; }
 }
 /* Keep Source's editing controls reachable when its native bar is hidden. */
 .wb-app[data-compact="true"][data-focus="true"] .touch-source [aria-label="Source tools"] {
@@ -388,17 +384,21 @@ html[data-native-chrome="1"] .wb-app[data-compact="true"][data-focus="true"],
    below the header, which then stays while the text scrolls. */
 .wb-app[data-phone] .wb-session:has(
   > :is([role="alert"], [role="status"], .local-suggestions):not(.sr-only),
-  .wb-rendered-stage:not([hidden]) > [role="alert"],
-  .wb-rendered-stage:not([hidden]) > * > [role="alert"]
+  .wb-rendered-stage:not([hidden]) [role="alert"]
 ) {
   --text-top: 12px;
   padding-top: var(--bar-room);
 }
+/* A canvas's code starts below the button that ends full screen. */
+.wb-app[data-phone][data-focus="true"] .wb-native-stage:not(:has(.excalidraw)) { padding-top: var(--bar-room); }
 /* The full screen button is beside a notice of the project's. */
 .wb-app[data-phone] .wb-notice { margin-right: 64px; }
 .wb-app[data-phone] [data-slot="phone-header"] {
   padding: 10px 56px 10px 10px;
   gap: 4px;
+}
+/* A note's text scrolls behind it. A canvas fills the screen under its buttons. */
+.wb-app[data-phone] .wb-session [data-slot="phone-header"] {
   background: linear-gradient(var(--panel), color-mix(in srgb, var(--panel) 92%, transparent) 85%, transparent);
 }
 .wb-app[data-phone] [data-slot="phone-header"] > div:last-child { gap: 4px; }
@@ -427,15 +427,14 @@ html[data-native-chrome="1"] .wb-app[data-compact="true"][data-focus="true"],
 .wb-app[data-phone][data-focus="true"] [data-slot="canvas-controls"] { visibility: hidden; }
 .wb-app[data-reading-down]:not(:has(
   .wb-session-host:not([hidden]) > .wb-session > :is([role="alert"], [role="status"], .local-suggestions):not(.sr-only),
-  .wb-session-host:not([hidden]) .wb-rendered-stage:not([hidden]) > [role="alert"],
-  .wb-session-host:not([hidden]) .wb-rendered-stage:not([hidden]) > * > [role="alert"]
+  .wb-session-host:not([hidden]) .wb-rendered-stage:not([hidden]) [role="alert"]
 )) :is([data-slot="phone-header"], .wb-phone-focus),
 .wb-app[data-phone][data-focus="true"] :is(
   [data-slot="canvas-comments"],
-  .layer-ui__wrapper, [aria-label="Source tools"], [aria-label="Source tools"] + .shrink-0,
+  .layer-ui__wrapper, .App-bottom-bar, [data-slot="image-actions"], [aria-label="Source tools"], [aria-label="Source tools"] + .shrink-0,
   .rendered-comment-rail,
   input[type="file"], [data-slot="comment-marker"], [data-slot="selected-element-comment"]
 ) { display: none; }
 @media (prefers-reduced-transparency: reduce) {
-  .wb-app[data-phone] [data-slot="phone-header"] { background: var(--panel); }
+  .wb-app[data-phone] .wb-session [data-slot="phone-header"] { background: var(--panel); }
 }

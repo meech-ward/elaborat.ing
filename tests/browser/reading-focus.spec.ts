@@ -2,6 +2,8 @@ import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
 import { APP_URL } from "./urls.ts"
 import { coveredNotice, showView } from "./views.ts"
+import { imageDigest, imageObjectKeys } from "../../src/features/images/types.ts"
+import { persistentImageTest } from "./persistent-image-context.ts"
 
 test.describe.configure({ timeout: 60_000 })
 
@@ -129,8 +131,12 @@ test.describe("compact reading", () => {
     await button(page, "Exit full screen").click()
     await keep.click()
     await expect(keep).toHaveCount(0)
-    await heading.evaluate(el => el.ownerDocument.defaultView!.scrollTo(0, 0))
-    await expect.poll(async () => Math.abs(await top() - opened)).toBeLessThan(2)
+    // Without the notice the note has its old place again. The scroll is part of
+    // what is tried again: a resize in the same frame puts the reader back.
+    await expect.poll(async () => {
+      await heading.evaluate(el => el.ownerDocument.defaultView!.scrollTo(0, 0))
+      return Math.abs(await top() - opened)
+    }).toBeLessThan(2)
   })
 
   test("suggestions stand clear of the header", async ({ page }) => {
@@ -195,6 +201,17 @@ test.describe("compact reading", () => {
     await open(page, path)
     const canvas = page.locator(".excalidraw canvas").first()
     await expect(canvas).toBeVisible({ timeout: 30_000 })
+    if (path.endsWith(".excalidraw")) {
+      // A selected shape brings actions of its own.
+      await button(page, "Rectangle").click()
+      await page.mouse.move(120, 300)
+      await page.mouse.down()
+      await page.mouse.move(240, 380, { steps: 5 })
+      await page.mouse.up()
+      await expect(page.locator(".App-bottom-bar")).toBeVisible()
+    }
+    // Its buttons float over the canvas, with no band behind them.
+    await expect(page.locator('[data-slot="phone-header"]:visible')).toHaveCSS("background-image", "none")
     const enter = button(page, "Full screen")
     const exit = button(page, "Exit full screen")
     const bounds = await enter.boundingBox()
@@ -213,6 +230,49 @@ test.describe("compact reading", () => {
     expect(await page.evaluate(() => history.length)).toBe(length)
     await exit.click()
     await expect(page.getByRole("button")).toHaveCount(count)
+  })
+})
+
+test.describe("other files on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+
+  for (const path of ["box.excalidraw", "flow.d2"]) test(`the code of ${path} starts below Exit`, async ({ page }) => {
+    await open(page, path)
+    await expect(page.locator(".excalidraw canvas").first()).toBeVisible({ timeout: 30_000 })
+    await showView(page, "Code")
+    await button(page, "Full screen").click()
+    const exit = await button(page, "Exit full screen").boundingBox()
+    const line = page.locator(".touch-source:visible .cm-line").first()
+    await expect.poll(async () => (await line.boundingBox())!.y).toBeGreaterThanOrEqual(exit!.y + exit!.height)
+  })
+
+  persistentImageTest("an image's actions stand clear of the header, and full screen shows the image alone", { tag: "@mobile-parity" }, async ({ page }) => {
+    const fake = await fakeSupabase(page)
+    const id = crypto.randomUUID(), assetId = crypto.randomUUID()
+    const remote = fake.server.remote(person.id)
+    const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64")
+    await remote.createProject(id, "Images")
+    const asset = await remote.uploadImage!(id, {
+      id: assetId, ...imageObjectKeys(id, assetId), media_type: "image/png", width: 1, height: 1, byte_length: bytes.length,
+      sha256: await imageDigest(new Uint8Array(bytes)), preview_type: "image/png", preview_byte_length: bytes.length, preview_width: 1, preview_height: 1,
+    }, new Blob([new Uint8Array(bytes)], { type: "image/png" }))
+    await remote.saveFiles(id, crypto.randomUUID(), [{ op: "asset", path: "photo.png", asset_id: asset.id }])
+    await signedIn(page)
+    await page.goto(new URL(`projects/${id}/photo.png`, APP_URL).href)
+    const image = page.getByRole("img", { name: "photo.png", exact: true })
+    await expect(image).toBeVisible({ timeout: 20_000 })
+    for (const viewport of [{ width: 844, height: 390 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport)
+      // A click only lands when nothing lies over the button's middle.
+      for (const name of ["Enlarge", "Download image"]) await button(page, name).click({ trial: true, timeout: 5000 })
+      const header = (await page.locator('[data-slot="phone-header"]:visible').boundingBox())!
+      expect((await button(page, "Download image").boundingBox())!.y).toBeGreaterThanOrEqual(header.y + header.height)
+    }
+    await button(page, "Full screen").click()
+    await expect(page.getByRole("button")).toHaveCount(1)
+    await expect(image).toBeVisible()
+    await button(page, "Exit full screen").click()
+    await expect(button(page, "Download image")).toBeVisible()
   })
 })
 
