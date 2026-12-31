@@ -71,6 +71,19 @@ on every pull request, checks and tests every Edge Function, and fails if
 regenerating migrations from `supabase/schemas/` would change
 `supabase/migrations/`.
 
+## Branches
+
+- `main` holds all finished work, web and iOS. `staging` is only for trying it.
+  There are no other long-running branches.
+- Each job gets one branch and one worktree, named `web/...` or `ios/...`.
+- Push at the end of every session, and merge within a few days.
+- `main` takes changes only through a pull request, and merging one releases the
+  website.
+- A job is done when it is merged and the agent that did it has deleted its
+  branch and worktree, on GitHub and on the computer. GitHub deletes only its
+  own copy.
+- Only `main` changes the live database and the server functions.
+
 ## Rules
 
 - **Keep the web and mobile workbench in sync.** Implement shared product
