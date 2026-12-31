@@ -301,6 +301,31 @@ test("an arrow while Markdown drops a space leaves the caret where it moved", as
   expectNoErrors(errors)
 })
 
+test("a drawing clicked while Markdown drops a space stays selected", async ({ page }) => {
+  const errors = await openHarness(page)
+  const editor = frameOf(page).locator(".ProseMirror")
+  for (const object of ["---", '<Drawing src="a.excalidraw" />', "```js\nlet a = 1\n```"]) {
+    await load(page, `Top\n\nOne two\n\n${object}\n\nEnd\n`, "mdx", "Top")
+    const at = await pointIn(page, editor.locator("p").filter({ hasText: "One" }), 0)
+    await page.mouse.click(at.x, at.y)
+    await press(page, "Home")
+    await page.evaluate(() => { window.transactionGate.enabled = true })
+    await press(page, "Delete", 3)
+    await expect.poll(() => page.evaluate(() => window.transactionGate.held.length)).toBeGreaterThan(0)
+    const target = editor.locator("> *").nth(2)
+    await (object.startsWith("```") ? target.locator(".document-code-label") : target).click()
+    await expect(target).toHaveClass(/ProseMirror-selectednode/)
+    await releaseTransactions(page)
+    await expect.poll(() => source(page)).toBe(`Top\n\ntwo\n\n${object}\n\nEnd\n`)
+    await settled(page)
+    await expect(target).toHaveClass(/ProseMirror-selectednode/)
+    await page.keyboard.type("After.")
+    await expect.poll(() => source(page)).toBe(`Top\n\ntwo\n\n${object}\n\nAfter.\n\nEnd\n`)
+    await settled(page)
+  }
+  expectNoErrors(errors)
+})
+
 test("moving across a space that returns with the new first word keeps both sides distinct", async ({ page }) => {
   const errors = await openHarness(page)
   const editor = frameOf(page).locator(".ProseMirror")

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, quiet, signedIn, SUPABASE, type FakeSupabase } from "./fake-supabase.ts"
 import { APP_URL } from "./urls.ts"
+import { showView } from "./views.ts"
 
 // Explorer moves use the same revision-checked save and reference rewriting
 // as the Move dialog. Creation follows the latest selected folder or file.
@@ -283,10 +284,14 @@ test("closing a tab preserves a new folder choice when the location catches up",
 })
 
 test("browser navigation to a different file chooses its own folder", async ({ page }) => {
-  await openProject(page, { files: { "index.md": "# Index\n", "docs/a.md": "# A\n" }, folders: ["archive"], path: "index.md" })
-  await expandTo(page, "docs")
-  await file(page, "docs/a.md").click()
+  await openProject(page, { files: { "index.md": "# Index\n\nRead [the first one](docs/a.md).\n", "docs/a.md": "# A\n" }, folders: ["archive"], path: "index.md" })
+  // Back goes to another file after a link was followed. One picked in the explorer takes the place of the file before it.
+  await showView(page, "Rendered")
+  const note = page.frameLocator('iframe[title="Isolated document preview"]')
+  await note.getByRole("link", { name: "the first one", exact: true }).click()
+  await note.getByRole("button", { name: "Open link", exact: true }).click()
   await expect(page).toHaveURL(/docs\/a\.md$/)
+  await expect(page.getByRole("tab", { name: "docs/a.md", exact: true })).toHaveAttribute("aria-selected", "true")
   await file(page, "archive").click()
   await page.goBack()
   await expect(page.getByRole("tab", { name: "index.md" })).toHaveAttribute("aria-selected", "true")
