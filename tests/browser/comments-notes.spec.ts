@@ -114,7 +114,7 @@ test("the comment shortcut explains why a quoted heading cannot carry a section 
   await expect(page.getByText(reason)).toBeVisible()
 })
 
-test("reloading unchanged source restores the comment markers and highlights", async ({ page }) => {
+test("reloading unchanged source restores the comment markers and highlights", { tag: "@ordinary-editor" }, async ({ page }) => {
   await seeded(page, { view: "Source" })
   await expect(marker(page, 3)).toBeVisible()
   await page.getByRole("button", { name: "File actions", exact: true }).click()
