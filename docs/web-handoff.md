@@ -6,6 +6,16 @@ implementation to consider is **Focus and text sizing**. It is small, visible
 and independent of account data. Keep the mobile preview running at its
 verified revision during this work.
 
+## Local review after the build 6 snapshot
+
+The [native review follow-up](apple-review-73.md) is a separate local
+change set. Compare `8363f80a..8b716ea2` for the shared code. The first
+commit (`4eb6c898`) covers email invitations, the role dialog and the
+backend. The second (`8b716ea2`) covers the account, role, departure and
+file-link contracts. Reconcile both with current main before release.
+The migration and matching share function need separate hosted approval.
+See [release order](apple-review-73.md#coordinated-release-after-review).
+
 ## Where the code lives
 
 | Reference | What it establishes |

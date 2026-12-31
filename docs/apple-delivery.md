@@ -101,7 +101,7 @@ upgrade from the distributed app.
   pagination, global search, external links, reordered lists and interactive Back.
 - [x] Verify project selection, categories, inline filtering, live row reordering
   and replacing a synthetic account while search is active. Test
-  [clearing a pending filter](#clearing-project-search), the search limit
+  [clearing the project filter](#clearing-project-search), the search limit
   and [returning from a filtered folder](#returning-from-a-filtered-folder).
 - [x] Surface [project invitations and deletion notices](#invitations-and-deleted-projects)
   and verify recovery ZIP contents using a synthetic service.
@@ -641,15 +641,14 @@ same loopback setup as the first upgrade.
 
 ### Updated project lists during a search
 
-On the iPhone 16 Pro Max simulator, an installed UIKit test searched for
-a letter matching both sample projects. The fixture reordered the rows.
-Tapping the first result sent the ID of Garden plans. The fixture then
-replaced the account while search was active, before the open command
-had returned. Projects showed only Sunny coast. Search and the previous
-account's categories disappeared. The delayed error from the old command
-did not appear. The test and the local fixture are in
-[the Apple test suite](../apple/UITests/Journeys.swift) and
-[the library fixture](../mobile/.maestro/fixtures/c5-library-change.html).
+The historical test reordered projects in the web fixture. The current
+Swift app filters titles locally. [The account-switch test](../apple/UITests/Journeys.swift)
+selects Garden plans by name with both matching rows present. The
+[fixture](../mobile/.maestro/fixtures/c5-library-change.html) switches
+accounts before replying to the open command. Only Sunny coast should
+remain. Check the search field and prior account controls disappear and
+the old command’s delayed error stays offscreen. This no longer exercises
+a server reorder.
 
 ### iPad accessibility text and fullscreen
 
@@ -2362,13 +2361,13 @@ unchanged during this work.
 
 ### Clearing project search
 
-On iPhone, type **G** in the library fixture and clear it while Garden
-plans says Updating. The original app compared the field with the last
-page returned by WebKit. Both were empty, so it skipped the reset. When
-the delayed response arrived, only Garden plans remained. Tapping Cancel
-reproduced the same failure. [Projects](../apple/App/Projects.swift) now
-tracks the requested query until the matching page arrives. An account
-change discards that pending query.
+On iPhone, type **G** in the library fixture, then delete it or tap
+Cancel. The current Projects screen filters loaded titles locally. These
+tests verify that the unfiltered rows return. The older implementation
+sent a query to WebKit and could reapply an obsolete filtered page.
+The historical runs below used that earlier fixture. For current evidence
+of paging and out-of-order file search replies, see the
+[local review](apple-review-73.md#search).
 
 A long paste could also leave the previous rows visible. Projects and
 folder search now keep the query editable and show a length notice

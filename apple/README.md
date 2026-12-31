@@ -122,8 +122,18 @@ xcodebuild -project UITests/Journeys.xcodeproj -scheme Journeys \
   -destination "platform=iOS,id=$DEVICE_ID" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
   -parallel-testing-enabled NO test \
   -skip-testing:Journeys/Journeys/testLibraryControls \
-  -skip-testing:Journeys/Journeys/testClearingPendingProjectSearch \
-  -skip-testing:Journeys/Journeys/testResettingPendingProjectSearch \
+  -skip-testing:Journeys/Journeys/testDeletingProjectFilter \
+  -skip-testing:Journeys/Journeys/testCancellingProjectFilter \
+  -skip-testing:Journeys/Journeys/testProjectPagingAndRepeatedFileSearch \
+  -skip-testing:Journeys/Journeys/testPartialLibraryFailureKeepsMatches \
+  -skip-testing:Journeys/Journeys/testIncomingLinkWaitsForCommentClose \
+  -skip-testing:Journeys/Journeys/testIncomingLinkWaitsForUncertainComment \
+  -skip-testing:Journeys/Journeys/testRefusedBackRestoresProject \
+  -skip-testing:Journeys/Journeys/testMissingFileLinkCanRetryAndReturn \
+  -skip-testing:Journeys/Journeys/testFavouriteFromDirectProject \
+  -skip-testing:Journeys/Journeys/testFavouriteAfterProjects \
+  -skip-testing:Journeys/Journeys/testFavouriteSurvivesRelaunch \
+  -skip-testing:Journeys/Journeys/testConfirmChangeToEditor \
   -skip-testing:Journeys/Journeys/testProjectSearchLimit \
   -skip-testing:Journeys/Journeys/testProjectNotices \
   -skip-testing:Journeys/Journeys/testAccountChangeDuringSearch \
@@ -157,8 +167,8 @@ xcrun devicectl device install app --device "$DEVICE_ID" \
 The builder stages a separate source copy and the lab's loopback-only
 server outside the release project. Only the QA bundle can select this
 origin. The library, slow library and comment fixtures use synthetic
-accounts. Run `testLibraryControls`, `testClearingPendingProjectSearch`,
-`testResettingPendingProjectSearch`, `testProjectSearchLimit`,
+accounts. Run `testLibraryControls`, `testDeletingProjectFilter`,
+`testCancellingProjectFilter`, `testProjectSearchLimit`,
 `testProjectNotices`, `testAccountChangeDuringSearch`,
 `testWorkspaceStartupRetry`, `testLateLibraryStaysOnProjects`,
 `testCommentAccessibility`, `testCommentCaret`, `testCommentRotation`,
@@ -174,14 +184,24 @@ on the first request. Tapping Try again must load the linked fixture
 and display its two projects. The guest home page cannot pass this test.
 The hosted QA variant omits those fixture pages. The slow library waits
 18 seconds to check that the initial loading hint clears without an alert
-or a navigation change. The account change fixture reorders the matching
-rows and replaces the account before the selected project's reply arrives.
-For pending search, the fixture delays the first result for “G”. Delete
-that letter or use the native button while Garden plans says Updating.
-Use Cancel on iPhone or Clear text in the integrated iPad search field.
-Both projects must be available when the status returns to Saved. Run
-`testFileSearchLimit` in the guest workspace as well. Both search limits
-should allow correction in place.
+or a navigation change. The account change fixture switches to Sunny coast
+while opening Garden plans. Check that the old rows, active query and
+late refusal disappear. This check does not require a row reorder.
+
+The title filter runs on the device. Delete “G” or use Cancel on iPhone
+or Clear text in the integrated iPad search field. Both projects must
+return. Run `testFileSearchLimit` with the guest as well.
+
+`testProjectPagingAndRepeatedFileSearch` holds the second page of 77
+projects. Search for Trip 76 with 24 loaded. Expect a loading notice.
+The first All files request releases the remaining pages. Switch back to
+Projects, verify the match and repeat the file search. The fixture checks
+that it received the cancellation before returning the newer result and
+then the obsolete one. `testPartialLibraryFailureKeepsMatches` checks that
+a failed page preserves Garden plans and never asserts there are no matches.
+See the [local native review](../docs/apple-review-73.md) for the comment,
+link, access, Back and favourite tests. Use a fresh guest for these checks.
+
 The notice test opens Manage projects twice. Clearing the invitations leaves
 the deletion notice visible. Dismissing that notice removes the row. The
 fixture only changes the counts. The phone browser test opens the exported
@@ -389,12 +409,16 @@ With the simulator guest built above, run `bash QA/test-scenes.sh` from
 this directory. Keep `GUEST_DERIVED_DATA` set to the same directory.
 The script creates an iPad mini on the newest compatible runtime. Set
 `SCENE_RUNTIME` to select a specific version for a compatibility check.
-It checks the browser and a two-window relaunch. It types a draft into a nested
-note and opens Projects beside it. Only after the runner presses Home
-does the script terminate its own guest. After relaunch, a link to
-another note must reuse the project window. The test checks the draft
-again, saves it, goes Back to the containing folder and verifies the
-saved text after reopening.
+It checks the browser and a two-window relaunch. It types a draft in a
+nested note, then opens Projects in another window. The runner presses
+Home before terminating its own guest. In Split View both windows must
+return together. Run this configuration with
+`SCENE_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-18-6` when available.
+With overlapping windows, iPadOS may reconnect only the foreground editor.
+The test then opens Projects above the recovered draft before delivering
+the link. In both layouts the link must reuse the project window. The test
+returns to the original draft, saves it, goes Back to the containing
+folder and verifies the saved text after reopening.
 The simulator is removed on exit. Screenshots and the test log remain
 in the printed results directory. Run this separately from other guest
 tests because the local server needs its port.

@@ -6,6 +6,8 @@ for the source revisions and the scope of the upgrade test.
 The development branch is `codex/c6-ios`. Read this together with
 [Apple delivery](apple-delivery.md) and [shared behaviour](mobile-parity.md).
 
+The [local review follow-up](apple-review-73.md) describes changes after build 6. They have not shipped.
+
 ## What to review
 
 The table covers all 80 C6.3 frames, preserving the storyboard’s numbering. The guest app runs disconnected

@@ -148,9 +148,13 @@ file names. File search and deep links enter the same guarded router.
 Returning from a search result restores its query and scroll position. Query
 changes replace the search entry without adding back destinations.
 
-Inline search stays in the Projects or folder list. Clearing the field or
-tapping Cancel restores the list even if WebKit has yet to return the
-first filtered page. Both lists accept 200 Unicode scalars, matching the
+Inline search stays in the Projects or folder list. Swift filters loaded
+project titles locally. Clearing the field or cancelling restores the
+unfiltered rows. Show known matches while reading the rest of the list.
+An incomplete read needs a loading notice or an error with retry. Only
+a complete search can report no matches. All files runs asynchronously.
+When the user switches scopes or repeats a query, only the current
+operation can update the results. Both lists accept 200 Unicode scalars,Both lists accept 200 Unicode scalars, matching the
 shared search commands. A longer query stays editable and replaces the
 rows with a length notice until the query is shortened or cleared.
 [Search checks](../apple/UITests/Journeys.swift) cover all three actions.
