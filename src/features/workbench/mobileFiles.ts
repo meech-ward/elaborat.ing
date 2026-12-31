@@ -10,6 +10,7 @@ const request = z.discriminatedUnion("action", [
   ...actionRequests,
   z.object({ action: z.literal("project"), key: z.uuid(), command: z.unknown() }),
   z.object({ action: z.literal("probe") }),
+  z.object({ action: z.literal("retry-link"), key: z.uuid() }),
   z.object({ action: z.literal("create"), key: z.uuid(), folder: z.string().check(z.maxLength(1024)),
     kind: z.enum(["mdx", "drawing", "diagram", "folder"]), name: z.string().check(z.maxLength(1024)) }),
   z.object({ action: z.literal("browse"), priority: z.optional(z.array(z.string().check(z.maxLength(1024))).check(z.maxLength(100))), key: z.uuid(), folder: z.string().check(z.maxLength(1024)), query: z.string().check(z.maxLength(200)), offset: z.int().check(z.nonnegative()) }),
@@ -35,6 +36,7 @@ function mobileFilePage(paths: Iterable<string>, query: string, offset: number) 
 
 type Create = (target: { kind: ProjectEntryKind; dir: string }, name: string) => Promise<void>
 type Inventory = {
+  retryLink?: () => void
   project?: import("./mobileProject").ProjectContext
   keepDraft?: (path: string) => Promise<void>
   manage?: FileActions
@@ -55,6 +57,11 @@ export function answerMobileFiles(raw: unknown, scope: ProjectScope, inventory: 
   const data = parsed.data
   if (data.action === "probe") return scope
   if (data.key !== scope.key) return null
+  if (data.action === "retry-link") {
+    if (!scope.failedPath || !scope.openError || !inventory.retryLink) return null
+    inventory.retryLink()
+    return { ok: true }
+  }
   const { visible, drafts, open } = inventory
   if (data.action === "project") {
     if (!inventory.project || !scope.access) return null
@@ -119,9 +126,11 @@ type MobileFiles = Inventory & {
   href: string
   title?: string
   problem: string | null
+  failedPath?: string
+  openError?: string
 }
 
-export function useMobileFiles({ enabled, project, projectId, href, visible, drafts, open, title, directories = [], problem, create, manage, keepDraft, trackedOpen }: MobileFiles) {
+export function useMobileFiles({ enabled, project, projectId, href, visible, drafts, open, title, directories = [], problem, failedPath, openError, retryLink, create, manage, keepDraft, trackedOpen }: MobileFiles) {
   const inventoryKey = JSON.stringify([visible, drafts, directories, project?.access])
   // A list update refreshes the native destination without replacing its route.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -134,8 +143,8 @@ export function useMobileFiles({ enabled, project, projectId, href, visible, dra
   const canCreate = !!create
   const canManage = !!manage
   const canKeepDraft = !!keepDraft
-  const names = useRef({ visible, drafts, open, directories, create, manage, keepDraft, trackedOpen, project })
-  useLayoutEffect(() => { names.current = { visible, drafts, open, directories, create, manage, keepDraft, trackedOpen, project } }, [visible, drafts, open, directories, create, manage, keepDraft, trackedOpen, project])
+  const names = useRef({ retryLink, visible, drafts, open, directories, create, manage, keepDraft, trackedOpen, project })
+  useLayoutEffect(() => { names.current = { retryLink, visible, drafts, open, directories, create, manage, keepDraft, trackedOpen, project } }, [retryLink, visible, drafts, open, directories, create, manage, keepDraft, trackedOpen, project])
   useLayoutEffect(() => {
     if (problem) window.dispatchEvent(new CustomEvent("elaborating:project-status:v1", { detail: { projectId, title: title ?? "Project", loading: false, error: problem.slice(0, 2000) } }))
     if (!enabled || window !== window.top || !navigator.userAgent.includes("ElaboratingMobile/")) return
@@ -146,7 +155,7 @@ export function useMobileFiles({ enabled, project, projectId, href, visible, dra
     function update(checkNow = false) {
       const available = input.allows(checkNow)
       if (available === Boolean(scope)) return
-      scope = available ? { key: crypto.randomUUID(), lifetime, route, projectId, title, version, canCreate, canManage, canKeepDraft, access: names.current.project?.access } : null
+      scope = available ? { key: crypto.randomUUID(), profile: names.current.project?.profile, failedPath, openError, lifetime, route, projectId, title, version, canCreate, canManage, canKeepDraft, access: names.current.project?.access } : null
       window.dispatchEvent(new Event("elaborating:file-availability:v1"))
     }
     const handle = (event: Event) => {
@@ -162,5 +171,5 @@ export function useMobileFiles({ enabled, project, projectId, href, visible, dra
       // Let the replacement listener answer the probe on same-turn refreshes.
       queueMicrotask(() => window.dispatchEvent(new Event("elaborating:file-availability:v1")))
     }
-  }, [enabled, projectId, href, title, version, lifetime, problem, canCreate, canManage, canKeepDraft])
+  }, [enabled, projectId, href, title, version, lifetime, problem, failedPath, openError, canCreate, canManage, canKeepDraft])
 }

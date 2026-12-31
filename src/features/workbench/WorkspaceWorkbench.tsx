@@ -1183,6 +1183,13 @@ export function WorkspaceWorkbench({
     enabled: listed && !listError && !invalidLink,
     projectId, href, title: projectName, directories,
     visible: visiblePaths, drafts: draftPaths, problem: listError ?? invalidLink,
+    failedPath: linkProblem && targetPath ? targetPath : undefined,
+    // The native alert already says the file couldn't open. The web banner
+    // includes the path in its heading as well as in the missing-file error.
+    openError: !conflictingIdentity && locationProblem?.href === href && locationProblem.missingPath === targetPath
+      ? "This file isn’t in the project. Check the link or choose another file."
+      : linkProblem?.slice(0, 2000),
+    retryLink: () => setRetryLocation(n => n + 1),
     project: projectServices && { ...projectServices, client, readOnly,
       dirty: path => {
         const edit = leaveSessions.current.get(path)?.state();

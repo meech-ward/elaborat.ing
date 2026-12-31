@@ -393,7 +393,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
           client={workspace}
           projectId={projectId}
           projectName={projectName}
-          projectServices={!account.local && entry && !accessNotice && !embedded ? { library, access: {
+          projectServices={!account.local && entry && !accessNotice && !embedded ? { library, profile: account.userId, access: {
             owner: entry.role === "owner", online: !offline, prepared: !entry.preparation && entry.status !== "not-downloaded",
             count: entry.fileCount,
           } } : undefined}

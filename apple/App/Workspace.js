@@ -5,6 +5,7 @@
   let compatible = false
   let searchEntry
   let nativeDestination
+  let departure
   const send = (event, data) => receive.postMessage({ event, data: data ?? null, path: location.pathname })
   const listen = (event, callback) => addEventListener("elaborating:" + event + ":v1", e => callback(e.detail))
   const dispatch = (event, detail) => dispatchEvent(new CustomEvent("elaborating:" + event + ":v1", {detail, cancelable: true}))
@@ -47,6 +48,9 @@
     const path = location.pathname
     const from = path !== nativeDestination && previousPath?.startsWith("/projects/") ? previousPath : null
     nativeDestination = undefined
+    const request = path === "/" ? history.state?.nativeDeparture : undefined
+    if (request && departure && request !== departure) return
+    if (path === "/") departure = undefined
     receive.postMessage({event: "route", data: new URLSearchParams(location.search).has("category"), path, from})
     // React can publish the active document before the router commits its URL.
     // Re-read it after the commit even if the user reopened the very same tab.
@@ -77,7 +81,12 @@
     const preview = webkit.messageHandlers.linkPreview
     if (compatible && preview) request.waitFor(preview.postMessage(location.pathname).catch(() => {}))
   })
-  listen("forget-account", () => { searchEntry = undefined })
+  listen("departure-refused", result => {
+    if (!departure || result?.request !== departure) return
+    departure = nativeDestination = undefined
+    send("departure-refused", result)
+  })
+  listen("forget-account", () => { searchEntry = departure = undefined })
   listen("comment-supported", detail => { if (compatible) detail.accept() })
   listen("comment-state", state => { if (compatible) send("comment", state) })
   for (const name of ["canvas-tools", "file-saved", "chrome-state", "chrome-scroll", "chrome-focus", "canvas-overlay", "project-status",
@@ -157,6 +166,7 @@
           break
         }
         case "navigate":
+          departure = input.request
           nativeDestination = input.action === "open" ? new URL(input.url).pathname : undefined
           if (!dispatch("navigate", input)) break
           nativeDestination = undefined

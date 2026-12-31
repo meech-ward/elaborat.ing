@@ -5,6 +5,7 @@ import type { SourceResult } from "../../shared/sourceContract.ts"
 import { textAnchor } from "../../src/features/comments/placement.ts"
 import { expect, test, type Page } from "../browser/fixtures.ts"
 import { emailTokenHash, fakeSupabase, person, quiet, session, signedIn } from "../browser/fake-supabase.ts"
+import { recordFrameMessages, releaseTransactions } from "../browser/rendered-support.ts"
 import { offlineReady, serveBuild } from "../browser/offlineBuild.ts"
 import { phoneBackend, phoneOrigin } from "./httpsWorkbench.ts"
 
@@ -88,6 +89,91 @@ for (const method of ["provider", "email"] as const) {
     })
   }
 }
+
+test("a missing link reports its own path and an old Retry cannot interrupt the next note", async ({ page, appErrors }) => {
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const id = crypto.randomUUID()
+  const project = fake.server.remote(person.id)
+  await project.createProject(id, "Field notes")
+  await project.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "today.md", content: "# Today" }])
+  await signedIn(page)
+  await install(page)
+  const root = phoneOrigin + "/projects/" + id + "/"
+  appErrors.expect("Cannot open absent.md: absent.md is not in this project.")
+  await page.goto(root + "absent.md")
+  await expect.poll(() => report(page, "catalog")).toMatchObject({
+    failedPath: "absent.md", openError: "This file isn’t in the project. Check the link or choose another file.",
+  })
+  const { key } = await report(page, "catalog") as { key: string }
+  await send(page, "navigate", { action: "open", url: root + "today.md" })
+  await expect.poll(() => report(page, "chrome-state")).toMatchObject({ path: "today.md" })
+  expect(await send(page, "files", { action: "retry-link", key })).toBeNull()
+  await expect(page).toHaveURL(root + "today.md")
+  await expect(page.frameLocator('iframe[title="Isolated document preview"]').getByRole("heading", { name: "Today" })).toBeVisible()
+})
+
+test("project access protects existing roles and a direct visit identifies its owner before Back", async ({ page }) => {
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const id = crypto.randomUUID()
+  const editor = crypto.randomUUID()
+  const invited = crypto.randomUUID()
+  await fake.server.remote(person.id).createProject(id, "Access")
+  fake.server.emails.set(editor, "alex@example.com")
+  fake.server.emails.set(invited, "lee@example.com")
+  fake.server.share(id, editor, "editor")
+  fake.server.invite(id, invited, "commenter")
+  await signedIn(page)
+  await install(page)
+  await page.goto(phoneOrigin + "/projects/" + id)
+  await expect.poll(() => report(page, "catalog")).toMatchObject({ projectId: id, profile: person.id, access: { owner: true } })
+  const act = async (command: object) => {
+    const { key } = await report(page, "catalog") as { key: string }
+    return send(page, "files", { action: "project", key, command })
+  }
+  for (const email of ["Alex@example.com", "LEE@example.com"]) {
+    expect(await act({ kind: "invite", email, role: "viewer" })).toMatchObject({ error: expect.stringContaining("already") })
+  }
+  expect(fake.server.invitationEmails).toEqual([])
+  expect(await act({ kind: "change-role", userId: editor, previous: "viewer", role: "commenter" }))
+    .toMatchObject({ error: expect.stringContaining("Access has changed") })
+  expect(await act({ kind: "access" })).toMatchObject({ members: expect.arrayContaining([
+    expect.objectContaining({ userId: editor, role: "editor", invited: false }),
+    expect.objectContaining({ userId: invited, role: "commenter", invited: true }),
+  ]) })
+  expect(await act({ kind: "change-role", userId: editor, previous: "editor", role: "viewer" }))
+    .toMatchObject({ members: expect.arrayContaining([expect.objectContaining({ userId: editor, role: "viewer" })]) })
+})
+
+test("a guarded Back reports the refused request before a retry can commit", async ({ page, appErrors }) => {
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const id = crypto.randomUUID()
+  const project = fake.server.remote(person.id)
+  await project.createProject(id, "Field notes")
+  await project.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "log.md", content: "# Field log\n\nOriginal entry.\n" }])
+  await signedIn(page)
+  await recordFrameMessages(page)
+  await install(page)
+  const url = phoneOrigin + "/projects/" + id + "/log.md"
+  await page.goto(url)
+  const note = page.frameLocator('iframe[title="Isolated document preview"]')
+  await note.getByText("Original entry.").click()
+  await page.evaluate(() => { window.transactionGate.enabled = true })
+  await page.keyboard.insertText("Draft in progress.")
+  await page.waitForFunction(() => window.transactionGate.held.length > 0)
+  const reason = "log.md has an edit or operation in progress."
+  appErrors.expect(reason)
+  const refused = crypto.randomUUID()
+  const back = (request: string) => send(page, "navigate", { action: "open", request, url: phoneOrigin + "/" })
+  await back(refused)
+  await expect.poll(() => report(page, "departure-refused")).toMatchObject({ request: refused, reason: expect.stringContaining(reason) })
+  await expect(page).toHaveURL(url)
+  await releaseTransactions(page)
+  await expect.poll(() => report(page, "chrome-state")).toMatchObject({ dirty: true })
+  const request = crypto.randomUUID()
+  await back(request)
+  await expect(page).toHaveURL(phoneOrigin + "/")
+  expect(await page.evaluate(() => history.state.nativeDeparture)).toBe(request)
+})
 
 test("only an in-note link asks Swift to retain the previous editor", async ({ page }) => {
   const fake = await fakeSupabase(page, { origin: phoneBackend })

@@ -78,7 +78,15 @@ export function useDepartureGuard(projectId: string, opened: boolean) {
             setError(null)
             return false
           } catch (cause) {
-            setError(`Stayed in this project: ${cause instanceof Error ? cause.message : String(cause)}`)
+            if (request !== routeRequest.current) return !unindexedTraversal
+            const reason = `Stayed in this project: ${cause instanceof Error ? cause.message : String(cause)}`
+            setError(reason)
+            const state = nextLocation.state
+            if ("nativeDeparture" in state && typeof state.nativeDeparture === "string") {
+              window.dispatchEvent(new CustomEvent("elaborating:departure-refused:v1", {
+                detail: { request: state.nativeDeparture, reason },
+              }))
+            }
             return refuse()
           }
         },

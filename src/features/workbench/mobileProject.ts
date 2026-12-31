@@ -4,7 +4,7 @@ import type { ProjectLibrary } from "../project-storage/library"
 import type { WorkspaceStore } from "./workspaceStore"
 import { loadClient } from "@/lib/supabase/client"
 
-export type ProjectServices = { library: ProjectLibrary; access: ProjectAccess }
+export type ProjectServices = { profile: string; library: ProjectLibrary; access: ProjectAccess }
 export type ProjectContext = ProjectServices & {
   client: WorkspaceStore
   readOnly: string | null
@@ -13,12 +13,14 @@ export type ProjectContext = ProjectServices & {
 }
 
 const file = { file_id: z.uuid(), version: z.int().check(z.positive()) }
+const memberRole = z.enum(["viewer", "commenter", "editor"])
 const command = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("access") }),
   z.object({ kind: z.literal("offline") }),
   z.object({ kind: z.literal("storage") }),
   z.object({ kind: z.literal("rename"), title: z.string().check(z.trim(), z.minLength(1), z.maxLength(160)) }),
-  z.object({ kind: z.literal("invite"), email: z.email(), role: z.enum(["viewer", "commenter", "editor"]) }),
+  z.object({ kind: z.literal("invite"), email: z.email(), role: memberRole }),
+  z.object({ kind: z.literal("change-role"), userId: z.uuid(), previous: memberRole, role: memberRole }),
   z.object({ kind: z.literal("versions"), path: z.string().check(z.minLength(1), z.maxLength(1024)), before: z.optional(z.string().check(z.regex(/^\d{4}-\d{2}-\d{2}$/))) }),
   z.object({ kind: z.literal("deleted"), before: z.optional(z.object(file)) }),
   z.object({ kind: z.literal("restore"), ...file, destination: z.string().check(z.minLength(1), z.maxLength(1024)) }),
@@ -48,17 +50,25 @@ export async function runProjectCommand(id: string, context: ProjectContext, inp
     }
     return { prepared: true, ...await library.offlineContents(id) }
   }
-  if (data.kind === "access" || data.kind === "invite") {
-    if (data.kind === "invite") {
-      if (entry.role !== "owner" || entry.archived) throw new Error("Only the owner can invite people to an active project.")
-      await library.invite(id, data.email, data.role)
+  if (data.kind === "access" || data.kind === "invite" || data.kind === "change-role") {
+    if (data.kind !== "access") {
+      if (entry.role !== "owner" || entry.archived || readOnly) throw new Error("Only the owner can manage access to an active project.")
+      if (data.kind === "invite") await library.invite(id, data.email, data.role)
+      else {
+        const member = (await library.members(id)).find(row => row.userId === data.userId)
+        if (!member || member.role !== data.previous) throw new Error("Access has changed. Reopen Project access and check the role.")
+        await library.share(id, data.userId, data.role)
+      }
     }
     try {
       const members = await library.members(id)
-      return { members: members.map(({ name, email, role, invited }) => ({ name: name || email || "Member", role, invited })) }
+      return { members: members.map(({ userId, name, email, role, invited }) => ({
+        userId, name: name || email || "Member", role, invited,
+      })) }
     } catch (error) {
-      if (data.kind === "invite") return { warning: "Invitation sent. Reopen Project access to refresh the list." }
-      throw error
+      if (data.kind === "access") throw error
+      const outcome = data.kind === "invite" ? "Invitation created." : "Role changed."
+      return { warning: outcome + " Reopen Project access to refresh the list." }
     }
   }
   const { SupabaseFileHistoryRemote } = await import("../file-history/remote")

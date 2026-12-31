@@ -32,8 +32,14 @@ export function installMobileNavigation(router: Pick<AnyRouter, "navigate">, pag
     event.preventDefault()
     // An app link can return before the background save releases the project.
     // Wait for that release, then check the current edits again as usual.
+    const request = target?.pathname === "/" && "request" in detail && typeof detail.request === "string" ? detail.request : undefined
+    const refused = () => {
+      if (request) page.dispatchEvent(new CustomEvent("elaborating:departure-refused:v1", {
+        detail: { request, reason: "Couldn’t leave this project. Check your edits and try again." },
+      }))
+    }
     while (background) await background
-    if (replacing) return
+    if (replacing) return refused()
     // Supabase reads a sign-in or recovery response on document initialization.
     if (target && !["/sign-in", "/update-password"].includes(target.pathname)) {
       // The first route may still be loading before RouterProvider subscribes
@@ -41,7 +47,14 @@ export function installMobileNavigation(router: Pick<AnyRouter, "navigate">, pag
       // Leaving a cold app link for Home should not put the link behind
       // Home again. A regular link still creates a new visit.
       const replace = target.href === page.location.origin + "/" && "replace" in detail && detail.replace === true
-      void router.navigate({ href: target.pathname + target.search + target.hash, replace })
+      // A blocked navigation can resolve without committing a history entry.
+      // Carry the request to the blocker and the committed route separately.
+      const href = target.pathname + target.search + target.hash
+      if (request) {
+        try {
+          await router.navigate({ href, replace, state: previous => ({ ...previous, nativeDeparture: request }) })
+        } catch { refused() }
+      } else void router.navigate({ href, replace })
       return
     }
     replacing = true
