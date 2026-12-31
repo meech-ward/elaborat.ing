@@ -124,6 +124,10 @@ xcodebuild -project UITests/Journeys.xcodeproj -scheme Journeys \
   -skip-testing:Journeys/Journeys/testLibraryControls \
   -skip-testing:Journeys/Journeys/testDeletingProjectFilter \
   -skip-testing:Journeys/Journeys/testCancellingProjectFilter \
+  -skip-testing:Journeys/Journeys/testOnlyTheCopiedReplyShowsConfirmation \
+  -skip-testing:Journeys/Journeys/testRemovedSearchHitRefreshes \
+  -skip-testing:Journeys/Journeys/testBlockedSearchHitRefreshes \
+  -skip-testing:Journeys/Journeys/testAvailableSearchHitStaysVisible \
   -skip-testing:Journeys/Journeys/testExpiredReplyCanLeaveLocally \
   -skip-testing:Journeys/Journeys/testRefusedBackKeepsDirectFile \
   -skip-testing:Journeys/Journeys/testEmptyFileSearchRefreshes \
@@ -223,6 +227,13 @@ On a phone run `testExpiredReplyCanLeaveLocally`,
 that guest. The [reply fixture](QA/expired-reply.ts) uses the workbench
 comment adapter with an in-memory store. It loses a response, resolves
 the thread and checks the original post ID and text after reopening.
+`testOnlyTheCopiedReplyShowsConfirmation` keeps the same sheet open for
+two uncertain replies. The second must offer Copy reply until tapped.
+
+The `testRemovedSearchHitRefreshes`, `testBlockedSearchHitRefreshes` and
+`testAvailableSearchHitStaysVisible` journeys use that same simulator
+build. They hold the second answer after the fixture reports receipt,
+inspect the pending list and release the answer without changing the query.
 
 Run `testSharedFavouritesInSplitView` alone on a fresh iPad simulator
 supporting side-by-side Split View (tested on iPad mini, iPadOS 18.6).

@@ -7,7 +7,8 @@
 <script>
 const holdPage = location.pathname.endsWith("c6-paging.html")
 const failPage = location.pathname.endsWith("c6-failed-page.html")
-const refreshSearch = location.pathname.endsWith("c6-refresh.html")
+const previousHit = location.pathname.match(/c6-refresh-(removed|blocked|available)\.html$/)?.[1]
+const refreshSearch = previousHit || location.pathname.endsWith("c6-refresh.html")
 let releasePage, firstFind, cancelled = false, refreshed, releaseResult
 const refreshReady = new Promise(resolve => { releaseResult = resolve })
 history.replaceState({}, "", "/")
@@ -39,8 +40,12 @@ addEventListener("elaborating:library-command:v1", event => {
     return
   }
   if (refreshSearch && command.action === "find") {
-    if (!refreshed) return reply({ok:true, files:[]})
-    refreshReady.then(() => reply({ok:true, files:[{projectId:projects[0].id, path:"Garden.md"}]}))
+    if (!refreshed) return reply({ok:true, files: previousHit ? [{projectId:projects[0].id, path:"Garden A.md"}] : []})
+    if (previousHit) {
+      // Acknowledge receipt before the test inspects the list with the reply still held.
+      dispatchEvent(new CustomEvent("elaborating:library-state:v1", {detail:{...page, error:"Refresh received"}}))
+    }
+    refreshReady.then(() => reply({ok:true, files:[{projectId:projects[1].id, path:previousHit ? "Garden B.md" : "Garden.md"}]}))
     return
   }
   if (holdPage && command.action === "find" && command.query === "Trip 76") {
@@ -76,7 +81,13 @@ addEventListener("elaborating:library-command:v1", event => {
 })
 if (refreshSearch) addEventListener("elaborating:navigate:v1", event => {
   event.preventDefault()
+  if (new URL(event.detail.url).pathname === "/s/observed.html") {
+    dispatchEvent(new CustomEvent("elaborating:library-state:v1", {detail:page}))
+    return
+  }
   if (refreshed) return releaseResult()
+  if (previousHit === "removed") page.rows.shift()
+  if (previousHit === "blocked") page.rows[0].blocked = true
   refreshed = true
   page.snapshot = crypto.randomUUID()
   page.total = page.rows.length

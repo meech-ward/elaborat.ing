@@ -55,7 +55,7 @@ if [[ "${1:-}" == --large-simulator ]]; then
 fi
 cp mobile/.maestro/fixtures/c5-{comments,library,library-change,slow-library}.html "$guest/s/"
 cp apple/QA/c5-provider.html apple/QA/c6-library.html apple/QA/c6-history.html apple/QA/c6-navigation.html "$guest/s/"
-for fixture in paging failed-page refresh; do
+for fixture in paging failed-page refresh refresh-removed refresh-blocked refresh-available; do
   cp apple/QA/c6-library.html "$guest/s/c6-$fixture.html"
 done
 cat >"$guest/s/c6-expired.html" <<'HTML'
@@ -65,6 +65,7 @@ cat >"$guest/s/c6-expired.html" <<'HTML'
 <p style="padding-top:12rem"><button>Open thread</button></p>
 <script type="module" src="/s/expired-reply.js"></script>
 HTML
+cp "$guest/s/c6-expired.html" "$guest/s/c6-copy.html"
 bun build apple/QA/expired-reply.ts --target browser --outfile "$guest/s/expired-reply.js"
 for fixture in back direct via-home restore shortcut; do
   cp apple/QA/c6-navigation.html "$guest/s/c6-$fixture.html"

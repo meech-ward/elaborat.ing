@@ -7,6 +7,7 @@ import type { RemoteThread } from "../../src/features/comments/remote"
 
 const projectId = "0f2062d7-f573-48e1-afbf-02e31f0178dd"
 const file = { fileId: crypto.randomUUID(), path: "A.md", fileVersion: 1 }
+const twoReplies = location.pathname.endsWith("c6-copy.html")
 history.replaceState({}, "", "/projects/" + projectId + "/" + file.path)
 const controller = new CommentsController()
 controller.show({ path: file.path, file })
@@ -24,7 +25,9 @@ const store = {
   projectId, threads: () => [thread],
   async add(): Promise<never> { throw new Error("Expected a reply") },
   async reply(_thread: string, id: string, body: string) {
-    if (++attempts === 1) throw new Error("Acknowledgement lost")
+    attempts++
+    if (twoReplies && attempts === 3 && id !== original?.id) throw new Error("Second acknowledgement lost")
+    if (attempts === 1) throw new Error("Acknowledgement lost")
     if (changed || attempts !== 2 || original?.id !== id || original.body !== body) throw new Error("Different submission")
     button.textContent = "Original reply confirmed"
     return thread.comments[0]!
@@ -36,7 +39,7 @@ window.addEventListener("elaborating:comment-command:v1", event => {
   const {command} = (event as CustomEvent).detail
   if (command.action !== "send") return
   if (!original) original = command
-  else if (!expired) {
+  else if (!twoReplies && !expired) {
     expired = true
     thread.resolved_at = "2026-12-30"
     button.textContent = "Reopen thread"

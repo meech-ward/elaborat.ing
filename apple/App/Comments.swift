@@ -49,6 +49,11 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
   @Published private(set) var retry = false
   @Published private(set) var expired = false
   @Published private(set) var text = ""
+  var pendingReplyID: UUID? {
+    guard retry, let discussion else { return nil }
+    return submissions[discussion.key]?.id
+  }
+
   var selection: NSRange {
     if let discussion, let draft = drafts[discussion.key] { return draft.selection }
     return NSRange(location: text.utf16.count, length: 0)
@@ -277,7 +282,7 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
 private struct CommentSheet: View {
   @ObservedObject var comments: Comments
   @FocusState private var composing: Bool
-  @State private var copied = false
+  @State private var copiedReplyID: UUID?
 
   @Environment(\.verticalSizeClass) private var heightClass
   @Environment(\.dynamicTypeSize) private var textSize
@@ -408,10 +413,11 @@ private struct CommentSheet: View {
           }
           if let message = comments.failure { Text(message).font(.callout).foregroundStyle(.red) }
           if thread.canWrite || !comments.text.isEmpty { composer(for: thread) }
-          if comments.retry {
+          if let id = comments.pendingReplyID {
+            let copied = copiedReplyID == id
             Button {
               UIPasteboard.general.string = comments.text
-              copied = true
+              copiedReplyID = id
             } label: {
               Label(copied ? "Reply copied" : "Copy reply", systemImage: copied ? "checkmark" : "doc.on.doc")
             }.frame(minHeight: 44)

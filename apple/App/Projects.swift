@@ -339,13 +339,18 @@ final class Projects: UIViewController, UISearchBarDelegate {
     }
   }
 
+  private var hasUsableFileResults: Bool {
+    guard let results, results.ok, results.warning == nil, let files = results.files, !files.isEmpty else {
+      return false
+    }
+    let allowed = allowedProjects
+    return files.contains { allowed[$0.projectId] != nil }
+  }
+
   private func queryChanged(keepingPosition: Bool = false) {
     cancelSearch()
-    // Scroll position belongs to the list. An empty result, error or warning
-    // belongs only to the request that produced it.
-    if !keepingPosition || results?.files?.isEmpty != false || results?.ok != true || results?.warning != nil {
-      results = nil
-    }
+    // A previous answer can keep the list stable only while a hit is still visible.
+    if !keepingPosition || !hasUsableFileResults { results = nil }
     let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
     search.placeholder = inFiles ? "Search all files" : "Search projects"
     render()
@@ -654,22 +659,26 @@ final class Projects: UIViewController, UISearchBarDelegate {
     return sorted
   }
 
+  private var allowedProjects: [UUID: LibraryPage.Row] {
+    Dictionary(
+      rows.filter { $0.role != nil && $0.available && $0.blocked != true }.map { ($0.id, $0) },
+      uniquingKeysWith: { _, newer in newer }
+    )
+  }
+
   private func render() {
     guard let page, page.kind == .account else { return }
     corners?.isHidden = searching || rows.isEmpty
     var groups: [Section] = []
     let settings = history.preferences
-    let allowed = Dictionary(
-      rows.filter { $0.role != nil && $0.available && $0.blocked != true }.map { ($0.id, $0) },
-      uniquingKeysWith: { _, newer in newer }
-    )
+    let allowed = allowedProjects
     if let problem = failure ?? page.error { groups.append(Section(name: "", items: [.message(problem), .retry])) }
     if let notice = searchLimitNotice(for: query) {
       groups.append(Section(name: "", items: [.message(notice)]))
     }
     else if inFiles {
       let hits: [Item] = (results?.files ?? []).compactMap { file in
-        guard let row = allowed[file.projectId], row.available else { return nil }
+        guard let row = allowed[file.projectId] else { return nil }
         return .file(row, file.path)
       }
       var items = hits

@@ -99,6 +99,35 @@ final class Journeys: XCTestCase {
     XCTAssertFalse(app.alerts.firstMatch.exists)
   }
 
+  func testOnlyTheCopiedReplyShowsConfirmation() throws {
+    try fixture("c6-copy")
+    let open = app.buttons["Open thread"]
+    XCTAssertTrue(open.waitForExistence(timeout: 20))
+    open.tap()
+    let input = app.textViews["comment-composer"]
+    let copy = app.buttons["Copy reply"]
+    let copied = app.buttons["Reply copied"]
+    let retry = app.buttons["Retry"]
+    XCTAssertTrue(input.waitForExistence(timeout: 8))
+    input.tap()
+    input.typeText("Reply A")
+    app.buttons["Post comment"].tap()
+    XCTAssertTrue(copy.waitForExistence(timeout: 6))
+    copy.tap()
+    XCTAssertTrue(copied.waitForExistence(timeout: 5))
+    retry.tap()
+    XCTAssertTrue(retry.waitForNonExistence(timeout: 6))
+    input.tap()
+    input.typeText("Reply B")
+    app.buttons["Post comment"].tap()
+    XCTAssertTrue(target("Second acknowledgement lost").waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertEqual(input.value as? String, "Reply B")
+    capture("second-reply")
+    XCTAssertFalse(copied.exists, app.debugDescription)
+    copy.tap()
+    XCTAssertTrue(copied.waitForExistence(timeout: 5))
+  }
+
   func testExpiredReplyCanLeaveLocally() throws {
     try fixture("c6-expired")
     let openThread = app.buttons["Open thread"]
@@ -591,6 +620,31 @@ final class Journeys: XCTestCase {
     app.open(try XCTUnwrap(URL(string: "\(scheme)://s/result.html")))
     XCTAssertTrue(target("Garden.md").waitForExistence(timeout: 8), app.debugDescription)
     capture("search-result")
+  }
+
+  func testRemovedSearchHitRefreshes() throws { try refreshSearchHit("removed") }
+  func testBlockedSearchHitRefreshes() throws { try refreshSearchHit("blocked") }
+  func testAvailableSearchHitStaysVisible() throws { try refreshSearchHit("available") }
+
+  private func refreshSearchHit(_ state: String) throws {
+    try fixture("c6-refresh-" + state)
+    XCTAssertTrue(target("Garden plans").waitForExistence(timeout: 25))
+    openProjectSearch().typeText("Garden")
+    app.buttons["All files"].tap()
+    let old = target("Garden A.md")
+    XCTAssertTrue(old.waitForExistence(timeout: 8))
+    app.open(try XCTUnwrap(URL(string: "\(scheme)://s/refresh.html")))
+    let received = target("Refresh received")
+    XCTAssertTrue(received.waitForExistence(timeout: 8), app.debugDescription)
+    app.open(try XCTUnwrap(URL(string: "\(scheme)://s/observed.html")))
+    XCTAssertTrue(received.waitForNonExistence(timeout: 5))
+    capture("pending-" + state)
+    XCTAssertEqual(old.exists, state == "available")
+    XCTAssertEqual(target("Searching…").exists, state != "available", app.debugDescription)
+    XCTAssertFalse(target("No matching files").exists)
+    app.open(try XCTUnwrap(URL(string: "\(scheme)://s/result.html")))
+    XCTAssertTrue(target("Garden B.md").waitForExistence(timeout: 8))
+    XCTAssertFalse(old.exists)
   }
 
   func testSharedFavouritesInSplitView() throws {
