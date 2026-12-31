@@ -365,11 +365,13 @@ export function WorkspaceWorkbench({
   const [focus, setFocus] = useState(false);
   const phone = narrow && !installed;
   const [readingDown, setReadingDown] = useState(false);
+  const [topHidden, setTopHidden] = useState(false);
   const [readingFile, setReadingFile] = useState(state.active);
   if (readingFile !== state.active) {
     setReadingFile(state.active);
     setReadingDown(false);
-    if (phone) setFocus(false);
+    setTopHidden(false);
+    if (phone || installed) setFocus(false);
   }
   const reading = (action: "up" | "down" | "edit") => {
     if (!phone) return;
@@ -395,8 +397,6 @@ export function WorkspaceWorkbench({
       window.removeEventListener("keydown", key);
     };
   }, [narrow, focus, readingDown]);
-  const [focusFile, setFocusFile] = useState(state.active);
-  const [topHidden, setTopHidden] = useState(false);
   const [restingTop, setRestingTop] = useState(geometry?.top ?? 64);
   const [headerSize, setHeaderSize] = useState<{ path: string; height: number } | null>(null);
   useLayoutEffect(() => {
@@ -412,7 +412,6 @@ export function WorkspaceWorkbench({
   // Rotation can move the caret before UIKit reports the final keyboard
   // frame. Don't leave that temporary scroll queued for keyboard dismissal.
   if (topHidden && geometry?.renderedKeyboard) setTopHidden(false);
-  if (focusFile !== state.active) { setFocusFile(state.active); setFocus(false); setTopHidden(false); }
   const exitFocus = useCallback(() => { setFocus(false); setTopHidden(false); }, [setFocus, setTopHidden]);
   useEffect(() => {
     const toggle = () => { setFocus(value => !value); setTopHidden(false); };

@@ -61,6 +61,31 @@ test("desktop Focus keeps the writing surface open when editing begins", async (
   await expect(page.getByRole("navigation", { name: "Workspace files" })).toHaveCount(0)
 })
 
+test("the Insert block button leaves visible space after the plus", async ({ page }) => {
+  await openNote(page)
+  await showView(page, "Rendered")
+  const frame = page.frameLocator('iframe[title="Isolated document preview"]')
+  const insert = frame.getByRole("button", { name: "+ Insert block" })
+  await expect(insert).toBeVisible()
+  const gap = await insert.evaluate(button => {
+    const plus = button.querySelector(".insert-block-icon")!
+    const label = button.querySelector(".insert-block-label")!
+    return label.getBoundingClientRect().left - plus.getBoundingClientRect().right
+  })
+  expect(gap).toBeGreaterThanOrEqual(3)
+})
+
+test("desktop Focus stays on when a link opens another note", async ({ page }) => {
+  await openNote(page)
+  await showView(page, "Rendered")
+  await page.getByRole("button", { name: "Focus", exact: true }).click()
+  const frame = page.frameLocator('iframe[title="Isolated document preview"]')
+  await frame.getByRole("link", { name: "Open B" }).click({ modifiers: ["ControlOrMeta"] })
+  await expect(page).toHaveURL(/notes\/b\.md$/)
+  await expect(page.getByRole("button", { name: "Exit full screen" })).toBeVisible()
+  await expect(page.getByRole("navigation", { name: "Workspace files" })).toHaveCount(0)
+})
+
 test("a modifier click follows an editable link directly", async ({ page }) => {
   await openNote(page)
   await showView(page, "Rendered")

@@ -47,7 +47,7 @@ html[data-native-edge-controls="1"] .app-update-ready {
   right: max(16px, var(--safe-right, 0px));
   bottom: calc(80px + var(--safe-bottom, 0px));
 }
-body:has(.wb-app[data-focus="true"]) .app-update-ready {
+body:has(.wb-app[data-compact="true"][data-focus="true"]) .app-update-ready {
   display: none;
 }
 

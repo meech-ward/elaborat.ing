@@ -272,8 +272,6 @@ test.describe("in the app", () => {
   // control between the paste and undo, bypassing the fake Supabase routes.
   test.use({ serviceWorkers: "block" })
   test.describe.configure({ timeout: 90_000 })
-  // In WebKit, requests pass the fake server by once a service worker has the page.
-  test.use({ serviceWorkers: "block" })
 
   async function open(page: Page, note: string) {
     const fake = await fakeSupabase(page), id = crypto.randomUUID()

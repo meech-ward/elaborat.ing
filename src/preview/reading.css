@@ -52,6 +52,7 @@ body {
   padding-top: 16px;
   border-top: 1px solid var(--panel-border);
 }
+.authoring-insert > button { column-gap: 0.3em; }
 .authoring-insert button {
   display: inline-flex;
   align-items: center;

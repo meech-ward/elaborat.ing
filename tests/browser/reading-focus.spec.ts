@@ -93,6 +93,22 @@ test.describe("compact reading", () => {
     await expect(page.getByRole("toolbar", { name: "Source tools" })).toBeVisible()
   })
 
+  test("the phone browser keeps Source history buttons finger-sized after More tools", async ({ page }) => {
+    await open(page)
+    await button(page, "File actions").click()
+    await page.getByRole("menuitemradio", { name: "Source" }).click()
+    await button(page, "More tools").click()
+    const history = page.getByRole("group", { name: "Source history" })
+    await expect(history).toBeVisible()
+    for (const name of ["Undo", "Redo", "Hide keyboard"]) {
+      const control = history.getByRole("button", { name, exact: true })
+      await expect(control).toBeInViewport({ ratio: 1 })
+      await control.tap({ trial: true })
+      const box = (await control.boundingBox())!
+      expect(Math.min(box.width, box.height), name).toBeGreaterThanOrEqual(44)
+    }
+  })
+
   test("Source's line numbers stand beside their lines", { tag: "@mobile-parity" }, async ({ page }) => {
     await open(page)
     await button(page, "File actions").click()

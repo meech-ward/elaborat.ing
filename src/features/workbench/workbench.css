@@ -286,6 +286,14 @@ html[data-native-chrome="1"] .wb-app[data-compact="true"][data-focus="true"],
   .wb-app[data-phone] [data-slot="phone-header"] { padding-inline: 4px 48px; gap: 2px; }
   .wb-phone-focus { right: calc(4px + env(safe-area-inset-right)); }
 }
+/* More tools opens Monaco with the same touch targets as the installed editor. */
+.touch-source-tools { display: flex; flex-shrink: 0; }
+.touch-source-tools button { display: grid; place-items: center; flex: 0 0 48px; min-height: 48px; }
+.touch-source-tools svg { width: 20px; height: 20px; }
+html:not([data-mobile-workbench="1"]) .touch-source-tools {
+  padding-inline: 8px;
+  border-bottom: 1px solid var(--panel-border);
+}
 .wb-app[data-phone] .touch-source [aria-label="Source tools"],
 .wb-app[data-phone] .touch-source [aria-label="Source tools"] + .shrink-0 {
   order: 1;
@@ -300,7 +308,7 @@ html[data-native-chrome="1"] .wb-app[data-compact="true"][data-focus="true"],
 )) :is([data-slot="phone-header"], .wb-phone-focus),
 .wb-app[data-compact="true"][data-focus="true"] :is(
   [data-slot="canvas-comments"],
-  .layer-ui__wrapper, .App-bottom-bar, [data-slot="image-actions"], [aria-label="Source tools"], [aria-label="Source tools"] + .shrink-0,
+  .layer-ui__wrapper, .App-bottom-bar, [data-slot="image-actions"], .touch-source-tools, [aria-label="Source tools"], [aria-label="Source tools"] + .shrink-0,
   .rendered-comment-rail,
   input[type="file"], [data-slot="comment-marker"], [data-slot="selected-element-comment"]
 ) { display: none; }

@@ -125,6 +125,32 @@ test("reloading unchanged source restores the comment markers and highlights", {
   await expect.poll(() => sourceMarked(page)).toBe("where agents help## Steps")
 })
 
+test("typing while Comment loads cannot replace selected words", async ({ page }) => {
+  const release = Promise.withResolvers<void>()
+  const panelCode = "**/assets/CommentsSurfaceView-*.js"
+  const loading = page.waitForRequest(panelCode)
+  await page.route(panelCode, async route => {
+    await release.promise
+    await route.continue()
+  })
+  const words = frameOf(page).getByText("Create a project.", { exact: true })
+  try {
+    await seeded(page, { threads: false, view: "Rendered" })
+    await loading
+    await words.click({ position: { x: 1, y: 6 } })
+    await press(page, "Shift+End")
+    await expect.poll(() => frameOf(page).locator("html").evaluate(() => window.getSelection()?.toString())).toBe("Create a project.")
+    await pressComment(page)
+    await page.keyboard.type("Hello")
+  } finally {
+    release.resolve()
+  }
+  const field = panel(page).getByRole("textbox", { name: "New comment" })
+  await expect(field).toBeFocused()
+  await expect(words).toBeVisible()
+  await expect(page.getByRole("tab", { name: /unsaved changes/ })).toHaveCount(0)
+})
+
 test("a selection too long to comment on gives visible advice", async ({ page, appErrors }) => {
   appErrors.expect("A comment can quote at most 5,000 characters. Select less, or comment on its section.")
   await seeded(page, { threads: false, view: "Rendered", note: "# Customer model\n\n" + "word ".repeat(1100) + "\n" })

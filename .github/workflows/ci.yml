@@ -26,7 +26,7 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null && git diff --quiet "$BASE" HEAD -- mobile shared .github/workflows/ci.yml; then
+          if git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null && git diff --quiet "$BASE" HEAD -- apple mobile shared .github/workflows/ci.yml; then
             echo "build=false" >> "$GITHUB_OUTPUT"
           else
             echo "build=true" >> "$GITHUB_OUTPUT"
@@ -62,6 +62,8 @@ jobs:
           if-no-files-found: error
 
   swift-apple:
+    needs: mobile-changes
+    if: needs.mobile-changes.outputs.build == 'true'
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v5

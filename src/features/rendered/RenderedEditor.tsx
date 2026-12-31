@@ -2028,8 +2028,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       if (message.kind === "activity") {
         if (message.insertDialog !== undefined) setInsertingBlock(message.insertDialog);
         if (message.reading) onReading?.(message.reading);
-        else {
-          // The isolated frame's key and pointer events cannot reach the page.
+        else if (message.scroll === undefined) {
+          // Scroll positions also change when the agent writes or a view is restored.
+          // Only user input should pause following the agent in the chat panel.
           frameRef.current?.dispatchEvent(new Event("input", { bubbles: true }));
           onActivity?.(message.press);
         }
@@ -2837,9 +2838,14 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             : { title: comments.shortcut?.label, "aria-keyshortcuts": comments.shortcut?.aria })}
           className="absolute z-10 -translate-y-1/2 pointer-coarse:h-10 pointer-coarse:px-3.5"
           style={{ top: selectionAction.top, left: selectionAction.left, width: selectionAction.width }}
-          onMouseDown={event => event.preventDefault()}
+          // Only the installed client needs to keep the frame selection for its second read.
+          onMouseDown={workbenchPresentation.installed ? event => event.preventDefault() : undefined}
           onClick={() => {
             setSelectionAction(null);
+            if (!workbenchPresentation.installed) {
+              comments.onComment(selectionAction.request, selectionAction.source);
+              return;
+            }
             const current = authority.current;
             if (current) portRef.current?.postMessage({ kind: "comment-current-selection", session, revision: current.revision });
           }}
@@ -2879,7 +2885,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       >
           <DialogContent className="rv-dialog translate-x-0 translate-y-0" finalFocus={false} showCloseButton={false}>
             {viewer ? (
-              <ResourceViewer editing={editingDiagram} editDiagram={!displayReadOnly && editDiagram && viewer.path.endsWith(".d2") && checkEditResource(allowedResourcePaths ?? [], viewer.path)
+              <ResourceViewer mobile={workbenchPresentation.installed || Boolean(phone)} editing={editingDiagram} editDiagram={!displayReadOnly && editDiagram && viewer.path.endsWith(".d2") && checkEditResource(allowedResourcePaths ?? [], viewer.path)
                 ? () => editDiagram(viewer.path) : undefined} key={viewer.path} path={viewer.path} svg={viewer.svg} onClose={() => closeViewer(viewer.path)} />
             ) : null}
           </DialogContent>

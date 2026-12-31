@@ -28,7 +28,7 @@ html[data-mobile-workbench="1"] .wb-app[data-focus="true"] { padding: 0 !importa
 html[data-mobile-workbench="1"] .wb-app[data-focus="true"] .wb-session { padding-top: 0; }
 .touch-source-tools {
   position: absolute; z-index: 30; inset-inline: 16px; bottom: max(76px, calc(var(--visual-viewport-bottom, 0px) + 12px));
-  display: flex; overflow: hidden; max-width: calc(100% - 32px);
+  overflow: hidden; max-width: calc(100% - 32px);
   background: var(--panel); border: 1px solid var(--panel-border); border-radius: 16px;
   box-shadow: 0 4px 18px var(--shadow);
 }
@@ -43,8 +43,6 @@ html[data-mobile-workbench="1"] .wb-app[data-focus="true"] .wb-session { padding
   }
   html[data-native-library="1"] .touch-source-tools button { min-height: 44px; }
 }
-.touch-source-tools button { display: grid; place-items: center; flex: 0 0 48px; min-height: 48px; }
-.touch-source-tools svg { width: 20px; height: 20px; }
 .touch-source-formats { display: flex; flex: 1 1 auto; min-width: 0; overflow-x: auto; overscroll-behavior: contain; }
 html[data-mobile-workbench="1"] .wb-app[data-focus="true"] .wb-native-view > :not([data-canvas-stage], .wb-native-stage, [aria-live]) { display: none !important; }
 @media (prefers-reduced-transparency: reduce) {

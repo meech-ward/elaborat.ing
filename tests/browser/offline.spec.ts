@@ -274,6 +274,40 @@ test("nothing from Supabase, or from any other origin, is kept in Cache Storage"
   expect(urls.filter((url) => !url.startsWith(APP_URL))).toEqual([])
 })
 
+test("Update ready remains visible in desktop and tablet Focus", async ({ page }) => {
+  const host = await serveBuild(DIST)
+  try {
+    const fake = await fakeSupabase(page)
+    const id = crypto.randomUUID()
+    const remote = fake.server.remote(person.id)
+    await remote.createProject(id, "Notes")
+    await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "a.md", content: "# A\n" }])
+    await signedIn(page)
+    await page.goto(new URL("projects/" + id + "/a.md", host.url).href)
+    const focus = page.getByRole("button", { name: "Focus", exact: true })
+    await expect(focus).toBeVisible()
+    await offlineReady(page)
+    host.site.root = NEXT
+    await page.evaluate(async () => { await (await navigator.serviceWorker.ready).update() })
+    const update = page.getByRole("button", { name: "Update ready" })
+    await expect(update).toBeVisible({ timeout: 30_000 })
+    await focus.click()
+    const exit = page.getByRole("button", { name: "Exit full screen" })
+    await expect(exit).toBeVisible()
+    await expect(update).toBeVisible()
+    await page.setViewportSize({ width: 820, height: 1180 })
+    await expect(exit).toBeVisible()
+    await expect(update).toBeVisible()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(exit).toBeVisible()
+    await expect(update).toBeHidden()
+    await exit.click()
+    await expect(update).toBeVisible()
+  } finally {
+    await host.close()
+  }
+})
+
 test("a version deployed while a page stays open is offered there within the hour, and one press runs it", async ({ page }) => {
   const host = await serveBuild(DIST)
   try {

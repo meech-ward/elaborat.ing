@@ -261,6 +261,25 @@ test("a diagram taller than the canvas opens with all of it showing", async ({ p
   }).toBe(true)
 })
 
+test("the desktop drawing viewer shows its file name and Close at the top right", async ({ page }) => {
+  await openFile(page, { "plan.excalidraw": drawing(600, 400), "note.mdx": '# Plan\n\n<Drawing src="plan.excalidraw" />\n' }, "note.mdx")
+  await page.getByRole("button", { name: "Rendered", exact: true }).click()
+  await page.frameLocator('iframe[title="Isolated document preview"]').getByRole("button", { name: "View drawing plan.excalidraw" }).click()
+  const viewer = page.getByRole("dialog", { name: "Drawing: plan.excalidraw" })
+  const title = viewer.getByRole("heading", { name: "Drawing: plan.excalidraw" })
+  const close = viewer.getByRole("button", { name: "Close", exact: true })
+  await expect(title).toBeInViewport()
+  const bounds = (await viewer.boundingBox())!
+  const label = (await title.boundingBox())!
+  const button = (await close.boundingBox())!
+  expect(label.width).toBeGreaterThan(100)
+  expect(label.y - bounds.y).toBeLessThan(56)
+  expect(button.y - bounds.y).toBeLessThan(56)
+  expect(bounds.x + bounds.width - button.x - button.width).toBeLessThan(24)
+  await close.click()
+  await expect(viewer).toBeHidden()
+})
+
 test("a tall drawing opened from a note shows all of it, and Fit width fills the width", async ({ page }) => {
   await openFile(page, { "tall.excalidraw": drawing(600, 2400), "note.mdx": '# Plan\n\n<Drawing src="tall.excalidraw" />\n' }, "note.mdx")
   await page.getByRole("button", { name: "Rendered", exact: true }).click()
