@@ -91,7 +91,7 @@ async function googleDocsExported(page: Page, includeLinks = false) {
   return {dialog, entries, xml, parsed, text, word, download}
 }
 
-test('ordinary text, lists, code and tables stay editable HTML and current source drafts are included', async ({page}) => {
+test('ordinary text, lists, code and tables stay editable HTML and current source drafts are included', { tag: "@private-draft" }, async ({page}) => {
   const source = '# Editable export\n\nA **bold** paragraph and [useful link](https://example.com).\n\n3. First\n4. Next\n\n- [x] Done\n- [ ] Later\n\n```cpp\nint main() { return 0; }\n```\n\n| Name | State |\n| --- | --- |\n| Draft | Ready |\n'
   const {fake, id} = await open(page, source)
   await lines(page).click()
@@ -212,7 +212,7 @@ test('collapsed unopened documents and a live unsaved child draft are expanded i
   expect(fake.server.content(id, NOTE)).toBe(source)
 })
 
-test('Google Docs exports real editable DOCX with unsaved root and child drafts, original images and cached offline repeat', async ({page}) => {
+test('Google Docs exports real editable DOCX with unsaved root and child drafts, original images and cached offline repeat', { tag: "@private-draft" }, async ({page}) => {
   const picture = await page.evaluate(() => {
     const canvas = document.createElement('canvas')
     canvas.width = 800; canvas.height = 450
@@ -509,6 +509,26 @@ test('an opted-in DOCX links to a saved private component and follows its file i
   await expect(page.getByRole('button', {name:'Focus component'})).toBeVisible({timeout:25_000})
   const moved = page.getByRole('tabpanel', {name:'notes/moved.mdx'}).frameLocator(FRAME)
   await expect(moved.getByRole('heading', {name:'Private document with unrelated changes'})).toBeVisible()
+
+  // Open the original link again on a device with the rename already
+  // cached. Slow down listing revisions so the old path is read first.
+  // The error fixture catches even a momentary "Cannot open" warning.
+  await page.addInitScript(() => {
+    const digest = crypto.subtle.digest.bind(crypto.subtle)
+    crypto.subtle.digest = async (algorithm, data) => {
+      const result = await digest(algorithm, data)
+      if (new TextDecoder().decode(data).includes('Private document with unrelated changes')) {
+        window.document.documentElement.dataset.delayedRevision = 'yes'
+        await new Promise(resolve => setTimeout(resolve, 400))
+      }
+      return result
+    }
+  })
+  await page.goto(link)
+  await expect(page.locator('html')).toHaveAttribute('data-delayed-revision', 'yes')
+  await expect(page).toHaveURL(new RegExp('/notes/moved\\.mdx#component='))
+  await expect(page.getByRole('button', {name:'Focus component'})).toBeVisible({timeout:25_000})
+  await expect(moved.getByText('Local demo')).toBeVisible()
 })
 
 test('visual forms export empty field boxes into both formats with editable surrounding text', async ({page}, testInfo) => {

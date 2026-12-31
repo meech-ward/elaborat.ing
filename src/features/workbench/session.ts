@@ -65,8 +65,11 @@ export interface OpenFile {
   baseRevision: string | null;
   kind: FileKind;
   save: SaveStatus;
-  /** A reload saw a newer saved revision while the buffer was dirty. */
-  serverChanged: { currentRevision: string; currentContent: string } | null;
+  /**
+   * A reload saw a newer saved revision while the buffer was dirty. `aside`:
+   * the person knows, and goes on with their own changes. Save asks again.
+   */
+  serverChanged: { currentRevision: string; currentContent: string; aside?: true } | null;
 }
 
 export function initialOpenFile(): OpenFile {
@@ -163,6 +166,15 @@ export function clearSave(file: OpenFile): OpenFile {
   return { ...file, save: { stage: "idle" } };
 }
 
+/** The person was asked about a newer saved version, and goes on with their own changes for now. */
+export function keepEditing(file: OpenFile): OpenFile {
+  const newer = file.save.stage === "conflict" ? file.save : file.serverChanged;
+  return {
+    ...clearSave(file),
+    serverChanged: newer && { currentRevision: newer.currentRevision, currentContent: newer.currentContent, aside: true },
+  };
+}
+
 /**
  * Apply a reload read. Clean buffer (or same revision): adopt the saved
  * text. Dirty buffer with a newer revision: keep the user's text and flag
@@ -183,9 +195,8 @@ export function applyReload(
     };
     return { file: next, adopt: true };
   }
-  const next: OpenFile = {
-    ...file,
-    serverChanged: { currentRevision: read.revision, currentContent: read.content },
-  };
-  return { file: next, adopt: false };
+  const newer = { currentRevision: read.revision, currentContent: read.content };
+  // A refused save asks what to do already: from now on about this version, and nothing is asked twice.
+  if (file.save.stage === "conflict") return { file: markConflict(file, newer), adopt: false };
+  return { file: { ...file, serverChanged: newer }, adopt: false };
 }

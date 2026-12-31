@@ -182,6 +182,7 @@ export function installMobileComments(host: EventTarget, context: () => MobileCo
         refresh()
         return { ok: true }
       } catch (error) {
+        submissions.failed(owner)
         return { ok: false, error: error instanceof Error ? error.message : "The comment could not be sent." }
       } finally {
         attempt.saving = undefined

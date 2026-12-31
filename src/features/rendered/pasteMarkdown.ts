@@ -7,7 +7,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { applySourcePatches, encodeProseText, type DocumentFormat, type DocumentSnapshot, type SourcePatch } from "../document";
 import type { ComponentEnvironment } from "../document/componentModules";
-import { detached, islandSources, plainStart, prepareFluidTransaction, projectFluidSource, structuralPatch, type FluidProjection, type Writing } from "./fluidProjection";
+import { detached, islandSources, plainStart, prepareFluidTransaction, projectFluidSource, structuralPatch, withLineEnds, type FluidProjection, type Writing } from "./fluidProjection";
 import { fluidSchema } from "./fluidSchema";
 import { changeTo, sameMarkdownForm } from "./nearestForm";
 
@@ -329,7 +329,7 @@ function isPlain(doc: PMNode): boolean {
 
 /** `doc` to compare: without the links of addresses, and with the source of its islands, by name in `holds`, in place of their names. */
 function comparable(doc: PMNode, ...holds: Array<ReadonlyMap<string, string>>): PMNode {
-  const sourceOf = (id: string) => holds.find((sources) => sources.has(id))?.get(id);
+  const sourceOf = (id: string) => holds.find((sources) => sources.has(id))?.get(id)?.replace(/\r\n?/g, "\n");
   const visit = (node: PMNode): PMNode =>
     node.attrs.id ? node.type.create({ id: sourceOf(node.attrs.id) }, null, node.marks) : node.isLeaf ? node : node.copy(Fragment.from(node.children.map(visit)));
   return visit(withoutAddresses(doc));
@@ -565,7 +565,7 @@ export async function readMarkdown(text: string, { format, components }: FluidPr
 }
 
 /** The ways to write the changed blocks, the likeliest first: with punctuation as it is, escaped, with the text there escaped again, or set apart by a blank line. */
-const HINTS: Array<[Writing, boolean]> = [[{ plain: true }, false], [{}, false], [{ afresh: true }, false], [{}, true]];
+const HINTS: Array<[Writing, boolean]> = [[{ plain: true }, false], [{}, false], [{ afresh: true, explicitLinks: true }, false], [{}, true]];
 
 /** What a paste made of the note, and where writing goes on in it: at the end of what came in, or with its last block selected. */
 export type Pasted = { patches: SourcePatch[]; text: string; projection: FluidProjection; selection: { anchor: number; head: number } };
@@ -614,7 +614,8 @@ export async function pasteMarkdown(
   };
 
   /** The note as `patch` makes it, when it reads as what was proposed. */
-  const written = async (patch: SourcePatch, proposal: Pick<Proposal, "read" | "end">, exact: boolean, sources: Copied["sources"]): Promise<Pasted | null> => {
+  const written = async (planned: SourcePatch, proposal: Pick<Proposal, "read" | "end">, exact: boolean, sources: Copied["sources"]): Promise<Pasted | null> => {
+    const patch = { ...planned, insert: withLineEnds(planned.insert, projection.text) };
     const next = applySourcePatches(snapshot, snapshot.revision, [patch]);
     const made = await read(next.text);
     const one = comparable(made.doc, islandSources(made)), two = comparable(proposal.read, islandSources(projection), sources);

@@ -65,9 +65,8 @@ $$;
 revoke all on function public.prepare_email_invitation(uuid, uuid, text) from public, anon, authenticated;
 grant execute on function public.prepare_email_invitation(uuid, uuid, text) to service_role;
 
--- Records the invitation for an account Auth has just created for an invited
--- email, as `share_project` would for its owner. Like any invitation, it
--- grants nothing until the invited person signs in and accepts it.
+-- Both existing and newly created accounts enter here. A duplicate invite
+-- must never change an accepted member or a pending invitation.
 create function private.record_email_invitation(inviter_id uuid, project_id uuid, member_id uuid, member_role text)
 returns jsonb
 language plpgsql
@@ -76,7 +75,6 @@ set search_path = ''
 as $$
 declare
   p public.projects;
-  changed integer;
 begin
   select * into p from public.projects where id = record_email_invitation.project_id for update;
   if p.id is null or p.owner_id is distinct from record_email_invitation.inviter_id then
@@ -90,15 +88,13 @@ begin
     raise exception 'Role must be viewer, commenter or editor' using errcode = '22023';
   end if;
 
-  insert into public.project_members as m (project_id, user_id, role)
+  insert into public.project_members (project_id, user_id, role)
   values (p.id, record_email_invitation.member_id, record_email_invitation.member_role)
-  on conflict on constraint project_members_pkey do update
-    set role = excluded.role
-    where m.role is distinct from excluded.role;
-  get diagnostics changed = row_count;
-  if changed > 0 then
-    update public.projects set revision = revision + 1, updated_at = now() where id = p.id;
+  on conflict on constraint project_members_pkey do nothing;
+  if not found then
+    raise exception 'Already a member or invited. Change their role in Project access.' using errcode = 'PT409';
   end if;
+  update public.projects set revision = revision + 1, updated_at = now() where id = p.id;
 
   return jsonb_build_object(
     'project_id', p.id,

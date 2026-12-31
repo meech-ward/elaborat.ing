@@ -7,7 +7,7 @@ import { newFilePath, type NewEntryKind } from "./newEntries"
 import type { OperationSession } from "./operationSession"
 import { kindForPath } from "./session"
 import type { OpenTab, TabFile } from "./tabs"
-import { MissingFileError, type WorkspaceFileRef, type WorkspaceStore } from "./workspaceStore"
+import { MissingFileError, newestWorkspace, type WorkspaceFileRef, type WorkspaceStore } from "./workspaceStore"
 
 /** What the workbench has now, read when the assistant asks (the host itself never changes). */
 export type AssistantHostState = {
@@ -39,12 +39,14 @@ export function makeAssistantHost(projectId: string, client: WorkspaceStore, lat
     await deps.sessions().get(path)?.persistDraft?.()
     await client.flushLocalDrafts()
     try {
-      return await client.read(path)
+      return await newestWorkspace(client).read(path)
     } catch (error) {
       if (error instanceof MissingFileError) return null
       throw error
     }
   }
+  /** What the assistant last read of a live note: its new text is a change of that, beside what was typed since. */
+  const readText = new Map<string, string>()
   const known = (path: string) => deps.latest().files.some((file) => file.path === path) || deps.tabs().some((tab) => tab.path === path)
   return {
     projectId: deps.projectId,
@@ -59,15 +61,17 @@ export function makeAssistantHost(projectId: string, client: WorkspaceStore, lat
         path,
         kind: kindForPath(path),
         ...(kindForPath(path) === "image" ? { asset: files.find(file => file.path === path)?.asset ?? null } : {}),
-        unsaved: Boolean(files.find((file) => file.path === path)?.draft || tabs.find((tab) => tab.path === path)?.dirty),
+        unsaved: Boolean(files.find((file) => file.path === path)?.draft || files.find((file) => file.path === path)?.unsent || tabs.find((tab) => tab.path === path)?.dirty),
       }))
     },
     async readFile(path) {
       if (!known(path)) return null
       const read = await current(path)
       if (!read) return null
+      const live = deps.sessions().get(path)?.text?.()
+      if (live !== undefined) readText.set(path, live)
       const server = deps.latest().files.find((file) => file.path === path)?.server ?? null
-      return { path, content: read.content, kind: kindForPath(path), ...(read.kind === "image" ? { asset: read.asset } : {}), version: server?.version ?? null, unsaved: read.draft || read.savedContent === null }
+      return { path, content: live ?? read.content, kind: kindForPath(path), ...(read.kind === "image" ? { asset: read.asset } : {}), version: server?.version ?? null, unsaved: read.draft || read.unsent !== undefined || read.savedContent === null }
     },
     async getImagePreview(path) {
       if (!known(path) || !client.readImage) return null;
@@ -83,15 +87,15 @@ export function makeAssistantHost(projectId: string, client: WorkspaceStore, lat
       const { safeImagePath } = await import("../images/paths");
       if (!safeImagePath(path) || known(path)) throw new Error("Choose a new image path in this project.");
       const { importProjectImageURL } = await import("../images/importURL");
-      const image = await importProjectImageURL(client.projectId, url);
+      const image = await importProjectImageURL(client, url);
       await client.stageImage(path, image.bytes, image.asset, [], image.preview);
       await deps.latest().refreshList();
       return { asset: image.asset };
     },
     async unsavedText(path) {
       const tab = deps.tabs().find((entry) => entry.path === path)
-      const draft = deps.latest().files.find((file) => file.path === path)?.draft
-      if (!tab?.dirty && !draft) return null
+      const file = deps.latest().files.find((file) => file.path === path)
+      if (!tab?.dirty && !file?.draft && !file?.unsent) return null
       const read = await current(path)
       return read && read.content !== read.savedContent ? read.content : null
     },
@@ -132,6 +136,19 @@ export function makeAssistantHost(projectId: string, client: WorkspaceStore, lat
         const read = await current(path)
         if (!read) throw new Error(`${path} is not in this project.`)
         base = { revision: read.revision, savedContent: read.savedContent }
+      }
+      let live = deps.sessions().get(path)?.text?.()
+      if (live === undefined && deps.latest().files.some((file) => file.path === path && file.unsent)) {
+        // It has words typed here that were not sent: the new text is a change of those, so the note is open first.
+        await deps.latest().openPath(path)
+        for (let left = 50; left && (live = deps.sessions().get(path)?.text?.()) === undefined; left--) await new Promise((resolve) => setTimeout(resolve, 100))
+        if (live === undefined) throw new Error(`${path} has changes that are not saved yet. Open it, then try again.`)
+      }
+      if (live !== undefined) {
+        deps.reveal()
+        deps.land({ path, content, revision: base.revision, savedContent: readText.get(path) ?? live })
+        readText.set(path, content)
+        return { created }
       }
       // Kept on this device as the file's draft, then shown in its tab.
       await client.persistDrafts([{ path, content, baseRevision: base.revision }])

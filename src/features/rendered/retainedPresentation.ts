@@ -1,6 +1,17 @@
 import type { WriteIn } from '../document/writeIn';
 import type { DocumentSnapshot } from './types';
 
+export type PendingFocus = { revision: number; offset: number; undone?: boolean };
+
+/** Preparing imports can show the same revision twice. Once the editable
+ * version has it, a later visit must respect where the person clicked. */
+export function takePendingFocus(pending: { current: PendingFocus | null }, revision: number, provisional: boolean) {
+  const place = pending.current;
+  if (place?.revision !== revision) return null;
+  if (!provisional) pending.current = null;
+  return place;
+}
+
 type Presentation = {
   path: string;
   text: string;

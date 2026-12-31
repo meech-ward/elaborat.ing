@@ -28,7 +28,7 @@ class Clock implements LiveClock {
     this.now = end
   }
 }
-async function world() {
+async function world(beforeVersion?: () => void) {
   const db = new FakeLiveNotes("# Plan\n\nOne.\n")
   db.roles.set("ada", "owner").set("bob", "editor").set("eve", "viewer")
   const disk = testDatabase(),
@@ -57,7 +57,10 @@ async function world() {
     const connection = new LiveConnection(
       session,
       {
-        save: remote.save,
+        save: (chosen) => {
+          beforeVersion?.()
+          return remote.save(chosen)
+        },
         subscribe: (changed) => {
           heard.add(changed)
           return () => void heard.delete(changed)
@@ -204,6 +207,18 @@ test("Save in Live covers what was typed before it, also while typing goes on", 
   expect(db.version).toBe(version)
   expect(db.content).toContain("Before.")
 })
+test("the editor hears that a draft arrived before waiting for its file version", async () => {
+  let atVersion: LiveStatus | undefined
+  const { db, open } = await world(() => {
+    atVersion = ada.status()
+  })
+  db.signal = () => {}
+  const ada = await open("ada", "a", "manual-live")
+  await ada.type("Earlier draft.")
+  await ada.connection.save()
+  expect(atVersion).toMatchObject({ pending: false, sending: false })
+  expect(db.content).toContain("Earlier draft.")
+})
 test("Save of a private draft: nothing goes before it, a failed one goes later with exactly its text", async () => {
   const { db, open, pass } = await world(),
     ada = await open("ada", "a", "manual-live")
@@ -213,6 +228,7 @@ test("Save of a private draft: nothing goes before it, a failed one goes later w
   expect(ada.status()).toMatchObject({ pending: true, sending: false })
   ada.net.online = false
   await expect(ada.connection.save()).rejects.toMatchObject({ code: "network" })
+  expect(ada.status().connection).toBe("offline")
   await ada.type("Later.")
   expect(ada.status()).toMatchObject({ pending: true, sending: true })
   await pass(5_000)
@@ -284,6 +300,35 @@ test("an archived project and a lost role are said once, and nothing is lost", a
   expect(bob.session.text()).toContain("Removed.")
   expect(db.room!.source).not.toContain("Removed.")
 })
+test("whoever watches hears that a refused editor may still read the note, and that a note they only read is no live one any more", async () => {
+  const { db, open, pass } = await world(),
+    ada = await open("ada", "a"),
+    bob = await open("bob", "b"),
+    eve = await open("eve", "e")
+  await ada.type("One.")
+  await pass(3_000)
+  let heard = bob.status()
+  bob.connection.subscribe(() => {
+    heard = bob.status()
+  })
+  db.roles.set("bob", "commenter")
+  await bob.type("Two.")
+  await pass(3_000)
+  // Typed, and refused: that does not say yet whether bob may read it.
+  expect(heard).toMatchObject({ stopped: "access", refusal: "access", canEdit: false, pending: true })
+  bob.connection.refresh()
+  await pass(100)
+  expect(heard).toMatchObject({ stopped: null, refusal: "access", canEdit: false, pending: true })
+  let ended = eve.status().ended
+  eve.connection.subscribe(() => {
+    ended = eve.status().ended
+  })
+  expect(ended).toBe(false)
+  db.room = null
+  eve.connection.refresh()
+  await pass(100)
+  expect(ended).toBe(true)
+})
 test("a viewer follows, never starts a room and never sees a failure", async () => {
   const { db, open, pass } = await world(),
     eve = await open("eve", "e")
@@ -352,4 +397,43 @@ test("leaving sends and saves at once, and then nothing runs; offline the journa
   expect(later.session.text()).toContain("On a train.")
   await pass(100)
   expect(db.room!.source).toContain("On a train.")
+})
+
+for (const mode of ["live", "manual"] as const) test(`a stalled ${mode} save reports the delay and finishes once`, async () => {
+  const { open, clock, pass } = await world()
+  const ada = await open("ada", "a", mode)
+  const send = ada.session.send.bind(ada.session)
+  const gate = Promise.withResolvers<void>()
+  let calls = 0
+  ada.session.send = async (chosen) => {
+    calls++
+    await gate.promise
+    return send(chosen)
+  }
+  await ada.type("Kept.")
+  const saving = mode === "manual" ? ada.connection.save() : null
+  try {
+    await clock.pass(4_000, async () => {})
+    expect(ada.status().connection).toBe("online")
+    await clock.pass(10_000, async () => {})
+    expect(ada.status()).toMatchObject({ connection: "waiting", pending: true, stored: true })
+  } finally {
+    gate.resolve()
+  }
+  await saving
+  await pass(30_000)
+  expect(calls).toBe(1)
+  expect(ada.status()).toMatchObject({ connection: "online", pending: false })
+})
+
+test("a flush racing a manual save does not request another version on page hide", async () => {
+  let versions = 0
+  const { open, pass } = await world(() => versions++)
+  const ada = await open("ada", "a", "manual")
+  await ada.type("Ready.")
+  await Promise.all([ada.connection.save(), ada.connection.flush()])
+  await ada.connection.flush()
+  await pass(30_000)
+  expect(ada.status().pending).toBe(false)
+  expect(versions).toBe(1)
 })

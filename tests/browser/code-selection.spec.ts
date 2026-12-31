@@ -139,3 +139,53 @@ for (const format of ["md", "mdx"] as const) {
     })
   }
 }
+
+const annotation = "const a = 1 // [!code highlight]\n// [!code focus]\nconst target = 2"
+for (const { action, gesture, code, changed } of [
+  { action: "uses the clicked column", gesture: "click", code: annotation, changed: annotation.replace("target", "Xtarget") },
+  { action: "replaces the selected word", gesture: "word", code: annotation, changed: annotation.replace("target", "X") },
+  { action: "replaces the full source on Select all", gesture: "all", code: annotation, changed: "X" },
+  { action: "keeps the suffix of an annotated comment", gesture: "click", code: "const a = 1 // [!code highlight] target", changed: "const a = 1 // [!code highlight] Xtarget" },
+  { action: "types on a blank line", gesture: "blank", code: "// [!CODE highlight]\nconst a = 1\n\nconst target = 2", changed: "// [!CODE highlight]\nconst a = 1\nX\nconst target = 2" },
+  { action: "keeps unselected text before a blank line", gesture: "range", code: "// [!code highlight]\nconst a = 1\n\nconst target = 2", changed: "// [!code highlight]\nconst a = 1\nXrget = 2" },
+]) test("typing below a hidden code annotation " + action, async ({ page }) => {
+  const text = "```js\n" + code + "\n```\n"
+  const fake = await fakeSupabase(page)
+  const id = crypto.randomUUID()
+  const remote = fake.server.remote(person.id)
+  await remote.createProject(id, "Code selection")
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "code.md", content: text }])
+  await signedIn(page)
+  await page.goto(new URL(`projects/${id}/code.md`, APP_URL).href)
+  await showView(page, "Rendered")
+  const frame = page.frameLocator(FRAME)
+  const shown = frame.locator(".shiki code")
+  await expect(shown).toContainText(code.endsWith("target") ? "// target" : "const target = 2")
+  const visible = (await shown.textContent())!
+  expect(visible).not.toMatch(/\[!code/i)
+  const select = gesture === "word"
+  const point = await textPoint(page, shown, visible.indexOf("target") + (select ? 2 : 0))
+  if (gesture === "blank") {
+    const first = await textPoint(page, shown, 0)
+    await page.mouse.click(first.x, (first.y + point.y) / 2)
+  } else {
+    await page.mouse.click(point.x, point.y, { clickCount: select ? 2 : 1 })
+  }
+  if (gesture === "all") await page.keyboard.press("ControlOrMeta+a")
+  if (gesture === "range") {
+    // Dragging from an empty row can put the range on a newline between spans.
+    const selected = await shown.evaluate(element => {
+      const newline = element.querySelectorAll(".line")[1].nextSibling!
+      const target = [...element.querySelectorAll(".line:last-child span")].find(span => span.textContent?.includes("target"))!.firstChild!
+      const selection = document.getSelection()!
+      selection.setBaseAndExtent(newline, 0, target, target.textContent!.indexOf("target") + 2)
+      return selection.toString()
+    })
+    expect(selected).toBe("\nconst ta")
+  }
+  await page.keyboard.type("X")
+  await expect(frame.locator("textarea.document-code-editor")).toHaveValue(changed)
+  await page.keyboard.press("Escape")
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect.poll(() => fake.server.content(id, "code.md")).toBe(text.replace(code, changed))
+})

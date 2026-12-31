@@ -11,6 +11,7 @@ test.describe.configure({ timeout: 60_000 })
 
 const DRAWING = '<Drawing src="a.excalidraw" />'
 const TABLE = "| a | b |\n| - | - |\n| one | two |"
+const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 
 const objects = (page: Page) => frameOf(page).locator(".ProseMirror > [data-fluid-object]")
 const line = (page: Page) => frameOf(page).locator(".document-drop-cursor")
@@ -79,6 +80,29 @@ test("a picture among words is dragged into other words", async ({ page }) => {
   await select(page, picture)
   await drag(page, await middle(picture), await point(page, "Last.", 2))
   await expect.poll(() => source(page)).toBe("Words  more.\n\nLa![A](a.png)st.\n")
+  // Shown, and not selected, with words selected elsewhere: it goes, and they stay.
+  await page.evaluate((dataURL) => window.renderedHarness.setImages({ "a.png": { dataURL, width: 60, height: 40 } }), PNG)
+  const shown = frameOf(page).getByRole("button", { name: "View image: A" })
+  await expect(shown).toBeVisible()
+  await clickAt(page, "Words", 0)
+  await press(page, "Shift+End")
+  await drag(page, await middle(shown), await point(page, "Words", 5))
+  await expect.poll(() => source(page)).toBe("Words![A](a.png)  more.\n\nLast.\n")
+  await expect(refused(page)).toHaveCount(0)
+  // A click still shows it whole.
+  await shown.click()
+  await expect(frameOf(page).getByRole("dialog", { name: "A", exact: true })).toBeVisible()
+})
+
+test("an image with a caption is dragged by its picture, and one in a table moves nothing", async ({ page }) => {
+  await openHarness(page)
+  const figure = "<figure>\n\n![A](a.png)\n\n<figcaption>\n\nWords under it\n\n</figcaption>\n</figure>"
+  const table = "| a | b |\n| - | - |\n| ![B](a.png) | two |"
+  await show(page, `First.\n\n${figure}\n\n${table}\n\nLast.\n`)
+  await page.evaluate((dataURL) => window.renderedHarness.setImages({ "a.png": { dataURL, width: 60, height: 40 } }), PNG)
+  await drag(page, await middle(frameOf(page).getByRole("button", { name: "View image: B" })), await point(page, "First.", 0))
+  await drag(page, await middle(frameOf(page).getByRole("button", { name: "View image: A" })), await point(page, "Last.", 4))
+  await expect.poll(() => source(page)).toBe(`First.\n\n${table}\n\nLast.\n\n${figure}\n`)
   await expect(refused(page)).toHaveCount(0)
 })
 
@@ -164,6 +188,85 @@ for (const [kind, first, second, one] of [
     await expect(refused(page)).toHaveCount(0)
   })
 
+const PICTURE = "![Pic](a.png)"
+for (const [where, held, left] of [
+  ["between two bullet lists", `- a1\n- a2\n\n${PICTURE}\n\n- b1\n- b2`, "- a1\n- a2\n- b1\n- b2"],
+  ["between two numbered lists", `1. a1\n2. a2\n\n${PICTURE}\n\n1. b1\n2. b2`, "1. a1\n2. a2\n3. b1\n4. b2"],
+  ["between two task lists in a quote", `> - [ ] a1\n>\n> ${PICTURE}\n>\n> - [x] b1`, "> - [ ] a1\n> - [x] b1"],
+  ["between two paragraphs in a quote", `> One\n>\n> ${PICTURE}\n>\n> Two`, "> One\n>\n> Two"],
+  ["a list item", `- One\n\n  ${PICTURE}\n- Two`, "- One\n- Two"],
+])
+  test(`a picture dragged from ${where} takes its empty line along`, async ({ page }) => {
+    await openHarness(page)
+    await show(page, `Zebra\n\n${held}\n\nYak\n`)
+    const picture = frameOf(page).locator(".ProseMirror p [data-fluid-object]").first()
+    await select(page, picture)
+    await drag(page, await middle(picture), await point(page, "Yak", 2))
+    await expect.poll(() => source(page)).toBe(`Zebra\n\n${left}\n\nYa${PICTURE}k\n`)
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="120" viewBox="0 0 300 120"><rect width="300" height="120" fill="tan"/><text x="20" y="60">An idea</text></svg>'
+test("a drawing is dragged by its picture, selected or not, and a click on the picture still shows it whole", async ({ page }) => {
+  const errors = await openHarness(page)
+  await show(page, `First.\n\n${DRAWING}\n\nMiddle.\n\nLast.\n`)
+  await page.evaluate((svg) => window.renderedHarness.setResources({ "a.excalidraw": svg }), SVG)
+  const picture = frameOf(page).getByRole("button", { name: "View drawing a.excalidraw" })
+  await expect(picture).toBeVisible()
+  // Words are selected elsewhere: they stay, and the drawing goes.
+  await clickAt(page, "Middle.", 0)
+  await press(page, "Shift+End")
+  await drag(page, await middle(picture), await point(page, "Last.", 4), () => expect(line(page)).toBeVisible())
+  await expect.poll(() => source(page)).toBe(`First.\n\nMiddle.\n\nLast.\n\n${DRAWING}\n`)
+  // It is the selected one now, and goes by its picture all the same.
+  await expect(objects(page).first()).toHaveClass(/ProseMirror-selectednode/)
+  await drag(page, await middle(picture), await point(page, "Middle.", 0))
+  await expect.poll(() => source(page)).toBe(`First.\n\n${DRAWING}\n\nMiddle.\n\nLast.\n`)
+  // Part of a longer selection, it takes that along.
+  await clickAt(page, "First.", 3)
+  await page.keyboard.down("Shift")
+  await clickAt(page, "Middle.", 3)
+  await page.keyboard.up("Shift")
+  await drag(page, await middle(picture), await point(page, "Last.", 4))
+  const last = `Firdle.\n\nLastst.\n\n${DRAWING}\n\nMid.\n`
+  await expect.poll(() => source(page)).toBe(last)
+  await expect(refused(page)).toHaveCount(0)
+
+  const whole = page.getByRole("dialog", { name: /a\.excalidraw/ })
+  await expect(whole).toHaveCount(0)
+  await picture.click()
+  await expect(whole).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(whole).toHaveCount(0)
+  await page.waitForTimeout(700)
+  // A click with a mouse that slips a little.
+  const at = await middle(picture)
+  await page.mouse.move(at.x, at.y)
+  await page.mouse.down()
+  await page.mouse.move(at.x + 4, at.y + 1)
+  await page.mouse.up()
+  await expect(whole).toBeVisible()
+  expect(await source(page)).toBe(last)
+  expectNoErrors(errors)
+})
+
+for (const [what, block, words] of [
+  ["code block goes whole when it is dragged by its code", "```js\nconst a = 1\n```", (page) => frameOf(page).locator(".document-code pre").first()],
+  ["component goes whole when it is dragged by its title", '<Note title="A title">\n  Words here\n</Note>', (page) => frameOf(page).getByRole("button", { name: "Edit Note title" })],
+] as Array<[string, string, (page: Page) => Locator]>)
+  test(`a selected ${what}`, async ({ page }) => {
+    const errors = await openHarness(page)
+    await show(page, `First.\n\n${block}\n\nMiddle.\n\nLast.\n`)
+    await clickAt(page, "First.", 5)
+    await press(page, "End")
+    await page.keyboard.press("ArrowDown")
+    await expect(objects(page).first()).toHaveClass(/ProseMirror-selectednode/)
+    await drag(page, await pointIn(page, words(page), 1), await point(page, "Last.", 4))
+    await expect.poll(() => source(page)).toBe(`First.\n\nMiddle.\n\nLast.\n\n${block}\n`)
+    await expect(refused(page)).toHaveCount(0)
+    expectNoErrors(errors)
+  })
+
 test("a component is dragged by its number too, and all that is typed next arrives", async ({ page }) => {
   const errors = await openHarness(page)
   await show(page, "One\n\nTwo\n\n<Counter initial={7} />\n")
@@ -207,6 +310,173 @@ for (const [where, block, find] of [
     expect(await isBeside("two")).toBe(true)
     await expect(refused(page)).toHaveCount(0)
   })
+
+const COUNTER = "<Counter initial={7} />"
+/** A drag to a place where the line must show, which it does once the pointer moves there. */
+async function dragToLine(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
+  await drag(page, from, to, async () => {
+    await page.mouse.move(to.x - 1, to.y)
+    await page.mouse.move(to.x, to.y)
+    await expect(line(page)).toBeVisible()
+  })
+}
+for (const [what, block, grab] of [
+  ["drawing", DRAWING, (page) => middle(objects(page).first())],
+  ["component, by its number,", COUNTER, (page) => middle(objects(page).first().locator("output").first())],
+  ["component, by its label,", COUNTER, (page) => pointIn(page, objects(page).first().locator("label").first(), 1)],
+  ["code block, by its label,", CODE, (page) => pointIn(page, frameOf(page).locator(".document-code-label").first(), 0)],
+  ["divider", "---", (page) => middle(frameOf(page).locator(".ProseMirror > hr"))],
+] as Array<[string, string, (page: Page) => Promise<{ x: number; y: number }>]>)
+  test(`a ${what} is dragged with no click on it first, and what is typed next goes after it`, async ({ page }) => {
+    const errors = await openHarness(page)
+    await show(page, `First.\n\n${block}\n\nMiddle.\n\nLast.\n`)
+    await clickAt(page, "First.", 2)
+    await page.waitForTimeout(700)
+    // Let go on itself it stays.
+    const from = await grab(page)
+    await drag(page, from, { x: from.x + 12, y: from.y + 2 })
+    await page.keyboard.type("w1q", { delay: 60 })
+    await expect.poll(() => source(page)).toBe(`First.\n\n${block}\n\nw1q\n\nMiddle.\n\nLast.\n`)
+    await clickAt(page, "First.", 2)
+    await page.waitForTimeout(700)
+    await dragToLine(page, await grab(page), await point(page, "Last.", 4))
+    await expect.poll(() => source(page)).toBe(`First.\n\nw1q\n\nMiddle.\n\nLast.\n\n${block}\n`)
+    await page.keyboard.type("w26q", { delay: 60 })
+    await expect.poll(() => source(page)).toBe(`First.\n\nw1q\n\nMiddle.\n\nLast.\n\n${block}\n\nw26q\n`)
+    await expect(refused(page)).toHaveCount(0)
+    expectNoErrors(errors)
+  })
+
+for (const chosen of [true, false])
+  test(`a code block${chosen ? ", selected first," : ""} dragged by its label onto the words of a table's cell goes beside the table`, async ({ page }) => {
+    await openHarness(page)
+    await show(page, `First.\n\n${CODE}\n\nMiddle.\n\n${TABLE}\n\nLast.\n`)
+    await clickAt(page, "First.", 2)
+    if (chosen) {
+      await press(page, "End")
+      await page.keyboard.press("ArrowDown")
+      await expect(objects(page).first()).toHaveClass(/ProseMirror-selectednode/)
+    }
+    await page.waitForTimeout(700)
+    await drag(page, await pointIn(page, frameOf(page).locator(".document-code-label").first(), 0), await pointIn(page, frameOf(page).locator("td").first(), 1))
+    await expect.poll(() => source(page)).toMatch(/^First\.\n\nMiddle\./)
+    expect([`${CODE}\n\n${TABLE}`, `${TABLE}\n\n${CODE}`].map((both) => `First.\n\nMiddle.\n\n${both}\n\nLast.\n`)).toContain(await source(page))
+    await expect(frameOf(page).locator("td").first()).toHaveText("one")
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+test("an object between two others stays selected, and is dragged like any other", async ({ page }) => {
+  const errors = await openHarness(page)
+  const note = `First.\n\n${DRAWING}\n\n${COUNTER}\n\n${TABLE}\n\nLast.\n`
+  await show(page, note)
+  const number = objects(page).nth(1).locator("output").first()
+  await number.click()
+  await page.waitForTimeout(700)
+  // Chromium has no place for a caret beside it: one at the start of the note is not the person's.
+  const { x, y } = await middle(number)
+  await page.mouse.move(x + 60, y)
+  await page.keyboard.type("w1q", { delay: 60 })
+  await expect.poll(() => source(page)).toBe(note.replace(COUNTER, `${COUNTER}\n\nw1q`))
+  await show(page, note)
+  await number.click()
+  await page.waitForTimeout(700)
+  await dragToLine(page, await middle(number), await point(page, "Last.", 4))
+  await expect.poll(() => source(page)).toBe(`First.\n\n${DRAWING}\n\n${TABLE}\n\nLast.\n\n${COUNTER}\n`)
+  await page.keyboard.type("w26q", { delay: 60 })
+  await expect.poll(() => source(page)).toBe(`First.\n\n${DRAWING}\n\n${TABLE}\n\nLast.\n\n${COUNTER}\n\nw26q\n`)
+  expectNoErrors(errors)
+})
+
+test("a picture and a component among words are dragged with no click on them first", async ({ page }) => {
+  await openHarness(page)
+  await show(page, `Words ${PICTURE} and ${COUNTER} here.\n\nLast.\n`)
+  const among = frameOf(page).locator(".ProseMirror p [data-fluid-object]")
+  await clickAt(page, "Last.", 2)
+  await page.waitForTimeout(700)
+  await drag(page, await middle(among.first()), await point(page, "Last.", 2))
+  await expect.poll(() => source(page)).toBe(`Words  and ${COUNTER} here.\n\nLa${PICTURE}st.\n`)
+  await drag(page, await middle(among.first().locator("output").first()), await point(page, "Words", 0))
+  await expect.poll(() => source(page)).toBe(`${COUNTER}Words  and  here.\n\nLa${PICTURE}st.\n`)
+  await expect(refused(page)).toHaveCount(0)
+})
+
+test("a component that the note makes keeps a drag of its own, and what is typed next goes after it", async ({ page }) => {
+  const errors = await openHarness(page)
+  const note = `import { useState } from "react"
+
+export const Knob = () => {
+  const [x, setX] = useState(0)
+  const pull = (down) => {
+    const move = (event) => setX(event.clientX - down.clientX)
+    window.addEventListener("mousemove", move)
+    window.addEventListener("mouseup", () => window.removeEventListener("mousemove", move), { once: true })
+  }
+  return <div data-x={x} style={{ width: 300, background: "tan" }}><div onMouseDown={pull} style={{ width: 30, height: 30, marginLeft: x, background: "teal" }} /></div>
+}
+
+First.
+
+<Knob />
+
+Last.
+`
+  await page.evaluate(() => window.renderedHarness.prepareModules({}, false))
+  await show(page, note)
+  const track = frameOf(page).locator("[data-x]")
+  await expect(track).toBeVisible()
+  await clickAt(page, "First.", 2)
+  await page.waitForTimeout(700)
+  const box = (await track.boundingBox())!
+  const from = { x: box.x + 15, y: box.y + 15 }
+  await drag(page, from, { x: from.x + 90, y: from.y })
+  await expect(track).toHaveAttribute("data-x", "90")
+  expect(await source(page)).toBe(note)
+  await page.keyboard.type("w1q", { delay: 60 })
+  await expect.poll(() => source(page)).toBe(note.replace("<Knob />\n", "<Knob />\n\nw1q\n"))
+  expectNoErrors(errors)
+})
+
+for (const [what, lines] of [["a component", false], ["selected lines with a component among them", true]] as const)
+  test(`${what} let go on the page above the first line stays where it was, and selected`, async ({ page }) => {
+    const errors = await openHarness(page)
+    const note = `First.\n\nTwo words here.\n\n${COUNTER}\n\nLast.\n`
+    await show(page, note)
+    const number = objects(page).first().locator("output").first()
+    if (lines) {
+      await clickAt(page, "Two", 0)
+      await page.keyboard.down("Shift")
+      await clickAt(page, "Last.", 2)
+      await page.keyboard.up("Shift")
+    } else await number.click()
+    await page.waitForTimeout(700)
+    const above = await point(page, "First.", 3)
+    await drag(page, lines ? await point(page, "Two", 5) : await middle(number), { x: above.x, y: above.y - 20 })
+    await page.waitForTimeout(300)
+    expect(await source(page)).toBe(note)
+    await expect(number).toHaveText("7")
+    await page.keyboard.type("w1q", { delay: 60 })
+    await expect.poll(() => source(page)).toBe(lines ? "First.\n\nw1qst.\n" : note.replace(COUNTER, `${COUNTER}\n\nw1q`))
+    await expect(refused(page)).toHaveCount(0)
+    expectNoErrors(errors)
+  })
+
+test("a click on a selected component's button counts, also when the mouse slips a little", async ({ page }) => {
+  await openHarness(page)
+  const note = `First.\n\n${COUNTER}\n\nLast.\n`
+  await show(page, note)
+  const number = objects(page).first().locator("output").first()
+  await number.click()
+  await page.waitForTimeout(700)
+  const { x, y } = await middle(objects(page).first().getByRole("button", { name: "Increment" }))
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.waitForTimeout(60)
+  await page.mouse.move(x + 3, y)
+  await page.mouse.move(x + 5, y + 1)
+  await page.mouse.up()
+  await expect(number).toHaveText("8")
+  expect(await source(page)).toBe(note)
+})
 
 for (const [where, block, find, moved] of [
   ["a cell", TABLE.replace("one", "one more here"), (page) => frameOf(page).locator("td").first(), TABLE.replace("one", "moreone here")],

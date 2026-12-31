@@ -86,7 +86,8 @@ export function CommentsSurfaceView({ compact, className }: { compact: boolean; 
     if (count > 0) setAnnouncement(count === 1 ? "1 new comment" : `${count} new comments`)
   }, [fileId, owner, status, threads, userId])
 
-  const [submissions] = useState(() => new CommentSubmissions())
+  const [guests] = useState(() => new CommentSubmissions())
+  const submissions = controller?.submissions ?? guests
   const [nativeOpen, setNativeOpen] = useState(false)
   const currentComments = useRef(comments)
   useLayoutEffect(() => () => { currentComments.current = null }, [])
@@ -230,6 +231,7 @@ export function CommentsSurfaceView({ compact, className }: { compact: boolean; 
         if (submissions.release(thread.id, reservation) && currentComments.current?.store === store) say("Reply sent")
       }}
       initialReply={submissions.readDraft(thread.id)}
+      replyPosition={submissions.position(thread.id)}
       onReplyChange={text => submissions.writeDraft(thread.id, text)}
       onCancelReply={() => { submissions.release(thread.id) }}
       onEdit={async (commentId, body) => {
@@ -253,13 +255,19 @@ export function CommentsSurfaceView({ compact, className }: { compact: boolean; 
       <CommentDraft
         key={submissions.formKey(request)}
         initialDraft={submissions.readDraft(request)}
+        // One that was put away and is back waits for a click.
+        autoFocus={!submissions.typed(request)}
+        draftPosition={submissions.position(request)}
         onDraftChange={text => submissions.writeDraft(request, text)}
         anchor={request.anchor.kind === "document" ? { kind: "document", label: `Whole ${noun}` } : anchorView(request.anchor, { attached: true, text: request.text })}
         disabledReason={online ? null : NEEDS_CONNECTION}
         offerAskAgent
         onSubmit={async (body, { askAgent }) => {
           const reservation = submissions.begin(request, body, askAgent)
-          const thread = await store.add({ threadId: reservation.id, fileId: request.file.fileId, fileVersion: request.file.fileVersion, anchor: request.anchor, body, askAgent })
+          const thread = await store.add({ threadId: reservation.id, fileId: request.file.fileId, fileVersion: request.file.fileVersion, anchor: request.anchor, body, askAgent }).catch((error: unknown) => {
+            submissions.failed(request)
+            throw error
+          })
           if (!submissions.release(request, reservation) || currentComments.current?.store !== store || controller.getState().request !== request) return
           controller.finishRequest(thread.id)
           setSent(thread.id)

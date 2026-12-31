@@ -47,6 +47,89 @@ test.describe("in a note", () => {
   test.beforeEach(async ({ page }) => { await openHarness(page) })
   test.afterEach(async ({ page }) => { await expect(interrupted(page)).toHaveCount(0) })
 
+  for (const [format, field] of [["mdx", '<input type="checkbox" /> Done'], ["md", '<a name="x"></a> Title']] as const) {
+    test(`untouched ${format} cell keeps a space beside a textless element`, async ({ page }) => {
+      const table = TABLE.replace("one", field)
+      await load(page, `Top\n\n${table}\n\nEnd\n`, format, "End")
+      await expect(cells(page).first()).toContainText(format === "md" ? "Title" : "Done")
+      await clickAt(page, "End", 1)
+      await press(page, "End")
+      await page.keyboard.type("!")
+      await pause(page)
+      await expect.poll(() => source(page)).toBe(`Top\n\n${table}\n\nEnd!\n`)
+    })
+  }
+
+  test("a callout keeps the word separator before an added line break", async ({ page }) => {
+    const callout = '<Alert title="Note">Read **this**</Alert>'
+    await load(page, `Top\n\n${callout}\n\nEnd\n`, "mdx", "End")
+    await frameOf(page).getByText("Read", { exact: true }).click()
+    await press(page, "End")
+    await press(page, "Enter")
+    await clickAt(page, "End", 1)
+    await press(page, "End")
+    await page.keyboard.type("!")
+    await pause(page)
+    await expect.poll(() => source(page)).toBe(`Top\n\n${callout}\n\nEnd!\n`)
+  })
+
+  for (const [body,word,offset] of [["Read **this**", "Read", 4], ["**Read** this", "this", 1]] as const) {
+    test(`a callout separator stays on either side of a break in ${body}`, async ({ page }) => {
+      const note = `<Alert title="Note">${body}</Alert>\n\nEnd\n`
+      await load(page, note, "mdx", "End")
+      const field = frameOf(page).getByText(word, { exact: true })
+      await field.click()
+      await field.evaluate((el, offset) => window.getSelection()?.collapse(el.firstChild!, offset), offset)
+      await press(page, "Enter")
+      await clickAt(page, "End", 1)
+      await press(page, "End")
+      await page.keyboard.type("!")
+      await pause(page)
+      await expect.poll(() => source(page)).toBe(note.replace("End", "End!"))
+    })
+  }
+
+  test("a new space before a break inside bold does not turn its marks into text", async ({ page }) => {
+    const note = '<Alert title="Note">Read **this**</Alert>\n\nEnd\n'
+    await load(page, note, "mdx", "End")
+    const field = frameOf(page).locator('strong [data-authoring-value="this"]')
+    await field.click()
+    await field.evaluate(el => window.getSelection()?.collapse(el.firstChild!, 4))
+    await press(page, "Space")
+    await press(page, "Enter")
+    await clickAt(page, "End", 1)
+    await pause(page)
+    await expect.poll(() => source(page)).toBe(note)
+    await expect(frameOf(page).locator("strong", { hasText: "this" })).toBeVisible()
+  })
+
+  test("a space typed between a checkbox and its label is content", async ({ page }) => {
+    const checkbox = '<input type="checkbox" />'
+    await show(page, TABLE.replace("one", checkbox + "Done"))
+    const label = cells(page).first().getByText("Done", { exact: true })
+    await label.click()
+    await label.evaluate(el => window.getSelection()?.collapse(el.firstChild!, 0))
+    await press(page, "Space")
+    await inCell(page, 1)
+    await pause(page)
+    await expect.poll(() => source(page)).toContain(checkbox + " Done")
+  })
+
+  test("the space after correcting a pending shortcut survives the next word", async ({ page }) => {
+    await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
+    await inCell(page, 0)
+    await page.evaluate(() => { window.transactionGate = { enabled: true, everything: true, held: [] } })
+    await page.keyboard.type(" **red**")
+    await pause(page)
+    await press(page, "Backspace", 2)
+    await press(page, "Space")
+    await releaseTransactions(page)
+    await pause(page)
+    await page.keyboard.type("wine")
+    await pause(page)
+    await expect(cells(page).first()).toHaveText("one **red wine")
+  })
+
   for (const delay of [0, 60]) {
     test(`names and addresses with underscores are typed as they are, a key every ${delay} ms`, async ({ page }) => {
       for (const [typed, written] of [
@@ -85,6 +168,138 @@ test.describe("in a note", () => {
       expect(await source(page)).toMatch(/^Top\n[^]*\nEnd\n$/)
     }
   })
+
+  test("leaving the frame with a space at the end of a cell preserves its caret", async ({ page }) => {
+    await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
+    await inCell(page, 0)
+    await page.keyboard.type(" word ")
+    await expect.poll(() => rows(page)).toEqual([["one word", "two"]])
+    await pause(page)
+    const cell = cells(page).first().locator("[contenteditable]").first()
+    await expect(cell).toBeFocused()
+    await page.evaluate(() => {
+      const button = document.createElement("button")
+      document.body.append(button)
+      button.focus()
+    })
+    await expect.poll(() => cell.evaluate(el => el.textContent?.replace(/\u00a0/g, " "))).toBe("one word ")
+    await cell.focus()
+    await page.keyboard.type("next")
+    await expect.poll(() => rows(page)).toEqual([["one word next", "two"]])
+  })
+
+  test("leaving the frame before the cell saves also preserves the space and caret", async ({ page }) => {
+    await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
+    await inCell(page, 0)
+    await page.keyboard.type(" early ")
+    await page.evaluate(() => {
+      const button = document.createElement("button")
+      document.body.append(button)
+      button.focus()
+    })
+    await expect.poll(() => rows(page)).toEqual([["one early", "two"]])
+    await pause(page)
+    const cell = cells(page).first().locator("[contenteditable]").first()
+    await expect(cell).not.toBeFocused()
+    await cell.focus()
+    await page.keyboard.type("next")
+    await expect.poll(() => rows(page)).toEqual([["one early next", "two"]])
+  })
+
+  test("a correction while a table shortcut is pending stays in the same cell", async ({ page }) => {
+    await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
+    await inCell(page, 0)
+    await page.evaluate(() => { window.transactionGate = { enabled: true, everything: true, held: [] } })
+    await page.keyboard.type(" **red**")
+    await pause(page)
+    await page.keyboard.press("Backspace")
+    await releaseTransactions(page)
+    await expect.poll(() => rows(page)).toEqual([["one \\*\\*red\\*", "two"]])
+    await expect(cells(page).first()).toHaveText("one **red*")
+    await page.keyboard.type("!")
+    await expect.poll(() => rows(page)).toEqual([["one \\*\\*red\\*\\!", "two"]])
+  })
+
+  test("a shortcut corrected next to punctuation preserves the earlier emphasis", async ({ page }) => {
+    await show(page, `Top\n\n${TABLE.replace("one", "**what!**")}\n\nEnd\n`)
+    await inCell(page, 0)
+    await page.evaluate(() => { window.transactionGate = { enabled: true, everything: true, held: [] } })
+    await page.keyboard.type("~~x~~")
+    await pause(page)
+    await press(page, "Backspace", 5)
+    await page.keyboard.type("b")
+    await releaseTransactions(page)
+    await expect.poll(() => rows(page)).toEqual([["**what!**&#98;", "two"]])
+    await expect(cells(page).first().locator("strong")).toHaveText("what!")
+  })
+
+  test("a prefix corrected during a table shortcut keeps the bold word and caret", async ({ page }) => {
+    await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
+    await inCell(page, 0)
+    await page.evaluate(() => { window.transactionGate = { enabled: true, everything: true, held: [] } })
+    await page.keyboard.type(" **red**")
+    await pause(page)
+    await cells(page).first().locator("[contenteditable]").first().evaluate(el => {
+      window.getSelection()?.collapse(el.firstChild!, 0)
+    })
+    await page.keyboard.type("My ")
+    await releaseTransactions(page)
+    await expect.poll(() => rows(page)).toEqual([["My one **red**", "two"]])
+    await expect(cells(page).first().locator("strong")).toHaveText("red")
+    await page.keyboard.type("new ")
+    await expect.poll(() => rows(page)).toEqual([["My new one **red**", "two"]])
+  })
+
+  test("a pipe in inline code inside a component leaves the second cell in place", async ({ page }) => {
+    await show(page, `<Card>\n\n${TABLE}\n\n</Card>\n`)
+    await inCell(page, 0)
+    await page.keyboard.type(" `x|y`")
+    await inCell(page, 1)
+    await expect.poll(() => source(page)).toContain("one `x\\|y` | two")
+    await expect(cells(page)).toHaveText(["one x|y", "two"])
+  })
+
+  for (const edit of ["restore the final star", "insert before bold", "change both cells", "type a variable"]) {
+    test(`correcting a pending cell shortcut: ${edit}`, async ({ page }) => {
+      await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
+      await inCell(page, 0)
+      await page.evaluate(() => { window.transactionGate = { enabled: true, everything: true, held: [] } })
+      await page.keyboard.type(" **red**")
+      await pause(page)
+      const first = cells(page).first()
+      if (edit === "restore the final star") {
+        await page.keyboard.press("Backspace")
+        await releaseTransactions(page)
+        await expect(first).toHaveText("one **red*")
+        await page.keyboard.type("*")
+        await pause(page)
+        await page.keyboard.type(" later")
+        await page.keyboard.press("Enter")
+        await expect.poll(() => rows(page)).toEqual([["one **red** later", "two"]])
+        return
+      }
+      await first.locator("[contenteditable]").first().evaluate((el, offset) => {
+        window.getSelection()?.collapse(el.firstChild!, offset)
+      }, edit === "insert before bold" ? 4 : 0)
+      await page.keyboard.type(edit === "type a variable" ? "test_value " : "new ")
+      if (edit === "change both cells") {
+        await inCell(page, 1)
+        await page.keyboard.type(" later")
+        await page.keyboard.press("Enter")
+      }
+      await releaseTransactions(page)
+      if (edit === "change both cells") {
+        await expect.poll(() => rows(page)).toEqual([["new one **red**", "two later"]])
+      } else if (edit === "insert before bold") {
+        await expect.poll(() => rows(page)).toEqual([["one new **red**", "two"]])
+        await page.keyboard.type("again ")
+        await expect.poll(() => rows(page)).toEqual([["one new again **red**", "two"]])
+      } else {
+        await expect(first).toHaveText("test_value one red")
+        await expect(first.locator("strong")).toHaveText("red")
+      }
+    })
+  }
 
   test("Escape in a table's cell keeps what was typed and selects the table", async ({ page }) => {
     await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
@@ -260,6 +475,106 @@ test.describe("in a note", () => {
     await expect.poll(() => source(page)).toBe(note.replace("= 1", "= 10;"))
   })
 
+  test("Home and End work on a line that starts with a picture or a value, and what is typed goes there", async ({ page }) => {
+    for (const object of ["{1 + 1}", "![a](a.png)"])
+      for (const [keys, line] of [
+        [["Home"], `X${object} words after`],
+        [["Home", "ArrowRight"], `${object}X words after`],
+        [["Shift+Home"], "Xords after"],
+        // A browser takes the line to end beside a picture, on either side of it.
+        [["Home", "Shift+End"], "X"],
+        [["Home", "End"], `${object} words afterX`],
+      ] as const) {
+        await load(page, `Top\n\n${object} words after\n\nEnd\n`, "mdx", "End")
+        const words = frameOf(page).locator("p").filter({ hasText: "words after" })
+        // The object has text of its own, some of it hidden. The words are the last.
+        const at = await pointIn(page, words, (await words.evaluate((node) => node.textContent!.length)) - "ords after".length)
+        await page.mouse.click(at.x, at.y)
+        for (const key of keys) await press(page, key)
+        await page.keyboard.type("X")
+        await expect.poll(() => source(page), { message: `${object} ${keys.join(" ")}` }).toBe(`Top\n\n${line}\n\nEnd\n`)
+      }
+  })
+
+  test("Home and End go past every picture and value on the line, and no further than the line on screen", async ({ page }) => {
+    const image = "![a](a.png)"
+    for (const [line, keys, result] of [
+      [`Words ${image}`, ["End"], `Words ${image}X`],
+      [`Words ${image}`, ["End", "Shift+Home"], "X"],
+      [`Words {1 + 1}${image} more`, ["Home", "End"], `Words {1 + 1}${image} moreX`],
+      [`Words {1 + 1}${image} more`, ["End", "Home"], `XWords {1 + 1}${image} more`],
+      [`Words {1 + 1}${image} more`, ["Home", "Shift+End"], "X"],
+    ] as const) {
+      await load(page, `Top\n\n${line}\n\nEnd\n`, "mdx", "End")
+      await clickAt(page, "Words", 2)
+      for (const key of keys) await press(page, key)
+      await page.keyboard.type("X")
+      await expect.poll(() => source(page), { message: `${line}: ${keys.join(" ")}` }).toBe(`Top\n\n${result}\n\nEnd\n`)
+    }
+    // Words that fill three lines or more, with a picture first on one of them.
+    const words = "Some plain words to fill a line with. ".repeat(4)
+    await load(page, `Top\n\n${words}${image} ${words}\n\nEnd\n`, "mdx", "End")
+    await clickAt(page, "Some plain", 2)
+    await press(page, "End")
+    await page.keyboard.type("X")
+    await expect.poll(async () => (await source(page)).indexOf("X")).toBeGreaterThan(20)
+    expect((await source(page)).indexOf("X")).toBeLessThan(`Top\n\n${words}`.length)
+  })
+
+  for (const [name, object] of [["value", "{1 + 1}"], ["picture", "![a](a.png)"]] as const)
+    for (const [kind, lineBreak] of [["a line break", "\\\n"], ["a line of the source", "\n"]] as const)
+      test(`Home and End stay on the line that a ${name} starts or ends, beside ${kind}`, async ({ page }) => {
+        const under = `first${lineBreak}${object} some words`, over = `first ${object}${lineBreak}some words`
+        for (const [line, keys, result] of [
+          [under, ["Home"], `first${lineBreak}X${object} some words`],
+          [under, ["Home", "Home"], `first${lineBreak}X${object} some words`],
+          [under, ["Shift+Home"], `first${lineBreak}Xme words`],
+          [under, ["Home", "Shift+End"], `first${lineBreak}X`],
+          [under, ["End", "Shift+Home"], `first${lineBreak}X`],
+          [under, ["Home", "End"], `${under}X`],
+          [over, ["End"], `first ${object}X${lineBreak}some words`],
+          [over, ["End", "End"], `first ${object}X${lineBreak}some words`],
+          [over, ["Home", "Shift+End"], `X${lineBreak}some words`],
+          [over, ["End", "Shift+Home"], `X${lineBreak}some words`],
+        ] as const) {
+          await load(page, `Top\n\n${line}\n\nEnd\n`, "mdx", "End")
+          if (line === under) {
+            // The object has text of its own, some of it hidden: the words are the last.
+            const words = blocks(page).nth(1)
+            const at = await pointIn(page, words, (await words.evaluate((node) => node.textContent!.length)) - "me words".length)
+            await page.mouse.click(at.x, at.y)
+          } else await clickAt(page, "first", 2)
+          for (const key of keys) await press(page, key)
+          await page.keyboard.type("X")
+          await expect.poll(() => source(page), { message: `${JSON.stringify(line)}: ${keys.join(" ")}` }).toBe(`Top\n\n${result}\n\nEnd\n`)
+        }
+      })
+
+  test("Home and End stay on a row that starts with a picture where the line is full, and typing over a row adds no line break", async ({ page }) => {
+    const [first, second] = ["one two ![a](a.png) three four ", "![b](b.png) five six"]
+    for (const [word, keys, result] of [
+      ["five", ["Home"], `${first}X${second}`],
+      ["five", ["Home", "Home"], `${first}X${second}`],
+      ["five", ["Home", "Shift+End"], `${first}X`],
+      ["five", ["End", "Shift+Home"], `${first}X`],
+      ["five", ["Home", "End"], `${first}${second}X`],
+      ["three", ["End"], `${first}X${second}`],
+      ["three", ["End", "End"], `${first}X${second}`],
+      ["three", ["End", "Home"], `X${first}${second}`],
+      ["three", ["End", "Shift+Home"], `X${second}`],
+      ["three", ["Home", "Shift+End"], `X${second}`],
+    ] as const) {
+      await load(page, `Top\n\n${first}${second}\n\nEnd\n`, "mdx", "End")
+      const words = blocks(page).nth(1), text = await words.evaluate((node) => node.textContent!)
+      const [before, at] = [await pointIn(page, words, text.indexOf("three") + 2), await pointIn(page, words, text.indexOf(word) + 2)]
+      if (word === "five") expect(at.y).toBeGreaterThan(before.y + 10)
+      await page.mouse.click(at.x, at.y)
+      for (const key of keys) await press(page, key)
+      await page.keyboard.type("X")
+      await expect.poll(() => source(page), { message: `${word}: ${keys.join(" ")}` }).toBe(`Top\n\n${result}\n\nEnd\n`)
+    }
+  })
+
   test("Select all in shown code takes all of it, and the next key deletes or replaces that", async ({ page }) => {
     const code = "let alpha = 1\nlet beta = 2"
     const note = `Top\n\n\`\`\`js\n${code}\n\`\`\`\n\nEnd\n`
@@ -324,6 +639,28 @@ test.describe("in a note", () => {
       // The caret is where it was, on a line of its own.
       await page.keyboard.type("New.")
       await expect.poll(() => source(page)).toBe("Top\n\nNew.\n\nWords.\n")
+    })
+  }
+
+  for (const [name, object] of [["picture", "![p](a.png)"], ["value", "{1 + 1}"]] as const) {
+    test(`Backspace after a ${name} in a line, or Delete before it, selects it, and again deletes it`, async ({ page }) => {
+      for (const [key, note] of [["Backspace", `Top\n\n${object}after it\n`], ["Delete", `Top\n\nWords${object}\n`]] as const) {
+        await load(page, note, "mdx", "Top")
+        // Beside the object, whose own text, some of it hidden, comes first in the line.
+        const line = blocks(page).nth(1)
+        const at = key === "Delete" ? await pointIn(page, line, "Word".length) : await pointIn(page, line, (await line.evaluate((node) => node.textContent!.length)) - "fter it".length)
+        await page.mouse.click(at.x, at.y)
+        await press(page, key === "Backspace" ? "ArrowLeft" : "ArrowRight")
+        await expect(frameOf(page).locator("p .ProseMirror-selectednode")).toHaveCount(0)
+        await press(page, key)
+        await expect(frameOf(page).locator("p .ProseMirror-selectednode")).toHaveCount(1)
+        expect(await source(page)).toBe(note)
+        await press(page, key)
+        await expect.poll(() => source(page)).toBe(note.replace(object, ""))
+        await expect(refused(page)).toHaveCount(0)
+        await page.keyboard.type("X")
+        await expect.poll(() => source(page)).toBe(note.replace(object, "X"))
+      }
     })
   }
 
@@ -465,7 +802,7 @@ test.describe("in a note", () => {
   test("a code block in a list or a quote is deleted when selected, with a line to write on in its place", async ({ page }) => {
     for (const [note, below, left, typed] of [
       ["- one\n\n  ```js\n  a\n  ```\n\n  more\n- two\n", "more", "- one\n\n  more\n- two\n", "- one\n\n  New\n\n  more\n- two\n"],
-      ["> before\n>\n> ```js\n> a\n> ```\n>\n> after\n", "after", "> before\n> \n> after\n", "> before\n> \n> New\n> \n> after\n"],
+      ["> before\n>\n> ```js\n> a\n> ```\n>\n> after\n", "after", "> before\n>\n> after\n", "> before\n>\n> New\n>\n> after\n"],
     ]) {
       await show(page, note)
       await clickAt(page, below, 1)
@@ -568,6 +905,8 @@ test.describe("in a note", () => {
 
 test.describe("in the app", () => {
   test.describe.configure({ timeout: 90_000 })
+  // In WebKit, requests pass the fake server by once a service worker has the page.
+  test.use({ serviceWorkers: "block" })
 
   async function open(page: Page, note: string) {
     const fake = await fakeSupabase(page), id = crypto.randomUUID()
@@ -598,7 +937,7 @@ test.describe("in the app", () => {
     ["under a table that ends the note", `Top\n\n${TABLE}\n`, "under", `Top changed\n\n${TABLE}\n`, `Top changed\n\n${TABLE}\n\nMine\n`],
     ["under a drawing, with text added at the end", `Top\n\n${DRAWING}\n`, "under", `Top changed\n\n${DRAWING}\n\nAdded.\n`, `Top changed\n\n${DRAWING}\n\nMine\n\nAdded.\n`],
     ["between two tables", `Top\n\n${TABLE}\n\n***\n\n${TABLE}\n\nEnd\n`, "after 1", `Top changed\n\n${TABLE}\n\n***\n\n${TABLE}\n\nEnd\n`, `Top changed\n\n${TABLE}\n\nMine\n\n***\n\n${TABLE}\n\nEnd\n`],
-    ["at the end of a quote", "Top\n\n> said\n\nEnd\n", "quote", "Top changed\n\n> said\n\nEnd\n", "Top changed\n\n> said\n> \n> Mine\n\nEnd\n"],
+    ["at the end of a quote", "Top\n\n> said\n\nEnd\n", "quote", "Top changed\n\n> said\n\nEnd\n", "Top changed\n\n> said\n>\n> Mine\n\nEnd\n"],
   ] as const) {
     test(`a line open ${name} stays open when a save arrives from elsewhere, and what is typed goes on it`, line === "under" ? { tag: "@mobile-parity" } : {}, async ({ page }) => {
       const { elsewhere, saved } = await open(page, note)

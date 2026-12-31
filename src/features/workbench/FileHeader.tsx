@@ -1,6 +1,6 @@
-import { useRef, type ReactNode } from "react";
-import { useNativeFileHeader } from "./nativeChrome";
-import { MoreHorizontal, Save } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+import { LIVE_ACTION, nativeChrome, useNativeFileHeader } from "./nativeChrome";
+import { Code, Eye, MoreHorizontal, Save } from "lucide-react";
 import {
   ActionMenu,
   PhoneHeader,
@@ -18,9 +18,12 @@ import {
 } from "@/features/design-system";
 import { CommentsToggle } from "@/features/comments";
 import { AssistantToggle } from "@/features/assistant";
-import { TablineActions, useDesktopFrame, useFileActions } from "./tabline";
+import { TablineActions, useCompactShare, useDesktopFrame, useFileActions } from "./tabline";
 import { useFileStatus } from "./fileStatus";
 import { useFileHistory } from "../file-history/context";
+import { useModule } from "@/lib/moduleLoader";
+import { liveUi } from "./liveUi";
+import type { LiveHeaderNote, LiveOpen } from "@/features/collaboration/ui/header";
 
 export type FileHeaderView = {
   value: EditorView;
@@ -53,6 +56,7 @@ export function FileHeader({
   save,
   actions,
   status: ownStatus,
+  live = null,
   fillsScreen = false,
 }: {
   path: string;
@@ -65,57 +69,94 @@ export function FileHeader({
   actions: readonly MenuEntry[];
   /** What only the open editor knows, such as a save that failed; otherwise the project's own record is shown. */
   status?: string;
+  /** A live note: its header also shows who is here, what changed and how the text is saved. */
+  live?: LiveHeaderNote | null;
   /** Whether the file runs under the phone's controls, leaving no room for its name. */
   fillsScreen?: boolean;
 }) {
   const { storedStatus } = useFileStatus(path);
   const showHistory = useFileHistory();
-  const fileActions = showHistory ? [...actions, { label: "Version history", onSelect: () => showHistory(path) }] : actions;
+  const LiveUi = useModule(liveUi, live !== null).module;
+  const [liveOpen, setLiveOpen] = useState<LiveOpen>(null);
+  const liveProps = live && { note: live, saves: save !== null, open: liveOpen, setOpen: setLiveOpen };
+  const fileActions: MenuEntry[] = [
+    ...actions,
+    ...(showHistory ? [{ label: "Version history", onSelect: () => showHistory(path) }] : []),
+    // The phone app draws this header itself, and has no place in it for the state.
+    ...(live && LiveUi && nativeChrome() ? [{ id: LIVE_ACTION, label: "Saving and updates", onSelect: () => setLiveOpen(live.live.shown ? "menu" : "changes") }] : []),
+  ];
   useFileActions(path, fileActions);
   const comments = useRef<HTMLDivElement>(null);
   const native = useNativeFileHeader({ path, active, view, save, actions: fileActions,
     comments: () => comments.current?.querySelector<HTMLButtonElement>("[data-comments-toggle]")?.click() });
+  const [openRows, setOpenRows] = useState<readonly MenuEntry[] | null>(null);
   const desktop = useDesktopFrame();
-  if (native) return <div hidden ref={comments}><CommentsToggle size="touch" /></div>;
+  const share = useCompactShare();
+  if (native) return (
+    <>
+      <div hidden ref={comments}><CommentsToggle size="touch" /></div>
+      {active && LiveUi && liveProps && <LiveUi.NativeControls {...liveProps} />}
+    </>
+  );
   if (desktop)
     return (
       <TablineActions active={active}>
+        {LiveUi && liveProps && <LiveUi.LineControls {...liveProps} />}
         {view && (
           <span className="contents" onPointerEnter={view.preload} onFocus={view.preload}>
             <ViewSwitch aria-label={view.label} views={view.views} names={view.names} value={view.value} onValueChange={view.onChange} />
           </span>
         )}
-        {save && <SaveButton disabled={save.disabled} onClick={save.onSave} />}
+        {/* It goes once everything is saved, so the keyboard stays where the person is writing. */}
+        {save && <SaveButton disabled={save.disabled} onMouseDown={(event) => event.preventDefault()} onClick={save.onSave} className={LiveUi ? "@max-[740px]/header:[&>span]:hidden" : undefined} />}
       </TablineActions>
     );
   if (!navigation) return null;
   const apple = isApplePlatform();
+  const status = ownStatus ?? (storedStatus === "Conflict" ? storedStatus : save ? "Unsaved" : storedStatus);
   const choice: MenuChoice | undefined = view && {
     label: "View",
     value: view.value,
     options: EDITOR_VIEWS.filter((entry) => view.views.includes(entry.value)).map((entry) => ({
       value: entry.value,
       label: viewLabel(entry.value, view.names),
+      icon: entry.value === "source" ? <Code aria-hidden /> : <Eye aria-hidden />,
       keyShortcuts: viewShortcut(entry.digit, apple).aria,
     })),
     onValueChange: (next) => view.onChange(next as EditorView),
   };
+  // When the note becomes live some actions disappear and others arrive.
+  // Keep each row under the same finger until the menu closes. Always use
+  // current permissions and handlers, disabling any action that went away.
+  const hostedNote = showHistory && view?.names === "note";
+  const phoneActions = [...fileActions, ...(share ? [{ label: "Share file", onSelect: share }] : []), { label: "Full screen", onSelect: () => window.dispatchEvent(new Event("elaborating:toggle-focus:v1")) }];
+  const same = (row: MenuEntry) => (entry: MenuEntry) => (entry.id ?? entry.label) === (row.id ?? row.label);
+  const rows = openRows ? [
+    ...openRows.map((row) => phoneActions.find(same(row)) ?? { ...row, disabled: true, onSelect: () => {} }),
+    ...phoneActions.filter((entry) => !openRows.some(same(entry))),
+  ] : phoneActions;
   return (
     <PhoneHeader
       back={navigation}
-      title={!fillsScreen && (
-        <div className="min-w-0 flex-1 text-center">
+      title={LiveUi && liveProps?.note.live.shown ? <LiveUi.PhoneTitle {...liveProps} /> : !fillsScreen && (
+        // Reserve the live title's height before its controls arrive.
+        <div className={hostedNote ? "flex min-h-11 min-w-0 flex-1 flex-col justify-center text-center" : "min-w-0 flex-1 text-center"}>
           <p className="truncate text-xs leading-tight font-medium" title={path}>{path.split("/").at(-1)}</p>
-          <p role="status" className="truncate text-[11px] leading-tight text-muted-foreground">{ownStatus ?? (save ? "Unsaved" : storedStatus)}</p>
+          <p role="status" className="truncate text-[11px] leading-tight text-muted-foreground">{status}</p>
         </div>
       )}
     >
+      {LiveUi && liveProps && <LiveUi.PhoneControls {...liveProps} />}
       <CommentsToggle size="touch" />
       {import.meta.env.VITE_CHATGPT_PLAN && <AssistantToggle size="touch" />}
       <ActionMenu
-        entries={[...fileActions, { label: "Full screen", onSelect: () => window.dispatchEvent(new Event("elaborating:toggle-focus:v1")) }]}
+        onOpenChange={(open) => setOpenRows(open && hostedNote ? phoneActions : null)}
+        entries={rows}
         choice={choice}
-        contentProps={{ align: "end", "aria-label": "File actions" }}
+        status={fillsScreen ? status : undefined}
+        // The phone header stays above the scrolling note. Keep viewport
+        // resizing, but avoid a WebKit resize loop as menu items arrive.
+        contentProps={{ align: "end", "aria-label": "File actions", positionMethod: "fixed", disableAnchorTracking: true }}
         trigger={
           <RoundIconButton label="File actions">
             <MoreHorizontal />

@@ -1,4 +1,6 @@
 import { assert, assertEquals, assertFalse, assertMatch, assertStringIncludes } from 'jsr:@std/assert@1.0.19'
+import { PhotonImage } from 'npm:@cf-wasm/photon@0.4.0/node'
+import LZString from 'npm:lz-string@1.5.0'
 import { Client } from 'npm:@modelcontextprotocol/client@2.0.0'
 import { type CallToolResult, InMemoryTransport, McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.108.2'
@@ -613,6 +615,28 @@ Deno.test('a note\'s Drawing and Diagram tags become embeds; other MDX stays tex
   assertFalse(html.includes('<Drawing'), html)
 })
 
+Deno.test('embed lines end before following Markdown even without a blank separator', () => {
+  for (const newline of ['\n', '\r\n']) {
+    const { html, embeds } = renderNote([
+      '<Diagram src="a.d2" />', '<Drawing src="b.excalidraw" />',
+      '## Next', 'Read **this**.', '', '```md', '<Diagram src="example.d2" />', '```',
+    ].join(newline))
+    assertEquals(embeds.map(ref => ref.path), ['a.d2', 'b.excalidraw'])
+    assertStringIncludes(html, '<h2>Next</h2>')
+    assertStringIncludes(html, '<strong>this</strong>')
+    assertStringIncludes(html, 'example.d2')
+  }
+})
+
+Deno.test('a fence or footnote after a diagram is parsed with the whole note', () => {
+  const tag = '<Diagram src="real.d2" />\n'
+  const example = renderNote(tag + '~~~md\nExample\n\n<Diagram src="example.d2" />\n~~~\nText')
+  assertEquals(example.embeds.map(ref => ref.path), ['real.d2'])
+  assertStringIncludes(example.html, '<p>Text</p>')
+  assertStringIncludes(renderNote(tag + '[^a]: Some footnote\n\nRead [^a]').html, 'Some footnote')
+  assertStringIncludes(renderNote(tag + 'export the table.\nThen send it.').html, 'Then send it.')
+})
+
 Deno.test('a Callout written as one block becomes a callout around its Markdown; other forms stay text', () => {
   const { html, embeds } = renderNote(
     [
@@ -803,6 +827,51 @@ Deno.test('show_file marks a diagram drawn before its source changed, still draw
     const sent = (result._meta as Record<string, unknown>)[D2_META_KEY]
     assertEquals(sent, status === 'stale' ? { 'flows/signup.d2': { source: 'a -> b', canvas: SCENE, layout } } : undefined)
   }
+})
+
+Deno.test('a blank or oversized old canvas does not hide newly written diagram source', async () => {
+  for (const canvas of ['{"elements":[]}', ' '.repeat(5_000_001)]) {
+    const { result } = await showFile('plan.d2', [
+      file('plan.d2', 'a -> b'),
+      file('plan.excalidraw', canvas),
+      file('plan.d2.json', JSON.stringify({ version: 1, sourceHash: sourceHash('') })),
+    ])
+    assertEquals((result.structuredContent as { embeds: { status: string }[] }).embeds[0].status, 'stale')
+    const sent = (result._meta as Record<string, Record<string, { source: string }>>)[D2_META_KEY]
+    assertEquals(sent['plan.d2'].source, 'a -> b')
+    assert(JSON.stringify(result._meta).length <= MAX_META_CHARS)
+  }
+})
+
+Deno.test('the previous picture and both files for a new layout fit together without losing hand edits', async () => {
+  const canvas = sceneOf(12)
+  const layout = JSON.stringify({ sourceHash: sourceHash('old'), baseline: canvas.repeat(Math.ceil(MAX_META_CHARS / canvas.length)), offsets: { a: [10, 15] } })
+  const { result } = await showFile('plan.d2', [
+    file('plan.d2', 'a -> b'), file('plan.excalidraw', canvas), file('plan.d2.json', layout),
+  ])
+  assert(layout.length + canvas.length > MAX_META_CHARS)
+  const meta = result._meta as Record<string, Record<string, { canvas: string; layout: string; compressed: boolean }>>
+  assert(meta[SVG_META_KEY]['plan.d2'])
+  const sent = meta[D2_META_KEY]?.['plan.d2']
+  assert(sent?.compressed)
+  assertEquals(LZString.decompressFromBase64(sent.canvas), canvas)
+  assertEquals(LZString.decompressFromBase64(sent.layout), layout)
+  assert(JSON.stringify(meta).length <= MAX_META_CHARS)
+})
+
+Deno.test('a layout refresh receives the same verified picture shown in the old diagram', async () => {
+  const pixel = new PhotonImage(new Uint8Array([255, 0, 0, 255]), 1, 1)
+  const dataURL = 'data:image/png;base64,' + btoa(String.fromCharCode(...pixel.get_bytes()))
+  pixel.free()
+  const canvas = JSON.stringify({ elements: [{ type: 'image', fileId: 'icon', width: 20, height: 20 }], files: { icon: { dataURL } } })
+  const { result } = await showFile('plan.d2', [
+    file('plan.d2', 'a -> b'), file('plan.excalidraw', canvas),
+    file('plan.d2.json', JSON.stringify({ sourceHash: sourceHash('a') })),
+  ])
+  const meta = result._meta as Record<string, Record<string, { images: { icon: { dataURL: string } } }>>
+  const icon = meta[D2_META_KEY]['plan.d2'].images?.icon
+  assert(icon)
+  assertStringIncludes(String(meta[SVG_META_KEY]['plan.d2']), icon.dataURL)
 })
 
 Deno.test('what the view draws a diagram from goes in what is left of the budget once the SVG is in', async () => {
@@ -1173,4 +1242,17 @@ Deno.test('preview_component shows a draft that is not saved, and refuses other 
   const notes = await previewComponent({ path: 'notes/plan.md', source: '# Plan' }, [])
   assert(notes.result.isError)
   assertEquals(notes.queries.length, 0)
+})
+
+Deno.test("show_file preserves a custom drawing canvas and leaves the default to the card", async () => {
+  const path = 'night.excalidraw'
+  const show = async (viewBackgroundColor: string) => {
+    const content = JSON.stringify({ ...JSON.parse(SCENE), appState: { viewBackgroundColor } })
+    const { result } = await showFile(path, [file(path, content)])
+    return (result._meta as Record<string, Record<string, string>>)[SVG_META_KEY][path]
+  }
+  assertStringIncludes(await show('#102030'), 'class="canvas"')
+  assertStringIncludes(await show('#102030'), 'fill="#102030"')
+  assert(!(await show('#FFF')).includes('class="canvas"'))
+  assert(!(await show('invalid" color')).includes('class="canvas"'))
 })

@@ -150,7 +150,7 @@ test("a heading takes the level typed in front of its words", async () => {
     ["### #Plan *now* ###\n", "# Plan *now*\n"],
     ["##Plan\n===\n\nWords.\n", "## Plan\n\nWords.\n"],
     ["###Plan\n---\n", "### Plan\n"],
-    ["> # ###Plan\n>\n> said\n", "> ### Plan\n> \n> said\n"],
+    ["> # ###Plan\n>\n> said\n", "> ### Plan\n>\n> said\n"],
     ["- one\n  # ##Plan\n- two\n", "- one\n  ## Plan\n- two\n"],
   ]) {
     const projection = await projectFluidSource(text, "mdx");
@@ -191,6 +191,27 @@ test("a line waits for text where Markdown has no empty paragraph", async () => 
   // A new item and a new last line are empty in Markdown too.
   expect(await waits("Words.\n", enter, 7)).toBe(false);
   expect(await waits("Words.\n\n\n\nMore.\n", (state) => run(state, baseKeymap.Enter), 9)).toBe(true);
+});
+
+test("a space typed over the only word of a line goes where Markdown has no empty line, and the line waits for text", async () => {
+  /** Whether the line waits for text once `put` is typed over "Alpha"; null when it goes to the note as it is. */
+  const over = async (text: string, put = " ") => {
+    const { doc } = await projectFluidSource(text, "mdx");
+    let at = -1;
+    doc.descendants((node, pos) => { if (node.text === "Alpha") at = pos; });
+    const tr = caret(doc, at).tr.insertText(put, at, at + 5);
+    const spaces = loneSpaces(tr.before, tr.doc);
+    if (spaces) tr.delete(spaces.from, spaces.to);
+    return spaces && awaitsText(tr);
+  };
+  for (const text of ["> Alpha\n>\n> more\n", "> more\n>\n> Alpha\n", "- top\n\n  Alpha\n- other\n", "- Alpha\n\n  more\n", `- ${BLOCKS.drawing}\n\n  Alpha\n`]) {
+    expect(await over(text), text).toBe(true);
+    expect(await over(text, "  "), text).toBe(true);
+    expect(await over(text, " P"), text).toBeNull();
+  }
+  // Markdown has these empty, and formatted spaces.
+  for (const text of ["Alpha\n", "## Alpha\n", "> Alpha\n", "- Alpha\n- other\n", "- top\n  - Alpha\n", "> **Alpha**\n>\n> more\n", "> `Alpha`\n>\n> more\n"])
+    expect(await over(text), text).toBeNull();
 });
 
 test("only empty lines count as nothing added", async () => {
@@ -342,7 +363,7 @@ describe("a selected drawing, table, component or picture is deleted", () => {
     for (const [note, left] of [
       ["> ```js\n> a\n> ```\n", "> \n"],
       ["> ![A](a.png)\n", "> \n"],
-      ["> before\n>\n> ```js\n> a\n> ```\n>\n> after\n", "> before\n> \n> after\n"],
+      ["> before\n>\n> ```js\n> a\n> ```\n>\n> after\n", "> before\n>\n> after\n"],
       ["> - one\n>\n>   ```js\n>   a\n>   ```\n> - two\n", "> - one\n> - two\n"],
       ["- one\n\n  ```js\n  a\n  ```\n\n  more\n- two\n", "- one\n\n  more\n- two\n"],
       ["1. one\n\n   ![A](a.png)\n\n   more\n2. two\n", "1. one\n\n   more\n2. two\n"],

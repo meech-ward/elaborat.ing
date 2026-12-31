@@ -21,8 +21,15 @@ if (embeddedDocument && appParent) for (let depth = 1; depth < config.ancestor; 
 
 let port: MessagePort | null = null;
 
+/** What asks the app for a change to the note that neither the editor nor a field waits for. */
+const CHANGES: ReadonlySet<unknown> = new Set(['insert-block', 'insert-image', 'image-edit', 'block-edit', 'prose-enter']);
+let changeAsked = -Infinity;
+/** When the app was last asked for such a change. */
+export const changeAskedAt = () => changeAsked;
+
 /** Send the app a message. Nothing goes before the app has answered `ready`. */
 export function postToParent(message: unknown, transfer: Transferable[] = []): void {
+  if (CHANGES.has((message as { kind?: unknown } | null)?.kind)) changeAsked = performance.now();
   port?.postMessage(message, transfer);
 }
 

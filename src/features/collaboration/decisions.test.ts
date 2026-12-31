@@ -35,3 +35,10 @@ test("it stops asking after a while and says why", async () => {
   await expect(decideLive(live, "restore", 30, now)).rejects.toMatchObject({ code: "network" })
   expect(live.asked).toHaveLength(5)
 })
+test("asked for again later with its id, it is still the same request", async () => {
+  const id = crypto.randomUUID(),
+    live = service(...Array.from({ length: 5 }, () => new LiveRemoteError("network")), { status: "applied", sequence: 12, version: 41 })
+  await expect(decideLive(live, "restore", 30, now, id)).rejects.toMatchObject({ code: "network" })
+  expect(await decideLive(live, "restore", 30, now, id)).toMatchObject({ version: 41 })
+  expect(new Set(live.asked.map((body) => body.mutation_id))).toEqual(new Set([id]))
+})

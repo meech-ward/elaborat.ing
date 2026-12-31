@@ -283,6 +283,30 @@ test("a tall drawing opened from a note shows all of it, and Fit width fills the
   await expect.poll(inside).toBe(true)
 })
 
+test.describe("canvas save state", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+
+  test("File actions shows the canvas save state, including unsaved edits", async ({ page }) => {
+    await openFile(page, { "plan.excalidraw": drawing(1000, 800) }, "plan.excalidraw")
+    await expect.poll(() => wholeDrawingShows(page), { timeout: 30_000 }).toBe(true)
+    const actions = page.getByRole("button", { name: "File actions" })
+    const menu = page.getByRole("menu", { name: "File actions" })
+    await actions.click()
+    await expect(menu.getByRole("status")).toHaveText("Synced")
+    await page.keyboard.press("Escape")
+    await expect(menu).toBeHidden()
+    await page.mouse.click(195, 420)
+    await page.keyboard.press("2")
+    await page.mouse.move(130, 330)
+    await page.mouse.down()
+    await page.mouse.move(210, 430, { steps: 8 })
+    await page.mouse.up()
+    await expect(page.getByRole("button", { name: "Save, unsaved changes", exact: true })).toBeVisible()
+    await actions.click()
+    await expect(menu.getByRole("status")).toHaveText("Unsaved")
+  })
+})
+
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 
@@ -323,5 +347,82 @@ test.describe("on a phone", () => {
     await sheet.getByRole("button", { name: /close/i }).first().click()
     await expect(sheet).toBeHidden()
     await expect.poll(() => wholeDrawingShows(page)).toBe(true)
+  })
+})
+
+for (const touch of [true, false]) test.describe(touch ? "touch canvas" : "desktop canvas", () => {
+  test.use({ hasTouch: touch, viewport: { width: touch ? 390 : 1280, height: 844 } })
+
+  test("a generated diagram has navigation and layout controls without a freehand palette", { tag: touch ? "@mobile-parity" : [] }, async ({ page }) => {
+    await openFile(page, { "flow.d2": "a -> b\n" }, "flow.d2")
+    const controls = page.locator('[data-slot="canvas-controls"]')
+    const hand = controls.getByRole("button", { name: "Hand" })
+    await expect(hand).toBeVisible({ timeout: 30_000 })
+    if (touch) await expect(hand).toHaveAttribute("aria-pressed", "true")
+    await expect(controls.getByRole("button", { name: "Select" })).toBeVisible()
+    await expect(controls.getByRole("button", { name: /Rectangle|Draw$|Text$/ })).toHaveCount(0)
+    await controls.getByRole("button", { name: "More tools" }).click()
+    await expect(page.getByRole("menuitem", { name: "Undo" })).toBeVisible()
+    await expect(page.getByRole("menuitem", { name: /Ellipse|Diamond|Library|Eraser/ })).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await showView(page, "Code")
+    await expect(controls).toBeHidden()
+    await showView(page, "Canvas")
+    await expect(hand).toBeVisible()
+  })
+})
+
+test.describe("touch drawing", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+  test("the first drag pans and More tools can zoom without pinching", { tag: "@mobile-parity" }, async ({ page }) => {
+    await openFile(page, { "box.excalidraw": drawing(900, 2000) }, "box.excalidraw")
+    await expect.poll(() => wholeDrawingShows(page), { timeout: 30_000 }).toBe(true)
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    await expect(button("Hand")).toHaveAttribute("aria-pressed", "true")
+    const red = (await drawn(page, RED))!
+    const x = (red.left + red.right) / 2, y = (red.top + red.bottom) / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 32, y + 44, { steps: 8 })
+    await page.mouse.up()
+    await expect.poll(async () => (await drawn(page, RED))!.left).toBeGreaterThan(red.left + 20)
+    await expect(page.locator(".wb-native-view [aria-live]").first()).toContainText("Saved")
+    const action = async (name: string) => {
+      await button("More tools").click()
+      await page.getByRole("menuitem", { name, exact: true }).click()
+    }
+    await action("Fit drawing")
+    await expect.poll(() => wholeDrawingShows(page)).toBe(true)
+    await action("Zoom in")
+    await expect.poll(() => wholeDrawingShows(page)).toBe(false)
+    await action("Zoom out")
+    await expect.poll(() => wholeDrawingShows(page)).toBe(true)
+    await button("Rectangle").click()
+    await page.setViewportSize({ width: 844, height: 390 })
+    await expect(button("Rectangle")).toHaveAttribute("aria-pressed", "true")
+  })
+
+  test("the hand finishes at release when the last movement falls between frames", { tag: "@mobile-parity" }, async ({ page }) => {
+    await openFile(page, { "box.excalidraw": drawing(900, 2000) }, "box.excalidraw")
+    await expect.poll(() => wholeDrawingShows(page), { timeout: 30_000 }).toBe(true)
+    await expect(page.getByRole("button", { name: "Hand", exact: true })).toHaveAttribute("aria-pressed", "true")
+    const red = (await drawn(page, RED))!
+    // Start with a real pointer so the browser can grant pointer capture.
+    // Deliver the final move and release together, before another paint.
+    await page.locator(".excalidraw canvas.interactive").evaluate(canvas => {
+      window.addEventListener("pointerdown", down => {
+        const pointer = (type: string, dx: number) => canvas.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, cancelable: true, isPrimary: down.isPrimary, pointerType: down.pointerType, pointerId: down.pointerId,
+          button: 0, buttons: type === "pointerup" ? 0 : 1,
+          clientX: down.clientX + dx, clientY: down.clientY,
+        }))
+        pointer("pointermove", 4)
+        pointer("pointerup", 32)
+      }, { once: true })
+    })
+    await page.mouse.click((red.left + red.right) / 2, (red.top + red.bottom) / 2)
+    await expect.poll(async () => Math.abs((await drawn(page, RED))!.left - red.left - 32)).toBeLessThan(2)
+    await expect(page.locator(".wb-native-view [aria-live]").first()).toContainText("Saved")
   })
 })

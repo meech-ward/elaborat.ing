@@ -109,7 +109,7 @@ test("the license notices cover the Workbox code the service worker ships", () =
   expect([...modules].filter((name) => !notices.includes(`\n## ${name} - `))).toEqual([])
 })
 
-test("after a project has opened, loading it again with no network brings back the app, the project and an unsaved edit", async ({ page, context }) => {
+test("after a project has opened, loading it again with no network brings back the app, the project and an unsaved edit", { tag: "@private-draft" }, async ({ page, context }) => {
   const { fake } = await openProject(page, { "notes/a.md": "saved\n" }, "notes/a.md")
   await offlineReady(page)
   await editorText(page).click()
@@ -133,7 +133,7 @@ test("after a project has opened, loading it again with no network brings back t
   await expect(editorText(again)).toContainText("saveddraft")
 })
 
-test('an embedded document restores its draft and remains editable after a fresh offline load', async ({page,context}) => {
+test('an embedded document restores its draft and remains editable after a fresh offline load', { tag: "@private-draft" }, async ({page,context}) => {
   const parent = 'notes/parent.mdx', child = 'notes/details.md'
   const {fake,id} = await openProject(page, {
     [parent]:`# Parent\n\n<Document src="${child}" />\n`,

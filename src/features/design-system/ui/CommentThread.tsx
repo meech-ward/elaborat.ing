@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils"
 import { initialFor } from "./AccountRows"
 import { ActionMenu, type MenuEntry } from "./ActionMenu"
 import { AskAgentBadge, AskAgentSwitch } from "./AskAgent"
-import { CommentComposer } from "./CommentComposer"
+import { CommentComposer, type DraftPosition } from "./CommentComposer"
 import { DetachedBadge } from "./CommentMarker"
 import { absoluteTime, commentLength, relativeTime } from "./commentText"
 import {
@@ -400,6 +400,7 @@ export type CommentThreadProps = Omit<ComponentProps<"article">, "children"> & {
   onCancelReply?: () => void
   /** A reply begun earlier: its field opens with it, without taking the keyboard. */
   initialReply?: string
+  replyPosition?: DraftPosition
   onReplyChange?: (text: string) => void
   onEdit?: (commentId: string, body: string) => void | Promise<unknown>
   /** Delete a comment. Focus then moves to the thread's Reply, or to the thread. */
@@ -461,6 +462,7 @@ export function CommentThread({
   onReply,
   onCancelReply,
   initialReply = "",
+  replyPosition,
   onReplyChange,
   onEdit,
   onDelete,
@@ -522,7 +524,7 @@ export function CommentThread({
     replyFocus.current = true
     setReplying(false)
     setReply("")
-    onReplyChange?.("")
+    if (card.current) onReplyChange?.("")
   }
   useEffect(() => {
     if (replying || !replyFocus.current) return
@@ -655,6 +657,7 @@ export function CommentThread({
             placeholder="Reply"
             submitLabel="Reply"
             value={reply}
+            position={replyPosition}
             onValueChange={text => { setReply(text); onReplyChange?.(text) }}
             onSubmit={async (body) => {
               await onReply(body)
@@ -708,6 +711,7 @@ export function CommentThread({
  */
 export function CommentDraft({
   initialDraft = "",
+  draftPosition,
   onDraftChange,
   anchor,
   onSubmit,
@@ -719,6 +723,7 @@ export function CommentDraft({
   className,
 }: {
   initialDraft?: string
+  draftPosition?: DraftPosition
   onDraftChange?: (text: string) => void
   anchor: CommentAnchorView
   onSubmit: (body: string, options: { askAgent: boolean }) => void | Promise<unknown>
@@ -745,7 +750,8 @@ export function CommentDraft({
       <CommentAnchorLine anchor={anchor} size={size} />
       <CommentComposer
         label="New comment"
-        defaultValue={initialDraft}
+        initialDraft={initialDraft}
+        position={draftPosition}
         onValueChange={onDraftChange}
         onSubmit={(body) => onSubmit(body, { askAgent: offerAskAgent && askAgent })}
         onCancel={onCancel}

@@ -27,6 +27,8 @@ export type ComponentPopupHost = {
   loading: () => boolean;
   /** Put a component in place of the typed paragraph at `pos`. */
   insert: (pos: number, element: string, path?: string) => void;
+  /** Whether the document on screen is giving way to someone else's version of it: the row chosen stays chosen. */
+  keepsChoice?: () => boolean;
 };
 
 /** What the list offers for the text typed so far, or null when there is nothing to offer. */
@@ -158,7 +160,7 @@ export function componentPopup(host: ComponentPopupHost): Plugin {
     dom.setAttribute("aria-autocomplete", "list");
     if (choices.length) dom.setAttribute("aria-controls", list.id);
     else dom.removeAttribute("aria-controls");
-    activate(Math.max(active, 0), true);
+    activate(Math.max(active, 0), false);
     place();
   }
 
@@ -251,6 +253,9 @@ export function componentPopup(host: ComponentPopupHost): Plugin {
     popup.style.top = open.above ? "auto" : `${line.bottom + GAP}px`;
     popup.style.bottom = open.above ? `${innerHeight - line.top + GAP}px` : "auto";
     popup.style.left = `${Math.max(EDGE, Math.min(line.left, innerWidth - popup.offsetWidth - EDGE))}px`;
+    // Measuring at full height can reset the scroll position. Reveal the
+    // chosen row after applying the height available in this frame.
+    activate(open.active, true);
   }
 
   function choose(view: EditorView, index: number) {
@@ -294,7 +299,7 @@ export function componentPopup(host: ComponentPopupHost): Plugin {
     },
     view: (view) => {
       // A new document replaces this view: an open list stays while its line does.
-      read(view, open !== null);
+      read(view, open !== null, host.keepsChoice?.());
       return {
         update(view, before) {
           if (view.state.doc !== before.doc || !view.state.selection.eq(before.selection)) read(view, typingKey.getState(view.state) === true);

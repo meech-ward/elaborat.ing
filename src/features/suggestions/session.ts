@@ -29,7 +29,7 @@ type Persistence = {
   load: typeof loadReviewDraft;
   save: typeof saveReviewDraft;
 };
-type KeepRequest = { record: ReviewDraft | null; generation: number; mutationId: string };
+type KeepRequest = { record: ReviewDraft | null; generation: number; mutationId: string; onSaved?: () => void };
 
 /** A review buffer has no file-writing authority. Only explicit acceptance calls commit. */
 export class LocalReviewSession {
@@ -65,6 +65,7 @@ export class LocalReviewSession {
     readonly path: string,
     private format: DocumentFormat,
     private persistence: Persistence | SharedReviewPersistence = { load: loadReviewDraft, save: saveReviewDraft },
+    private readonly editingNote: () => boolean = () => false,
   ) {
     this.buffer = createDocumentStore("", format);
     this.ready = this.remote === null;
@@ -168,7 +169,7 @@ export class LocalReviewSession {
         if (!same) throw new Error("The shared review changed while you were editing. Export your review before reloading the shared version.");
         return;
       }
-      if (!same || !this.ready) await this.installShared(record, generation);
+      if ((!same || !this.ready) && !await this.installShared(record, generation)) return;
       this.ready = true;
       this.error = null;
     } catch (error) {
@@ -188,6 +189,9 @@ export class LocalReviewSession {
     const remote = this.remote;
     if (!remote) throw new Error("This note does not use shared reviews.");
     if (this.busy) throw new Error("Finish the current review decision before reloading.");
+    // Hold newer typing out of the save loop while discarding. If the
+    // replacement cannot be read, retry it after the original failed save.
+    const pending = this.requested;
     this.busy = true;
     this.publish();
     try {
@@ -196,11 +200,10 @@ export class LocalReviewSession {
       this.requested = null;
       while (this.keeping) await this.keeping;
       this.active();
-      this.failedRequest = null;
-      this.requested = null;
       await this.installShared(await remote.load());
       this.error = null;
     } catch (error) {
+      if (!this.disposed && pending?.generation === this.generation) this.requested = pending;
       this.fail(error);
       throw error;
     } finally {
@@ -210,11 +213,14 @@ export class LocalReviewSession {
     }
   }
 
-  private async installShared(record: SharedReviewRecord | null, expectedGeneration?: number): Promise<void> {
+  private async installShared(record: SharedReviewRecord | null, expectedGeneration?: number): Promise<boolean> {
     const review = record?.status === "open" ? record.payload : null;
     const baseRevision = review ? await contentToken(review.base) : null;
     if (expectedGeneration !== undefined && this.generation !== expectedGeneration)
       throw new Error("The shared review changed while you were editing. Export your review before reloading the shared version.");
+    // A newly arrived review must not replace an ordinary draft or a
+    // pending rendered edit. Recheck after both the read and the digest.
+    if (expectedGeneration !== undefined && review && !this.review && this.editingNote()) return false;
     this.sharedRecord = record?.status === "open" ? record : null;
     this.completedReview = record?.status === "closed" ? record : null;
     this.review = review;
@@ -228,6 +234,7 @@ export class LocalReviewSession {
     this.keepTimer = null;
     this.keptGeneration = ++this.generation;
     this.ready = true;
+    return true;
   }
 
   private resumeRefresh(): void {
@@ -250,7 +257,7 @@ export class LocalReviewSession {
   }
 
   /** The caller verifies edit permission, current saved bytes, identity and absence of a canonical draft. */
-  async importBundle(value: PortableReviewBundle, base: string, baseRevision: string): Promise<void> {
+  async importBundle(value: PortableReviewBundle, base: string, baseRevision: string, onSaved?: () => void): Promise<void> {
     this.active();
     if (!this.ready || this.loading) throw new Error("Load the shared review before importing suggestions.");
     if (this.review || this.busy) throw new Error(`Finish the existing ${this.remote ? "shared" : "local"} review before importing another.`);
@@ -273,7 +280,7 @@ export class LocalReviewSession {
     this.buffer.replaceDocument(proposedSource(review), this.format);
     this.busy = true;
     try {
-      this.queueKeep();
+      this.queueKeep(undefined, onSaved);
       await this.keep();
     } finally {
       // Failed imports remain exportable in memory, with the existing sidecar untouched.
@@ -414,11 +421,11 @@ export class LocalReviewSession {
     this.publish();
   }
 
-  private queueKeep(record?: ReviewDraft | null): void {
+  private queueKeep(record?: ReviewDraft | null, onSaved?: () => void): void {
     this.active();
     const next = record === undefined ? (this.review && this.baseRevision ? { ...this.review, baseRevision: this.baseRevision } : null) : record;
     this.desired = next;
-    this.requested = { record: next, generation: ++this.generation, mutationId: crypto.randomUUID() };
+    this.requested = { record: next, generation: ++this.generation, mutationId: crypto.randomUUID(), onSaved };
     if (this.remote && !this.keeping) {
       if (this.keepTimer) clearTimeout(this.keepTimer);
       this.keepTimer = setTimeout(() => { this.keepTimer = null; this.drain(); }, 250);
@@ -460,6 +467,9 @@ export class LocalReviewSession {
         this.token = saved?.token ?? null;
         this.keptGeneration = request.generation;
         this.error = null;
+        // Retry retains this exact request. A later, unrelated review must
+        // never consume the recovery copy for a failed import.
+        request.onSaved?.();
       }
     }).catch(error => {
       if (!this.remote) this.requested = null;

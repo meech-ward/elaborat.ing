@@ -123,6 +123,18 @@ select throws_ok($$select pg_temp.save_review(jsonb_build_array(pg_temp.item('a'
 select is(pg_temp.save_review(jsonb_build_array(pg_temp.item('a', 6, 'alpha', 'ALPHA'), pg_temp.item('e', 12, 'middle', 'Editor'), pg_temp.item('o', 19, 'omega', 'OMEGA'))) #> '{review,suggestion_authors}',
   jsonb_build_object('a', pg_temp.person('commenter'), 'e', pg_temp.person('editor'), 'm', pg_temp.person('commenter'), 'o', pg_temp.person('commenter')), 'Everyone stays the author of their own, with or without a place');
 
+-- The way ordinary notes accept is no way around that for an agent, whoever suggested: this very request is accepted from a person.
+create function pg_temp.decide(id text) returns jsonb language sql as $$
+  select public.decide_note_review(pg_temp.project(), pg_temp.review(), (pg_temp.stored()).version, gen_random_uuid(), 'accept', id) $$;
+select pg_temp.act('editor', agent => true);
+select throws_ok(format('select pg_temp.decide(%L)', id), '42501', 'Only a person can accept suggestions', 'An agent cannot accept ' || what || ' through the ordinary review')
+from (values ('a', 'someone else''s suggestion'), ('e', 'one of the person it works for'), (null, 'all of them')) v(id, what);
+select is((pg_temp.file()).version, 3::bigint, 'Nothing of it is in the note');
+select pg_temp.act('editor');
+savepoint by_a_person;
+select is(pg_temp.decide('a') #>> '{file,content}', 'Hello ALPHA middle omega', 'A person can');
+rollback to by_a_person;
+
 -- Accept. Nobody's typing in between is lost, and the version holds only the suggestion.
 reset role;
 select pg_temp.typed('owner', 'Hello, alpha middle omega');

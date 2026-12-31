@@ -44,3 +44,10 @@
 @media (max-width: 640px) {
   .local-suggestions-header { align-items: flex-start; flex-direction: column; }
 }
+.local-suggestion[aria-current] { border-color: var(--accent); }
+.live-suggestions h2:focus { outline: none; }
+.live-suggestions h3 { margin: 12px 0 0; font-size: 12px; font-weight: 600; }
+.live-suggestion-around { overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+  .live-suggestions button { min-height: 44px; }
+}

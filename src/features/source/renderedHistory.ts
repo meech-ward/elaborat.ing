@@ -9,6 +9,10 @@ export type RenderedPatchOptions = {
   after?: SourceSelection;
   /** The rendered view does not show the edit yet: code typed in a block's editor shows once it is projected. */
   unshown?: boolean;
+  /** All of the text of a field: a table's cell, code, a component's text or a property. It belongs in that field and nowhere else. */
+  field?: boolean;
+  /** In live text: typed in a field and taken back there. Nothing changes, and Redo brings it back after the steps undone next. */
+  taken?: boolean;
 };
 export type SourceHistoryResult = { text: string; selection: SourceSelection };
 /**

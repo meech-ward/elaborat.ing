@@ -99,7 +99,7 @@ async function exportedReview(page: Page): Promise<PortableReviewBundle> {
   return JSON.parse(readFileSync((await download.path())!, "utf8")) as PortableReviewBundle
 }
 
-test("a fresh browser loads all pending changes and original records from the project without an import", async ({ page, browser }) => {
+test("a fresh browser loads all pending changes and original records from the project without an import", { tag: "@ordinary-editor" }, async ({ page, browser }) => {
   const value = bundle()
   const { fake, projectId, url } = await seed(page, value)
   await open(page, url, 30)
@@ -120,7 +120,7 @@ test("a fresh browser loads all pending changes and original records from the pr
   expect(fake.server.calls.filter(call => call.method === "saveFiles")).toHaveLength(1)
 })
 
-test("suggestions that lost their place in a live note are shown and can be rejected, so the review can be finished", async ({ page }) => {
+test("suggestions that lost their place in a live note are shown and can be rejected, so the review can be finished", { tag: "@ordinary-editor" }, async ({ page }) => {
   const value = bundle(3)
   const { fake, projectId, reviewId, url } = await seed(page, value)
   // As a review that followed a live note: two of its suggestions had their text changed.
@@ -151,7 +151,7 @@ test("suggestions that lost their place in a live note are shown and can be reje
   expect(fake.server.content(projectId, PATH)).toBe(accepted)
 })
 
-test("partial acceptance and rejection persist atomically, and finishing retains original comments in the database", async ({ page, browser }) => {
+test("partial acceptance and rejection persist atomically, and finishing retains original comments in the database", { tag: "@ordinary-editor" }, async ({ page, browser }) => {
   const value = bundle(2)
   const { fake, projectId, reviewId, url } = await seed(page, value)
   const review = await open(page, url, 2)
@@ -200,7 +200,57 @@ test("partial acceptance and rejection persist atomically, and finishing retains
   })
 })
 
-test("another editor's newer review prevents stale acceptance while preserving the open proposal for export", async ({ page, appErrors }) => {
+test("suggestions that arrive before the version they were made on do not say that the file changed", { tag: "@ordinary-editor" }, async ({ page }) => {
+  const value = bundle(1)
+  const server = new FakeProjectServer()
+  const remote = server.remote(person.id)
+  const id = crypto.randomUUID()
+  await remote.createProject(id, "Shared review comparison")
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: PATH, content: "Before.\n" }])
+  const fake = await fakeSupabase(page, { server })
+  await signedIn(page)
+  await page.goto(new URL(`projects/${id}/${PATH}`, APP_URL).href)
+  await showView(page, "Source")
+  await expect(sourceOf(page)).toContainText("Before.")
+  await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible({ timeout: 15_000 })
+
+  // On another device: a new version, and suggestions on it. The version takes longer to get here.
+  await page.route(/\/rest\/v1\/project_files/, async (route) => {
+    await new Promise((done) => setTimeout(done, 300))
+    await route.fallback()
+  })
+  const file = () => server.projects.get(id)!.files.get(PATH)!
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: PATH, content: value.base, base_version: file().version }])
+  await fake.reviews.call(person.id, "save_note_review", { project_id: id, file_id: file().id, review_id: crypto.randomUUID(), expected_version: null,
+    base_version: file().version, mutation_id: crypto.randomUUID(), payload: { base: value.base, suggestions: value.suggestions, provenance: value.provenance } })
+  fake.signal(id, server.projects.get(id)!.revision)
+  // An alert on the way there fails the test (fixtures.ts).
+  await expect(reviewOf(page).getByRole("button", { name: "Accept suggestion", exact: true })).toBeEnabled({ timeout: 15_000 })
+  await expect(sourceOf(page)).toContainText("paragraph 1.")
+})
+
+test("what someone else suggests shows up without loading the project's files again", { tag: "@ordinary-editor" }, async ({ page }) => {
+  const value = bundle(2)
+  const { fake, projectId, reviewId, url } = await seed(page, value)
+  const review = await open(page, url, 2)
+  const suggests = async (words: string) => {
+    const stored = fake.reviews.records.get(reviewId)!
+    await fake.reviews.call(person.id, "save_note_review", { project_id: projectId, file_id: stored.file_id,
+      review_id: reviewId, expected_version: stored.version, base_version: stored.base_version, mutation_id: crypto.randomUUID(),
+      payload: { ...stored.payload, suggestions: stored.payload.suggestions.map((item, index) => index ? { ...item, insert: words } : item) } })
+    fake.signal(projectId, fake.server.projects.get(projectId)!.revision, "suggestions")
+    await expect(review.getByText(words).first()).toBeVisible({ timeout: 10_000 })
+    await expect(sourceOf(page)).toContainText(words)
+  }
+  // The page does not know what else is in the first revision it hears of, so it looks.
+  await suggests("Suggested by someone else.")
+  const files: string[] = []
+  page.on("request", request => { if (/\/rpc\/list_projects|\/project_files\?/.test(request.url())) files.push(request.url()) })
+  await suggests("Said in other words.")
+  expect(files).toEqual([])
+})
+
+test("another editor's newer review prevents stale acceptance while preserving the open proposal for export", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   appErrors.expect("This review or its saved file changed. Export your review before reloading the shared version.")
   const value = bundle(2)
   const { fake, projectId, reviewId, url } = await seed(page, value)

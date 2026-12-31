@@ -15,7 +15,7 @@ import {
   type PendingSave,
   type SaveChange,
 } from "./model"
-import { RemoteError, type ProjectRemote, type RemoteProject, type SaveResult } from "./remote"
+import { BUSY, RemoteError, type ProjectRemote, type RemoteProject, type SaveResult } from "./remote"
 import { firstSave, type Item } from "./saveOrder"
 
 /**
@@ -38,7 +38,8 @@ export type SyncOutcome =
   /** `notice`: a kept copy found no room in the project (`waiting`: it is still on this device, for when there is). Everything else is synced. */
   | { status: "synced"; projectId: string; notice?: string; waiting?: true }
   | { status: "offline"; projectId: string; message: string }
-  | { status: "incomplete"; projectId: string; message: string }
+  /** `again`: nobody has to do anything, only to wait. */
+  | { status: "incomplete"; projectId: string; message: string; again?: true }
   | { status: "stopped"; projectId: string; reason: NonNullable<LocalProject["syncError"]>; message: string }
 
 export type SyncEvent = { type: "changed"; projectId: string } | { type: "rekeyed"; projectId: string; newId: string }
@@ -118,8 +119,11 @@ export class ProjectSync {
   }
 
   /** Remove a project and all of its files and folders from this device, waiting for any sync of it to finish. */
-  async forget(projectId: string): Promise<void> {
-    await this.locked(projectId, () => this.db.transaction(this.partition, "readwrite", (tx) => tx.deleteProject(projectId)))
+  async forget(projectId: string, beforeDelete?: (tx: StorageTransaction) => Promise<void>): Promise<void> {
+    await this.locked(projectId, () => this.db.transaction(this.partition, "readwrite", async (tx) => {
+      await beforeDelete?.(tx)
+      await tx.deleteProject(projectId)
+    }))
     this.emit({ type: "changed", projectId })
   }
 
@@ -435,6 +439,7 @@ export class ProjectSync {
 
   private async handleError(projectId: string, pending: PendingSave | null, error: RemoteError): Promise<SyncOutcome | null> {
     if (error.kind === "image-expired") return null
+    if (error.kind === "network" && error.detail === BUSY) return { status: "incomplete", projectId, message: error.message, again: true }
     if (error.kind === "network") return { status: "offline", projectId, message: error.message }
     // A per-account limit resets with time: keep the batch, with its mutation id, for the next sync.
     if (error.kind === "account-limit") return { status: "incomplete", projectId, message: error.message }
@@ -580,6 +585,24 @@ export class ProjectSync {
         if (deleted) {
           await letOtherDeviceWin(tx, projectId, file, current)
           continue
+        }
+        // Two devices can independently generate exactly the same files
+        // for a diagram. Accept the server version only for an unchanged
+        // put of the same text at the same name, never a move or replacement.
+        const sent = pending.files.find(entry => entry.localId === localId)
+        if (current && !mark.pathTaken && sent?.sentPath === file.path && sent.sentContent === current.content &&
+          file.content === current.content && current.kind !== "image" && file.kind !== "image" &&
+          (!file.base || (file.base.path === file.path && file.base.id === current.id)) &&
+          (file.path.endsWith(".excalidraw") || /\.d2\.json$/i.test(file.path))) {
+          // The canvas drops the source extension. The sidecar retains its case.
+          const source = file.path.endsWith(".excalidraw") ? companionPaths(file.path)[0] : file.path.slice(0, -".json".length)
+          const diagram = await tx.getFile(projectId, source) ??
+            (file.path.endsWith(".excalidraw") ? await tx.getFile(projectId, source.slice(0, -2) + "D2") : null)
+          if (diagram && diagram.content !== null) {
+            const base = { id: current.id, version: current.version, path: file.path, content: current.content }
+            await tx.putFile({ ...file, base, conflict: null, batch: null })
+            continue
+          }
         }
         // The server has nothing under the name it was sent for. Where it went, the pull that follows finds out (pullFiles.ts).
         const base = file.base && current === null && !mark.pathTaken ? { ...file.base, path: file.path } : file.base

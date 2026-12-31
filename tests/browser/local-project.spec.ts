@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./fixtures.ts"
-import { fakeSupabase, person, quiet, type FakeSupabase } from "./fake-supabase.ts"
+import { fakeSupabase, liveEverywhere, person, quiet, type FakeSupabase } from "./fake-supabase.ts"
 import { showView } from "./views.ts"
 import { press } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
@@ -121,11 +121,10 @@ test("signing in uploads the local project once, as Local project, and opens it"
   expect([...fake.server.projects.values()].map((project) => project.title).sort()).toEqual(["Earlier", "Local project"])
 })
 
-test("signing in keeps local proposals private until restored to the transferred note's shared review", async ({ page }) => {
-  const fake = await fakeSupabase(page)
+/** A note with a suggestion made before signing in, open again in the project it was moved to. */
+async function suggestThenSignIn(page: Page, fake: FakeSupabase, accepted: string) {
   await startWriting(page)
   const localId = new URL(page.url()).pathname.split("/")[2]
-  const accepted = "A quiet morning."
   await writeNote(page, "field", accepted)
   await showView(page, "Rendered")
   const paragraph = page.frameLocator('iframe[title="Isolated document preview"]:visible').getByText(accepted, { exact: true })
@@ -147,13 +146,79 @@ test("signing in keeps local proposals private until restored to the transferred
   await page.goto(new URL(`projects/${id}/field.mdx`, APP_URL).href)
   const transfer = page.getByRole("region", { name: "Transferred suggestions" })
   await expect(transfer.getByRole("button", { name: "Export transferred suggestions" })).toBeVisible()
+  return { id, transfer }
+}
+
+for (const [failure, suffix] of [
+  ["none", ""],
+  ["offline", " after retrying a failed save"],
+  ["storage", " with storage unavailable during cleanup"],
+] as const) test("signing in keeps local proposals private until restored to the transferred note's shared review" + suffix, async ({ page, appErrors }) => {
+  test.skip(liveEverywhere && failure !== "none", "A live note saves restored suggestions in another way")
+  const retry = failure === "offline"
+  const blocked = failure === "storage"
+  const fake = await fakeSupabase(page)
+  const accepted = "A quiet morning."
+  const { id, transfer } = await suggestThenSignIn(page, fake, accepted)
   expect(fake.requests.some(request => new URL(request.url()).pathname.endsWith("/rpc/save_note_review"))).toBe(false)
+  // In a live note they go into its own suggestions.
+  if (liveEverywhere) await expect(page.locator("[data-live-word]").first()).toBeVisible()
+  if (blocked) {
+    appErrors.expect("This browser cannot safely save suggestions across tabs.")
+    await page.evaluate(() => { Object.defineProperty(navigator, "locks", { value: undefined }) })
+  }
+  let disconnected = retry
+  if (retry) {
+    appErrors.expect("The shared review could not be reached.")
+    await page.route("**/rest/v1/rpc/save_note_review", route =>
+      disconnected && route.request().method() === "POST" ? route.abort("internetdisconnected") : route.fallback())
+  }
   await transfer.getByRole("button", { name: "Restore transferred suggestions" }).click()
   const suggestions = page.getByRole("region", { name: "Suggestions", exact: true })
-  await expect(suggestions.getByRole("status")).toHaveText("Suggestions saved to the project.")
+  if (retry) {
+    const again = suggestions.getByRole("button", { name: "Try saving suggestions again" })
+    await expect(again).toBeEnabled()
+    await expect(transfer).toBeVisible()
+    disconnected = false
+    await again.click()
+  }
+  // A live note folds its suggestions while nobody suggests here.
+  if (liveEverywhere) {
+    await expect(page.getByText("Suggestions imported and saved to the project. The note has not changed.")).toBeVisible()
+    await suggestions.getByRole("button", { name: "Show suggestions", exact: true }).click()
+  } else await expect(suggestions.getByRole("status")).toHaveText("Suggestions saved to the project.")
+  if (blocked) {
+    await expect(transfer).toBeVisible()
+    await expect(page.getByText(/This browser cannot safely save suggestions across tabs/)).toBeVisible()
+    return
+  }
   await expect(transfer).toHaveCount(0)
   expect(fake.server.content(id, "field.mdx")).toBe(accepted)
-  await suggestions.getByRole("button", { name: "Accept suggestion", exact: true }).click()
+  await suggestions.getByRole("button", { name: liveEverywhere ? "Accept" : "Accept suggestion", exact: true }).click()
+  await expect.poll(() => fake.server.content(id, "field.mdx")).toBe(accepted + " Birds sing.")
+})
+
+test("suggestions from before signing in are restored also when that is pressed as their note goes live", async ({ page }) => {
+  const fake = await fakeSupabase(page, { live: true })
+  // The note can go live from the press on, and what the press needs loads after that.
+  let goLive = () => {}
+  let load = () => {}
+  const going = new Promise<void>((resolve) => (goLive = resolve))
+  const loading = new Promise<void>((resolve) => (load = resolve))
+  await page.route(/\/rpc\/read_live_note$/, (route) => going.then(() => route.fallback()).catch(() => {}))
+  await page.route(/\/assets\/portable-[\w-]+\.js$/, (route) => loading.then(() => route.continue()).catch(() => {}))
+  const accepted = "A quiet morning."
+  const { id, transfer } = await suggestThenSignIn(page, fake, accepted)
+  await transfer.getByRole("button", { name: "Restore transferred suggestions" }).click()
+  goLive()
+  await page.waitForTimeout(1500)
+  load()
+  await expect(page.getByText(/^Suggestions imported and saved to the project\./)).toBeVisible()
+  await expect(transfer).toHaveCount(0)
+  await expect(page.locator("[data-live-word]").first()).toHaveText("Live")
+  const suggestions = page.getByRole("region", { name: "Suggestions", exact: true })
+  await suggestions.getByRole("button", { name: "Show suggestions", exact: true }).click()
+  await suggestions.getByRole("button", { name: "Accept", exact: true }).click()
   await expect.poll(() => fake.server.content(id, "field.mdx")).toBe(accepted + " Birds sing.")
 })
 

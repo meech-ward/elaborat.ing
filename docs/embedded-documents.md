@@ -33,6 +33,10 @@ and edit the child, or open it separately from the header.
   its loaded, changed descendants with the normal revision checks. This is
   a series of per-file saves: a failed child is named and retains its draft;
   already successful saves remain saved.
+- Where [live editing](live-notes.md) is on, an embedded note is live like any
+  other: every place that shows it follows the same text, and the parent's Save
+  makes a version of it too. When nothing shows it any more, what was typed is
+  sent and its session ends a moment later.
 - Permissions, image handling and custom-code consent follow the child
   file's ordinary editor. Read-only projects remain read-only. Loading an
   embed does not authorize custom code.

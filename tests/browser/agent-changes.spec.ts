@@ -37,7 +37,7 @@ async function openProject(page: Page, { path, seed }: { path?: string; seed?: (
 const view = (page: Page) => page.getByRole("dialog", { name: "Agent changes" })
 const change = (page: Page) => view(page).getByRole("article", { name: "Claude for person@example.com: notes/plan.md changed" })
 
-test("an agent's change shows with its diff and the thread it answered, is seen, and Revert saves the version before it", async ({ page }) => {
+test("an agent's change shows with its diff and the thread it answered, is seen, and Revert saves the version before it", { tag: "@ordinary-editor" }, async ({ page }) => {
   const { fake, id } = await openProject(page, {
     seed: (fake) => {
       fake.agentChanges.changes[0].thread = { id: crypto.randomUUID(), comment_id: crypto.randomUUID(), opening: "Add a date" }
@@ -75,7 +75,7 @@ test("an agent's change shows with its diff and the thread it answered, is seen,
   await expect(page.getByRole("button", { name: "Agent changes", exact: true })).toBeVisible()
 })
 
-test("Revert waits until this device has the agent's version, and stops once the file changed again", async ({ page }) => {
+test("Revert waits until this device has the agent's version, and stops once the file changed again", { tag: "@ordinary-editor" }, async ({ page }) => {
   const { fake, id } = await openProject(page)
   await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible({ timeout: 15_000 })
   // The agent saves again, and this device has not heard yet.
@@ -148,10 +148,16 @@ test("the list comes without contents: a change's diff loads when it is shown", 
   await expect(newest.locator(".editor.modified")).toContainText("by Thursday")
   expect(fetched()).toEqual([3])
 
+  const openOffset = () => older.evaluate(article => {
+    const open = [...article.querySelectorAll("button")].find(button => button.textContent.trim() === "Open")!
+    return open.getBoundingClientRect().top - article.getBoundingClientRect().top
+  })
+  const before = await openOffset()
   await older.getByRole("button", { name: "Show changes" }).click()
   await expect(older.locator(".editor.original")).toContainText("Ship the comments panel first.")
   await expect(older.locator(".editor.modified")).toContainText("by Friday")
   expect(fetched()).toEqual([3, 2])
+  expect(await openOffset()).toBe(before)
 })
 
 test("a comment's version link opens the change, and Open shows the file", async ({ page }) => {
@@ -195,4 +201,26 @@ test.describe("on a phone", () => {
     await view(page).getByRole("button", { name: "Close agent changes" }).click()
     await expect(view(page)).toBeHidden()
   })
+})
+
+test("reopening a failed panel does not ask to reload the page without another retry", async ({ page, appErrors }) => {
+  appErrors.expect("Agent changes could not load.")
+  await page.route("**/assets/AgentChangesView-*.js", route => route.abort())
+  await openProject(page)
+  let attempts = 0
+  await page.route(APP_URL, async route => {
+    if (route.request().method() !== "HEAD") return route.fallback()
+    attempts++
+    await route.abort()
+  })
+  const open = page.getByRole("button", { name: /^Agent changes/ })
+  await open.click()
+  await view(page).getByRole("button", { name: "Try again" }).click()
+  await expect.poll(() => attempts).toBe(1)
+  await view(page).getByRole("button", { name: "Close agent changes" }).click()
+  await expect(view(page)).toHaveCount(0)
+  await open.click()
+  await expect(view(page).getByText("Agent changes could not load.")).toBeVisible()
+  await page.waitForTimeout(350)
+  expect(attempts).toBe(1)
 })

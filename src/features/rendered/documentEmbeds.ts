@@ -10,6 +10,10 @@ export type DocumentEmbedState = {
   height?: number;
   needsCodeConsent?: boolean;
   readOnly?: boolean;
+  /** What a live document says of its text, in a word. */
+  live?: string;
+  /** Live: what is typed is saved as it is typed, so there is nothing to press. */
+  savesItself?: boolean;
 };
 
 export type DocumentEmbedAction = 'open' | 'run' | 'save';

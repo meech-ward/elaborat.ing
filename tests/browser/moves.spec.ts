@@ -1,3 +1,4 @@
+import { imageDigest, imageObjectKeys } from "../../src/features/images/types.ts"
 import AxeBuilder from "./axe.ts"
 import { expect, test, type Locator, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn, type FakeSupabase } from "./fake-supabase.ts"
@@ -193,10 +194,11 @@ test("a link from a note's own folder opens its file after a rename and a move, 
   )
   await showView(page, "Rendered")
   const frame = page.locator('iframe[title="Isolated document preview"]:visible').contentFrame()
-  const openPlan = async (path: string) => {
+  const openPlan = async (path: string, written: string) => {
     await (await explorer(page)).getByRole("button", { name: "notes/index.mdx", exact: true }).click()
     await expect(page.getByRole("tab", { name: "notes/index.mdx" })).toHaveAttribute("aria-selected", "true")
     // In a note the person can edit, one click offers to open the link.
+    await expect(frame.getByRole("link", { name: "the plan" })).toHaveAttribute("href", `${written}#goals`)
     await frame.getByRole("link", { name: "the plan" }).click()
     await frame.getByRole("group", { name: "Link actions" }).getByRole("button", { name: "Open link" }).click()
     await expect(page.getByRole("tab", { name: path, exact: true })).toHaveAttribute("aria-selected", "true")
@@ -211,7 +213,7 @@ test("a link from a note's own folder opens its file after a rename and a move, 
   await rename.getByLabel("New file name").press("Enter")
   await expect(page.getByText("Renamed notes/plan.md to notes/goals.md. Updated references in 1 file.")).toBeVisible()
   await expect.poll(() => fake.server.content(id, "notes/index.mdx")).toBe(index("./goals.md"))
-  await openPlan("notes/goals.md")
+  await openPlan("notes/goals.md", "./goals.md")
 
   await fileAction(page, "notes/goals.md", "Move to folder")
   const move = page.getByRole("dialog", { name: "Move to folder" })
@@ -223,7 +225,7 @@ test("a link from a note's own folder opens its file after a rename and a move, 
   await move.getByRole("button", { name: "Move", exact: true }).click()
   await expect(move).toBeHidden()
   await expect.poll(() => fake.server.content(id, "notes/index.mdx")).toBe(index("../archive/goals.md"))
-  await openPlan("archive/goals.md")
+  await openPlan("archive/goals.md", "../archive/goals.md")
 
   // Deleting it lists the note, and deleting the other plan does not.
   const deleting = async (path: string) => {
@@ -322,7 +324,7 @@ test("a D2 diagram moves with its generated files, after a preview that lists wh
   await expect(editorText(page)).toContainText("diagrams/flow.d2")
 })
 
-test("unsaved edits stop a move until they are saved, then the open tab follows its file", async ({ page, appErrors }) => {
+test("unsaved edits stop a move until they are saved, then the open tab follows its file", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   const { fake, id } = await openProject(page, { "a.md": "# A\n", "folder/keep.md": "keep\n" }, [], "a.md")
   await editorText(page).click()
   await page.keyboard.press("ControlOrMeta+End")
@@ -412,4 +414,32 @@ test.describe("on a phone", () => {
     const box = await dialog.boundingBox()
     expect(box && box.x >= 0 && box.x + box.width <= 390).toBe(true)
   })
+})
+
+test("renaming an open saved image keeps its tab and the same asset", async ({ page }) => {
+  const fake = await fakeSupabase(page)
+  const remote = fake.server.remote(person.id)
+  const id = crypto.randomUUID()
+  await remote.createProject(id, "Photos")
+  const data = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64"))
+  const bytes = new Blob([data], { type: "image/png" })
+  const assetId = crypto.randomUUID()
+  const asset = await remote.uploadImage(id, {
+    id: assetId, ...imageObjectKeys(id, assetId), media_type: "image/png", byte_length: bytes.size, width: 1, height: 1,
+    sha256: await imageDigest(data), preview_type: "image/png", preview_byte_length: bytes.size, preview_width: 1, preview_height: 1,
+  }, bytes)
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "asset", path: "photo.png", asset_id: asset.id }])
+  await signedIn(page)
+  await page.goto(projectUrl(id, "photo.png"))
+  await expect(page.getByRole("tab", {name: "photo.png"})).toHaveAttribute("aria-selected", "true")
+  await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible()
+  await fileAction(page, "photo.png", "Rename")
+  const input = page.getByRole("dialog").getByLabel("New file name")
+  await input.fill("lake.png")
+  await input.press("Enter")
+  await expect(page.getByRole("tab", {name: "lake.png"})).toHaveAttribute("aria-selected", "true")
+  await expect.poll(() => fake.server.projects.get(id)?.files.get("lake.png")?.asset?.id).toBe(asset.id)
+  await page.getByRole("button", { name: /, project menu$/ }).click()
+  await page.getByRole("menuitem", { name: "All projects" }).click()
+  await expect(page.getByRole("link", { name: "Photos" })).toBeVisible()
 })

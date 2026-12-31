@@ -34,6 +34,11 @@ storage, preview assets, MDX preparation and useful-content verification.
   initial component frame waits for an active prose selection to finish.
   The embedded project panel uses the same prioritized project opening after
   its existing pass and account checks.
+- A note never waits for live editing. It shows its saved text and can be typed
+  in while the app asks whether live editing is on, loads the code for it (with
+  Yjs, a chunk of its own that no first paint has) and joins. Embedded notes join
+  when they are on screen, at most eight at a time. While live editing is off
+  none of that code loads. See [Live notes](live-notes.md#in-the-apps-editor).
 
 ## Required behavior
 

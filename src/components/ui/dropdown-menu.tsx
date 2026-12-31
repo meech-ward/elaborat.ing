@@ -35,12 +35,14 @@
 // tw-animate-css, so they did nothing.
 // The width follows the content (254 to 500), not the trigger.
 // Base UI owns keyboard, focus (and its return to the trigger), typeahead,
-// dismissal and the portal.
+// dismissal and the portal. For someone who was typing and opened the menu
+// with the mouse, focus returns to what they typed in (src/lib/typedIn.ts).
 "use client"
 
 import * as React from "react"
 import { Menu as MenuPrimitive } from "@base-ui/react/menu"
 import { ChevronRightIcon, CheckIcon } from "lucide-react"
+import { backToTyping, typedIn, type Point } from "@/lib/typedIn"
 import { cn } from "@/lib/utils"
 
 const popupClass =
@@ -48,16 +50,52 @@ const popupClass =
 const itemClass =
   "relative flex min-h-[30px] w-full cursor-default items-center gap-2.5 rounded-row px-2.5 text-left text-[13px] leading-5 outline-none select-none pointer-coarse:min-h-10 max-[650px]:min-h-10 data-highlighted:bg-accent data-highlighted:text-accent-foreground data-inset:pl-8 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
 
-function DropdownMenu({ ...props }: MenuPrimitive.Root.Props) {
-  return <MenuPrimitive.Root data-slot="dropdown-menu" {...props} />
+/** What had the keyboard when the menu was opened with the mouse, and the press that closed it. */
+const Opened = React.createContext<{
+  from: HTMLElement | null
+  setFrom: (from: HTMLElement | null) => void
+  pressed: React.RefObject<Point | null>
+} | null>(null)
+
+function DropdownMenu({ onOpenChange, ...props }: MenuPrimitive.Root.Props) {
+  const [from, setFrom] = React.useState<HTMLElement | null>(null)
+  const pressed = React.useRef<Point | null>(null)
+  return (
+    <Opened value={{ from, setFrom, pressed }}>
+      <MenuPrimitive.Root
+        data-slot="dropdown-menu"
+        onOpenChange={(open, details) => {
+          const { event, reason } = details
+          pressed.current = !open && reason === "outside-press" && event instanceof MouseEvent ? { x: event.clientX, y: event.clientY } : null
+          onOpenChange?.(open, details)
+        }}
+        {...props}
+      />
+    </Opened>
+  )
 }
 
 function DropdownMenuPortal({ ...props }: MenuPrimitive.Portal.Props) {
   return <MenuPrimitive.Portal data-slot="dropdown-menu-portal" {...props} />
 }
 
-function DropdownMenuTrigger({ ...props }: MenuPrimitive.Trigger.Props) {
-  return <MenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />
+function DropdownMenuTrigger({ onPointerDownCapture, onKeyDownCapture, ...props }: MenuPrimitive.Trigger.Props) {
+  const opened = React.useContext(Opened)
+  return (
+    <MenuPrimitive.Trigger
+      data-slot="dropdown-menu-trigger"
+      onPointerDownCapture={(event) => {
+        // A press on it while it is open closes it.
+        if (event.currentTarget.ariaExpanded !== "true") opened?.setFrom(event.pointerType === "touch" ? null : typedIn())
+        onPointerDownCapture?.(event)
+      }}
+      onKeyDownCapture={(event) => {
+        opened?.setFrom(null)
+        onKeyDownCapture?.(event)
+      }}
+      {...props}
+    />
+  )
 }
 
 function DropdownMenuContent({
@@ -68,29 +106,36 @@ function DropdownMenuContent({
   className,
   container,
   positionerClassName,
+  disableAnchorTracking,
+  positionMethod,
+  finalFocus,
   ...props
 }: MenuPrimitive.Popup.Props &
   Pick<
     MenuPrimitive.Positioner.Props,
-    "align" | "alignOffset" | "side" | "sideOffset"
+    "align" | "alignOffset" | "side" | "sideOffset" | "disableAnchorTracking" | "positionMethod"
   > & {
     /** Where the portal renders; the body by default. */
     container?: MenuPrimitive.Portal.Props["container"]
     /** Extra classes for the positioner, e.g. to lay an open menu out in place. */
     positionerClassName?: string
   }) {
+  const opened = React.useContext(Opened)
   return (
     <MenuPrimitive.Portal container={container}>
       <MenuPrimitive.Positioner
         className={cn("isolate z-[20010] outline-none", positionerClassName)}
         align={align}
         alignOffset={alignOffset}
+        disableAnchorTracking={disableAnchorTracking}
+        positionMethod={positionMethod}
         side={side}
         sideOffset={sideOffset}
       >
         <MenuPrimitive.Popup
           data-slot="dropdown-menu-content"
           className={cn(popupClass, className)}
+          finalFocus={opened ? backToTyping(opened.from, () => opened.pressed.current, finalFocus) : finalFocus}
           {...props}
         />
       </MenuPrimitive.Positioner>

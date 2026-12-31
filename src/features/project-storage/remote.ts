@@ -99,12 +99,22 @@ export type RemoteErrorKind =
   | "invalid" // 22023 and other refusals of the request itself
   | "unavailable" // create_project only: the id already belongs to someone else
 
+/** The `detail` of a "network" error where the server was reached and could not do it now. */
+export const BUSY = "busy"
+
 export class RemoteError extends Error {
   constructor(readonly kind: RemoteErrorKind, message: string, readonly detail: string | null = null) {
     super(message)
     this.name = "RemoteError"
   }
 }
+
+/**
+ * The database was reached and could not do it now: its connections are used up
+ * or gone (08, 53, PGRST000 to 003), it is restarting or took too long (57), or
+ * two writes were in each other's way (40). The same request can work in a moment.
+ */
+const NOT_NOW = /^(?:08|40|53|57)...$|^PGRST00[0-3]$/
 
 type PostgrestLikeError = { code?: string; message?: string; details?: string | null }
 
@@ -129,7 +139,7 @@ export function classify(error: PostgrestLikeError): RemoteError {
     case "":
       return new RemoteError("network", message)
     default:
-      return new RemoteError("invalid", message)
+      return new RemoteError(NOT_NOW.test(error.code) ? "network" : "invalid", message)
   }
 }
 
@@ -274,7 +284,12 @@ export class SupabaseProjectRemote implements ProjectRemote {
     } catch (error) {
       throw new RemoteError("network", error instanceof Error ? error.message : String(error))
     }
-    if (response.error) throw await classifyFunctionError(response.error)
+    if (response.error) {
+      // The gateway, or the function itself when it could not reach the storage: the same request can work in a moment.
+      const status = "context" in response.error && response.error.context instanceof Response ? response.error.context.status : 0
+      if (status >= 502 && status <= 504) throw new RemoteError("network", "The image service did not answer.", BUSY)
+      throw await classifyFunctionError(response.error)
+    }
     const verified = z.object({ asset: ImageAssetSchema }).parse(response.data).asset
     if (verified.id !== asset.id || verified.sha256 !== asset.sha256 || verified.byte_length !== bytes.size || verified.media_type !== asset.media_type || verified.width !== asset.width || verified.height !== asset.height) throw new RemoteError("invalid", "The uploaded image does not match the local image.")
     return verified

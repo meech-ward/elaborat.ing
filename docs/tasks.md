@@ -29,16 +29,6 @@ maintainer turns the ones to fix into tasks here.
 
 ## Open
 
-The [app-wide progressive loading requirement](progressive-loading.md) applies
-to every surface, including existing features. Its completed implementation
-tasks are [T55](#t55-show-unlisted-content-before-independent-assets),
-[T56](#t56-open-the-requested-project-file-before-offline-preparation),
-[T57](#t57-prepare-only-visible-assets-and-publish-each-ready-result),
-[T58](#t58-show-safe-document-content-while-mdx-components-prepare), and
-[T59](#t59-check-time-until-useful-content-across-the-app).
-Implementation was authorized on 2026-11-04. Each task below records the
-corresponding implementation and verification status.
-
 ## T34: check live drawing and writing in Claude and ChatGPT, and answer three host questions
 
 **Status:** Both desktop and iPhone hosts completed drawing and note writes.
@@ -83,6 +73,45 @@ What it answers:
 The remaining acceptance check is the second page of the signed-in panel
 (T38). Record the result in [platform notes](platform-notes.md).
 
+## T38: panel_pass works where a host drops _meta from the view's own calls
+
+**Status:** Waiting (T34's answer on `_meta`)
+
+The panel's view gets a one-time pass for each page it opens from
+`panel_pass` (`supabase/functions/mcp-server/tools/panel.ts`), in the
+result's `_meta` only. If ChatGPT drops `_meta` from the results of the view's
+own calls, the panel can't open a second page. If T34 finds it does, send the
+pass where the view can read it; the tool is the view's alone.
+
+## T41: one D2 engine at a time across chat cards
+
+**Status:** Waiting (host coordination for a global cap across isolated cards)
+
+Cards that share a storage bucket use an exclusive Web Lock around each
+layout. Each card creates its worker only for an actual compile, terminates
+it on completion or failure and stops a stalled compile after 30 seconds.
+Live source needs no engine. These changes remove idle worker overlap when
+diagrams arrive back to back. Cached results need no worker.
+
+Opaque cards cannot acquire a shared Web Lock, and distinct host-provided
+origins or storage partitions have different lock managers. Active compiles
+in those cards can still overlap. A hard cap across them requires a
+cooperating host or a service that coordinates layout. The existing host
+policy declares no new frame or connection origins.
+[Diagram worker and isolation](architecture.md#agents-mcp)
+
+## Done
+
+The [app-wide progressive loading requirement](progressive-loading.md) applies
+to every surface, including existing features. Its completed implementation
+tasks are [T55](#t55-show-unlisted-content-before-independent-assets),
+[T56](#t56-open-the-requested-project-file-before-offline-preparation),
+[T57](#t57-prepare-only-visible-assets-and-publish-each-ready-result),
+[T58](#t58-show-safe-document-content-while-mdx-components-prepare), and
+[T59](#t59-check-time-until-useful-content-across-the-app).
+Implementation was authorized on 2026-11-04. Each task below records the
+corresponding implementation and verification status.
+
 ## T35: show D2 diagrams in chats whose policy doesn't let the card run D2's engine
 
 **Status:** Done for the verified Claude desktop and iPhone hosts. The new D2 drawing
@@ -103,16 +132,6 @@ to 1.8 s with ELK (about 150 MB), so a small container service would do, at
 some cost. Done when this is decided, and, if built, `show_file` sends a
 server-drawn SVG for a diagram the app hasn't drawn yet.
 
-## T38: panel_pass works where a host drops _meta from the view's own calls
-
-**Status:** Waiting (T34's answer on `_meta`)
-
-The panel's view gets a one-time pass for each page it opens from
-`panel_pass` (`supabase/functions/mcp-server/tools/panel.ts`), in the
-result's `_meta` only. If ChatGPT drops `_meta` from the results of the view's
-own calls, the panel can't open a second page. If T34 finds it does, send the
-pass where the view can read it; the tool is the view's alone.
-
 ## T39: the diagram view shows D2's errors as plain lines
 
 **Status:** Done
@@ -132,23 +151,6 @@ draws, including adaptive, proportional and explicit corner radii. The saved
 and live versions share the calculation and retain the normal 8 px binding
 gap. The drawing tests cover straight sides, square corners, rotated shapes
 and asymmetric approaches to rounded corners.
-
-## T41: one D2 engine at a time across chat cards
-
-**Status:** Waiting (host coordination for a global cap across isolated cards)
-
-Cards that share a storage bucket use an exclusive Web Lock around each
-layout. Each card creates its worker only for an actual compile, terminates
-it on completion or failure and stops a stalled compile after 30 seconds.
-Live source needs no engine. These changes remove idle worker overlap when
-diagrams arrive back to back. Cached results need no worker.
-
-Opaque cards cannot acquire a shared Web Lock, and distinct host-provided
-origins or storage partitions have different lock managers. Active compiles
-in those cards can still overlap. A hard cap across them requires a
-cooperating host or a service that coordinates layout. The existing host
-policy declares no new frame or connection origins.
-[Diagram worker and isolation](architecture.md#agents-mcp)
 
 ## T43: prove the image asset contract and validation
 
@@ -749,12 +751,65 @@ See the scope for exact evidence and remaining host-specific checks.
   job waits behind the import's (`docs/architecture.md`, Automatic embeddings).
   Edits could have a lane of their own: a mark in the queued message, which
   `process_file_passages` reads first (`pgmq.read` takes a condition).
+- File history and image downloads still use the browser's shared client
+  (`loadedClient`), not the one bound to an account (`accountClient`). They only
+  read, so no text goes out with them. Use the bound one there too.
+- The code of a component that a note imports comes from that file's last saved
+  version, up to about a minute and a half behind what someone types in it live.
+  Show it sooner only where the text is one that renders.
+- With the comments open in a window of 900 px, the tab line of a file that is not
+  live has no room left: "+1" for the open files lies over the view switch, and the
+  last button is cut off. A live note leaves out Share file and Focus there
+  (`live.css`), which the commands have too.
+- "What changed" in a live note cannot always say who took words out while the
+  note was closed. After 16 changes the server puts them into one document
+  (`append_live_note` clears `update_data`), and a Yjs document does not name who
+  deleted. The app then asks the versions, but people who wrote within the same ten
+  minutes share one. The list says "You or Ana", so a deletion of the person's own,
+  made on another device a moment before someone else typed, is still an entry. To
+  know it for certain, keep in `private.live_note_updates` which text each change
+  took out, as `[client id, clock, length]` (`changed()` in `_shared/liveNotes.ts`
+  has it as the transaction's delete set), and return it for each person with
+  `writers`. The app then has to keep the ids of the text it last showed. That
+  needs a migration.
+- Two saves made outside a live note, one after the other, are taken in as one
+  change of whoever saved last (`take_in_version`). "What changed" and the live
+  text name only that person for both.
+- Suggestions in a live note: words a suggestion takes out are struck through in
+  the panel only, not in the text, and Rendered has no marker beside a line with a
+  suggestion. An agent has no tool to suggest, and `suggestion_authors` cannot
+  name an agent, so a person's agent would show as that person.
+  In the ordinary review `decide_note_review` still lets an agent of an editor
+  accept, on purpose since that review was built; in a live note it refuses.
+  The person's name is on a mark's hover only, and in the panel for the keyboard
+  and screen readers.
+- The bar of a note's suggestions stands above the text, so the first suggestion
+  moves the text down by 88 px, and by 50 px for whoever only reads. The ordinary
+  review does the same. Room for it could be kept, or the page scrolled by as much.
+- A commenter in a note that nobody has written in lately gets the ordinary review
+  instead of the live one, and has to choose **Suggest changes** there.
+- A comment on a short word (a TODO, a table's "open") whose word was changed can
+  be on the same word in another line for whoever opens the note later: they have
+  only its stored quote. While the note is open it stays where it was. Have the app
+  store the comment's new place once someone's screen has followed it, or ask more
+  of the text around a short quote (`anchoring.ts` and its copy for the functions).
+- `select * from note_review_decisions` by suggestion id has no index: the app asks
+  it once for each suggestion it has no time for, at most 30 at a time, and after
+  each Accept and Decline. Measure it on a project with a long history.
 - The version history says that an agent made an edit only in a note that was
   edited live, and not which agent: readers cannot select `agent_client_id`, and
   `list_file_authors` names the agent of the current version only.
 - "Accepted suggestions" in the version history names who accepted them, not who
   wrote the words. `note_review_decisions` has the suggestions, and the review
   their authors, so a version could name both.
+- The version history shows the versions there were when it was opened, and the
+  newest ones after a Restore. While people type, versions they make meanwhile are
+  not in it until it is opened again. It could say that there are newer ones.
+- When the version history is closed while a version is still being restored in a
+  live note, and that is then refused, nothing says so.
+- "Agent changes" does not know that a change in a live note was undone already:
+  opened again, it offers Revert, which answers that the note does not have the
+  change any more.
 - On a phone the full UTC time in the version history puts what made a version on
   a second line. A shorter time in the list, with the full one inside, would fit.
 - "Wide drawings and diagrams" does not widen a project image on a line of its
@@ -869,10 +924,6 @@ matters.
   as "this chat does not let it run D2's engine".
 - A host that allows `blob:` workers but not WebAssembly takes the same path
   in the card as one that allows neither, with no test of its own.
-- A code fence typed at the end of a note whose source ends in a line break
-  leaves an empty line above the new code block in Rendered.
-  `codeFenceFromParagraph` in `src/features/rendered/fluidProjection.ts` could
-  drop the extra line break as `componentFromParagraph` does.
 - A delete or a format change in a note's Rendered view that leaves italics
   or bold ending in a quote or other punctuation right before a letter writes
   that letter as a numeric reference (`*"*&#116;hese`, `**(two)**&#116;hree`):
@@ -885,6 +936,13 @@ matters.
   bold writes the space as a reference (`*&#32;two*`), which holds it exactly;
   `*two*` would read better, but the editor would then take a document
   without the space.
+- In a note's Rendered view, a word typed with a space first over the first
+  word of a line leaves spaces at the start of that line in Source, and more
+  each time (`  Plan beta`). Markdown drops them, so only Source shows them.
+  Take them out with the edit.
+- In a note's Rendered view, letters typed where undo left a line without its
+  first word run into the word after it (`Planbeta`): the frame remembers the
+  space between them (`Dropped`) only until the note comes whole again.
 - In a note's Rendered view, a request to view or edit a drawing or diagram
   that the app refuses (made as the note changes, or for a path the note does
   not hold) still reaches the error banner in the check's own words, such as
@@ -897,20 +955,9 @@ matters.
   where the container's prefix is not plain spaces. Make it strip quote
   markers exactly, and test that the island's bytes and id are unchanged
   after the move.
-- Tab on an item after one whose text starts with a list on its marker's line
-  (`- - b\n- c`) is refused, since Markdown would merge the item into that
-  list. Write the new nested list with another bullet, so it stays apart.
-- Shift+Tab on a top-level item, and splitting a list around an empty
-  paragraph, write the gaps between the items they rewrite anew: in
-  `- a\n- b\n- c\n\n- d`, Shift+Tab on b writes `- c\n- d`. Keep each item's
-  gap from the source, as `listItemsPatch` does for other list edits.
-- Enter in a loose list inside a quote (`> 1. a\n> 2. b\n>\n> 3. c`) writes
-  the whole quote again and drops its blank `>` line: `listItemsPatch` gives
-  up when a gap holds `>`.
-- Shift+Tab out of a loose list writes the list it joins tight:
-  `- alpha\n\n  - beta\n\n- gamma` becomes `alpha\n\n- beta\n- gamma`, since
-  the style comes from the one-item nested list. Keep it loose when the
-  original list was.
+- In a quote, Tab on an item after one that opens with a list
+  (`> - - b\n> - c`) is refused: the parser ends the inner list after the next
+  line's quote mark, so the island it is has another name afterwards.
 - After a held line break (Shift+Enter at the end of a line), Home, PageUp
   and the arrow keys with Alt, Ctrl or Meta take the break out, then move from
   the end of the line above.
@@ -918,9 +965,6 @@ matters.
   quote (HTML, a table, JSX, math) beside a paragraph in a list item writes a
   blank line between them, which makes the list loose (`followsTightly` in
   `fluidProjection.ts`).
-- In Chromium, Home or ArrowLeft before an image at the start of a line puts
-  the caret inside the image island's hidden controls, so typing there does
-  nothing. Keep the caret out of an island's inactive controls in the frame.
 - An island edit (a code block, a table cell, a component's prop) renders
   every island again, though none starts again. Charts get new data arrays,
   so with Recharts' default animation each runs a 400 to 1500 ms animation
@@ -937,11 +981,59 @@ matters.
   the regions in a registry in the frame, and give the controls of Counter,
   Callout and custom components a slot selector that ignores offsets, which
   they need only to commit.
-- In a note's Rendered view a table cannot be dragged by its cells, which take
-  the press for their own text. Select it from the text beside it with an arrow
-  key, then cut and paste it.
-- Lines added to a note with Windows line ends get plain ones, so the note has
-  both kinds.
+- In a note's Rendered view a table cannot be dragged by the words in its cells,
+  which take the press for their own text, selected or not. Select it from the text
+  beside it with an arrow key, and drag it by the space in a cell, or cut and paste it.
+- In a note's Rendered view, a click on the name before a component's field, such
+  as `initial`, selects the component in Chromium, and what is typed next goes on a
+  line after it. In Firefox the field gets the keyboard, as it should in both.
+- In Firefox, a click right above or left of a component in a list item or a quote
+  puts the caret in the component, where no text can go, and what is typed next is
+  lost. Beside one that is a block of the note it opens a line or selects it
+  (`blankClick.ts`).
+- In Firefox, a click on the words of a cell or a component that is selected, as the
+  first block of a note is when the note opens, puts the caret at the start of those
+  words. The browser places none inside something that can be dragged, which a
+  selected object can (`draggable`).
+- A callout's list of tones that is opened right after typing in the callout's
+  title closes again at once in Chromium, as the callout is made anew with the
+  title. A second click opens it. A page in a frame may not open the list itself.
+- Code, and text in a component, that is changed in the Rendered view of a note
+  with Windows line ends gets plain ones, so the note has both kinds. The frame
+  compares that text with the source letter by letter (`sourceDrafts.ts`).
+- In a note's Rendered view, all the words of a paragraph beside another one in a
+  quote, or under a list item's first line, cannot be dragged away: the empty line
+  they would leave has no Markdown there. A picture alone in such a paragraph can
+  (`drop` in `src/preview/fluidEditor.ts`).
+- Something to pull in a component that a note makes, such as a knob, works until
+  the component is selected, and a click on it selects it. Then the whole component
+  is dragged.
+- In a note's Rendered view, the press that sends a number just typed in a
+  component's field does not drag the component too, as it is made anew under the
+  pointer. Nor does one on an object right under a line break that waits for text
+  (Shift+Enter), in Chromium: the line goes, and the object moves up. The next
+  press drags it.
+- Tab on an item of a quoted list rewrites the marker of quote lines it does not
+  change when they are not written as `> `: `> ` alone becomes `>`, and `>- one`
+  becomes `> - one`. In a note's Rendered view (`fluidProjection.ts`).
+- Enter over the selected first line of a wrapped paragraph in a quote, and Enter,
+  Shift+Enter, Enter at the start of a line there, are refused in a note's
+  Rendered view.
+- A line cut together with the start of the next block (Shift+Down) and pasted at
+  the start of a heading or a list item in a note's Rendered view becomes a
+  heading or an item.
+- An address pasted over part of some formatting in a note's Rendered view links
+  the right words but writes more than it must: `_the plan_` becomes
+  `*[the plan](…)*`, and over a part of an address there are three links side by
+  side. After undoing a pasted link the words are not selected again.
+- A paragraph in a quote whose text starts with an encoded line break (`&#10;`)
+  gets two spaces after the `#` when it is made a heading.
+- What a diagram says of its code stays when the change of the code is undone, and
+  in Split it can go at the next pause in typing. It names shapes by their keys in
+  the code and not by the words they show. A diagram opened with a mistake in its
+  code says that the last valid canvas is kept, also when there was none.
+- A save that waits in one project is sent only at the regular refresh, within a
+  minute, once another project is open.
 - Text pasted into a note's Rendered view that is code, but does not say so, such
   as a YAML list from a Copy button, comes in as text or a list. Offer it as a
   code block. A link's address given on a line of its own (`[name]: https://…`)
@@ -969,26 +1061,24 @@ matters.
   links side by side that go to the same place are edited as one.
 - A link in a table or a component opens on a click and cannot be edited there.
   Offer Open link and Edit link on it too, with a source edit of its own.
-- Open link and Edit link in a note's Rendered view need a click or a tap. Give
-  the link at the caret a key, and have a screen reader say that they appeared.
-  Until then a press by assistive technology opens the link at once.
+- Open link in a note's Rendered view needs a click or a tap: Command+K opens
+  Edit link for the link at the caret, but no key opens the link. Give it one, and
+  have a screen reader say that the actions appeared. Until then a press by
+  assistive technology opens the link at once.
+- In a table's cell and a component's text, an address pasted over words takes
+  their place, and Command+K opens the app's commands. In the rest of a note
+  they link the words.
 - In a note's Rendered view, a link that names its address elsewhere in the note
   (`[words][name]`) opens on a click, and neither it nor its words can be edited
   there: the editor holds it as an object.
-- A link to a heading in another file (`plan.md#goals`) opens the file at its
-  top. Go to the heading, as a link to one in the same note does.
 - On an iPhone, Open link on a heading of an embedded document does not move the
   page: Safari does not scroll a page from inside a frame. Tell the outer page
   where the heading is.
 - In a note's Rendered view, bold beside italics that end in punctuation, with
   no space between (`**a?***b*`), refuses some edits at the place they touch.
-- After an image is inserted, and after a reload straight into Rendered, the
-  workbench reads the pixels after the note's first render, so the picture
-  still pushes the note down when they come: a whole render carries sizes
-  only for pixels the workbench already has. Hand the inserted image's
-  preview over with the edit, keep previews across a reload, or give sizes
-  from the image file's metadata (`WorkspaceSession.tsx`,
-  `RenderedEditor.tsx`).
+- An inserted image's box gets its size a frame after the note first shows it,
+  so what is below moves twice. Hand the size over with the edit
+  (`chooseImages` in `WorkspaceSession.tsx`).
 - An embedded document's header gets its Open separately and Save document
   buttons only at the first expansion, which reflows the header row
   (`src/preview/DocumentEmbed.tsx`).
@@ -1074,8 +1164,36 @@ matters.
   `supabase/functions/mcp-server/tools/componentSources.ts`); where those fit
   in the chat card, its preview says the next file is missing, not that the
   files pass 2 MiB.
+- On a phone's files screen the row above the project scrolls sideways, but the cut
+  edge does not say so: "Back to document" ends outside a screen of 390 px.
+- Undo can take two presses for one word in a component's text. When the answer to a
+  change made just before, in a code block or another field, comes between two
+  letters, the browser starts a new step there. Nothing is lost, and the steps stay
+  in order. To see it, hold that answer back in a test (`holdNote`) and let it go
+  in the middle of a word. The browser's step should stay open then.
+- On a Mac with an Apple chip, Chromium can crash in the browser tests ("Page
+  crashed", Playwright's build 1243, on an M2 and an M4). The crash reports are all
+  alike: a worker that has just started stops at an illegal instruction which is a
+  valid one, in code the browser made itself. That looks like the browser's own
+  fault. It was seen while diagrams were compared or drawn in a note, with an image,
+  and as a note's Source opened. The same tests pass when they run again. Look again
+  with the next Playwright.
+- Three browser tests fail now and then, for reasons of their own. In
+  `tests/browser/document-embeds.spec.ts`, "renaming an expanded child" can end
+  with `renamed.md.md`: the name is filled in while the dialog still adds the
+  extension. In `tests/mobile/source.spec.ts`, "native actions respect the
+  visible file" can ask what is open just before an opened dialog has closed the
+  file switcher and the native source editor (about 1 run in 50). In
+  `tests/browser/rendered-undo.spec.ts`, "undo and redo show the place they
+  changed" can find the page scrolled away again right after Undo brought the
+  place into view (about 1 run in 50). That one may be the app's.
 
-## Done
+## Earlier work
+
+- Undo in a live note keeps a place inside text restored by another editor,
+  and two people undoing the same deletion restore the letters once.
+  `liveStore.test.ts` covers overlapping deletions, private drafts, intentional
+  repetition and the random edits with seeds 812236864 and 915364208.
 
 - After a file or folder is renamed or moved in the app, each link in a note
   opens the file it opened before, written again only where it would not. The
@@ -1087,7 +1205,9 @@ matters.
 - In a note's Rendered view, a click on a link puts the caret in its words and
   offers Open link and Edit link, which changes where it goes and leaves the
   rest of its Markdown as written. Command-click or Ctrl-click opens it at once,
-  as does a click by someone who can only read the note.
+  as does a click by someone who can only read the note. Command+K or Ctrl+K, and
+  a web address pasted over words, make a link of the words selected, and Edit
+  link can take a link off.
   `rendered-links.spec.ts` covers it in Chromium, Firefox and on a phone.
 
 - What is pasted in Rendered comes in as headings, lists, tasks, tables, code

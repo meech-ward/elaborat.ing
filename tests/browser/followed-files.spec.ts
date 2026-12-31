@@ -72,7 +72,7 @@ test("a note moved elsewhere stays open at its new path in the view it was in, a
   await expect.poll(() => saved(project)).toEqual({ "notes/roadmap.md": EDITED, "other.md": OTHER })
 })
 
-test("unsaved edits go with a note moved elsewhere, and nothing is left at its old path", async ({ page }) => {
+test("unsaved edits go with a note moved elsewhere, and nothing is left at its old path", { tag: "@private-draft" }, async ({ page }) => {
   const project = await openNote(page)
   await typeMine(page)
   await elsewhere(project, { op: "move", path: "plan.md", to: "roadmap.md" })
@@ -96,7 +96,7 @@ const hasKeyboard = (page: Page, view: "Rendered" | "Source") => view === "Rende
 // A deleted note goes on in the same editor. A moved one opens again at its new
 // path, so it waits for a pause and then puts the person back where they were.
 for (const view of ["Rendered", "Source"] as const) for (const change of ["moved", "deleted"] as const)
-  test(`typing in ${view} goes on when the note is ${change} elsewhere`, async ({ page }) => {
+  test(`typing in ${view} goes on when the note is ${change} elsewhere`, { tag: change === "moved" ? "@private-draft" : "@ordinary-editor" }, async ({ page }) => {
     const project = await openNote(page)
     await showView(page, view)
     if (view === "Rendered") await words(page).click()
@@ -114,7 +114,7 @@ for (const view of ["Rendered", "Source"] as const) for (const change of ["moved
     await expect.poll(() => saved(project)).toEqual({ [change === "moved" ? "roadmap.md" : "plan.md"]: text, "other.md": OTHER })
   })
 
-test("a note deleted elsewhere closes its tab", async ({ page }) => {
+test("a note deleted elsewhere closes its tab", { tag: "@ordinary-editor" }, async ({ page }) => {
   const project = await openNote(page)
   await elsewhere(project, { op: "delete", path: "plan.md" })
   await expect(page.getByText("plan.md was deleted, so its tab closed.", { exact: true })).toBeVisible()
@@ -122,7 +122,7 @@ test("a note deleted elsewhere closes its tab", async ({ page }) => {
   await expect(inExplorer(page, "plan.md")).toHaveCount(0)
 })
 
-test("a note deleted elsewhere with unsaved edits stays open as a file not saved yet, and Save creates it again", async ({ page }) => {
+test("a note deleted elsewhere with unsaved edits stays open as a file not saved yet, and Save creates it again", { tag: "@ordinary-editor" }, async ({ page }) => {
   const project = await openNote(page)
   await typeMine(page)
   await elsewhere(project, { op: "delete", path: "plan.md" })
@@ -132,7 +132,7 @@ test("a note deleted elsewhere with unsaved edits stays open as a file not saved
   await expect.poll(() => saved(project)).toEqual({ "plan.md": EDITED, "other.md": OTHER })
 })
 
-test("unsaved edits follow their own note, not another one that takes its name", async ({ page, appErrors }) => {
+test("unsaved edits follow their own note, not another one that takes its name", { tag: "@private-draft" }, async ({ page, appErrors }) => {
   appErrors.expect("was changed elsewhere")
   const project = await openNote(page, { "plan.md": PLAN, "draft.md": "# New plan\n" })
   await typeMine(page)
@@ -145,7 +145,7 @@ test("unsaved edits follow their own note, not another one that takes its name",
   await expect.poll(() => saved(project)).toEqual({ "old.md": EDITED, "plan.md": "# New plan\n" })
 })
 
-test("an embedded note edited without a tab of its own keeps its edits when it moves elsewhere", async ({ page }) => {
+test("an embedded note edited without a tab of its own keeps its edits when it moves elsewhere", { tag: "@private-draft" }, async ({ page }) => {
   const project = await openProject(page, { "parent.mdx": '# Parent\n\n<Document src="child.md" />\n', "child.md": "Child words.\n" }, "parent.mdx")
   await showView(page, "Rendered")
   const child = frameOf(page).frameLocator("iframe").locator("p").filter({ hasText: "Child words." })
@@ -163,7 +163,7 @@ test("an embedded note edited without a tab of its own keeps its edits when it m
   await expect(frameOf(page).locator("p").filter({ hasText: "Child words." })).toHaveText("Child words. Mine.", { timeout: 15_000 })
 })
 
-test("an embedded note deleted elsewhere says so once, and Save creates it again with its edits", async ({ page }) => {
+test("an embedded note deleted elsewhere says so once, and Save creates it again with its edits", { tag: "@ordinary-editor" }, async ({ page }) => {
   const project = await openProject(page, { "parent.mdx": '# Parent\n\n<Document src="child.md" />\n', "child.md": "Child words.\n", "other.md": OTHER }, "other.md")
   await inExplorer(page, "parent.mdx").click()
   await showView(page, "Rendered")
@@ -184,7 +184,7 @@ test("an embedded note deleted elsewhere says so once, and Save creates it again
   await expect.poll(() => saved(project)["child.md"]).toBe("Child words. Mine. More.\n")
 })
 
-test("a note whose suggestions the project does not have yet stays open where it was until they are settled", async ({ page, appErrors }) => {
+test("a note whose suggestions the project does not have yet stays open where it was until they are settled", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   const stale = "The accepted file changed or moved."
   appErrors.expect(stale)
   appErrors.expect("This review or its saved file changed.")
@@ -210,7 +210,7 @@ test("a note whose suggestions the project does not have yet stays open where it
   expect(await tabs(page)).toEqual(["roadmap.md"])
 })
 
-test("edits kept on this device say so when a newer version was saved since, and Save does not replace it unseen", async ({ page, appErrors }) => {
+test("edits kept on this device say so when a newer version was saved since, and Save does not replace it unseen", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   const project = await openNote(page)
   await typeMine(page)
   await expect(page.getByRole("tab", { name: "plan.md, unsaved changes" })).toBeVisible()

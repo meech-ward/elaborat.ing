@@ -19,6 +19,7 @@ export async function prepareProjectLeave(
     for (const [path, session] of entries) {
       const state = session.state();
       if (state.saving || state.pending) throw new Error(`${path} has an edit or operation in progress. Wait for it to finish before leaving.`);
+      if (durableDrafts && session.storedImage) continue;
       if (!state.reconciled) throw new Error(`${path} is not reconciled. Save or reload it before leaving.`);
       if (state.dirty && !durableDrafts) throw new Error(`${path} has unsaved changes. Save them, or close that tab and confirm discard, before leaving.`);
       if (durableDrafts && !session.persistDraft) throw new Error(`${path} cannot confirm its local draft. Save or retry before leaving.`);
@@ -27,7 +28,7 @@ export async function prepareProjectLeave(
   try {
     for (const [, session] of entries) session.freeze();
     check();
-    if (durableDrafts) for (const [, session] of entries) await session.persistDraft!();
+    if (durableDrafts) for (const [, session] of entries) await session.persistDraft?.();
     await flush();
     check();
     return release;

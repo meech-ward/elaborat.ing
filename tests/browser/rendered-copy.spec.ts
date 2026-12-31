@@ -19,7 +19,7 @@ const notice = (page: Page) => page.getByText(/^Edit not applied|Paste again/)
 const TABLE = "| a | b |\n|:--|--:|\n| `1` | **2** |"
 const CODE = "```js\nlet a = 1;\n\nlet b;\n```"
 const DRAWING = '<Drawing src="flows/a.excalidraw" />'
-const ALL = `Start here\n\n# Title\n\nSome *bold* words\nwrapped **here** too.\n\n- one\n- two\n  1. deep\n\n${CODE}\n\n${TABLE}\n\n${DRAWING}\n\n<Note title="Hi">\n  Body with **bold**.\n</Note>\n\n- [ ] open\n- [x] done\n\n> Quoted\n> \n> - a\n>   \`\`\`sh\n>   npm i\n>   \`\`\`\n\n---\n\nLast words ![cat](images/cat.png) here.\n`
+const ALL = `Start here\n\n# Title\n\nSome *bold* words\nwrapped **here** too.\n\n- one\n- two\n  1. deep\n\n${CODE}\n\n${TABLE}\n\n${DRAWING}\n\n<Note title="Hi">\n  Body with **bold**.\n</Note>\n\n- [ ] open\n- [x] done\n\n> Quoted\n>\n> - a\n>   \`\`\`sh\n>   npm i\n>   \`\`\`\n\n---\n\nLast words ![cat](images/cat.png) here.\n`
 
 test.describe("in a note", () => {
   let errors: string[]
@@ -139,7 +139,7 @@ test.describe("in a note", () => {
   test("a copy is Markdown for a text box, and tables, code and text for other apps", async ({ page }) => {
     await selectAll(page, ALL)
     const { "text/plain": text, "text/html": html } = await take(editor(page), "copy")
-    expect(text).toBe(ALL.trim().replace("> \n> - a\n", ">\n> - a\n>\n"))
+    expect(text).toBe(ALL.trim().replace(">\n> - a\n", ">\n> - a\n>\n"))
     const shown = await page.evaluate((html) => {
       const { body } = new DOMParser().parseFromString(html, "text/html")
       return {

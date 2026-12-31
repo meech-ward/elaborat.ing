@@ -1,6 +1,7 @@
 // One person's open review of a live note, as plain data. No I/O.
 import { placeSuggestions, withoutPlace, type Displaced, type Suggestion } from "../../../shared/suggestion-placement"
-import { mergeText } from "../../../shared/text-merge"
+import { splitsPair } from "../../../shared/sourceText"
+import { mergeText, textChanges } from "../../../shared/text-merge"
 import type { ReviewProvenance } from "./review"
 
 /** The stored review: a row of `note_reviews`, as far as this needs it. */
@@ -44,7 +45,26 @@ export function difference(before: ReadonlyMap<string, Words>, after: ReadonlyMa
   return { written, removed: [...before.keys()].filter((id) => !after.has(id)) }
 }
 
-/** The stored review with what this person changed since `seen`. `waiting` has no place in the stored text, or is beside another suggestion. */
+/** A review holds this many, with and without a place in the note together (note_reviews.sql). */
+export const MOST = 256
+
+/**
+ * Where `text` has words that `stored` does not: typed a moment ago, or in a
+ * private draft. An addition right beside them has the same place in `stored`
+ * as they will have, and could end up on their other side.
+ */
+function besideNew(stored: string, text: string): (item: Suggestion) => boolean {
+  if (stored === text) return () => false
+  let shift = 0
+  const added = textChanges(stored, text).flatMap(({ from, to, insert }) => {
+    const at = from + shift
+    shift += insert.length - (to - from)
+    return insert ? [{ from: at, to: at + insert.length }] : []
+  })
+  return ({ from, to }) => from === to && added.some((words) => words.from <= from && from <= words.to)
+}
+
+/** The stored review with what this person changed since `seen`. `waiting` has no place in the stored text, is beside another suggestion or words that are not saved, or is one more than a review holds. */
 export function storedReview(
   seen: ReadonlyMap<string, Words>,
   local: Local,
@@ -64,11 +84,14 @@ export function storedReview(
   const gone = new Set(removed),
     before = new Map(stored.payload.suggestions.map((item) => [item.id, item])),
     waiting: Item[] = [...held, ...written.filter((item) => placed.displaced.some((lost) => lost.id === item.id))]
+  const unsaved = besideNew(stored.payload.base, local.base)
+  const early = new Set(local.suggestions.filter((item) => !before.has(item.id) && unsaved(item)).map(({ id }) => id))
   let suggestions = stored.payload.suggestions.filter((item) => !gone.has(item.id))
   // New words for a stored suggestion take its place. When they have to wait, it stays as it is: others still see it.
   for (const item of [...placed.suggestions].sort((a, b) => Number(before.has(b.id)) - Number(before.has(a.id)))) {
     const others = suggestions.filter((other) => other.id !== item.id)
-    if (others.some((other) => item.from <= other.to && other.from <= item.to) || stored.displaced.some((other) => other.id === item.id))
+    if (others.some((other) => item.from <= other.to && other.from <= item.to) || stored.displaced.some((other) => other.id === item.id) ||
+      early.has(item.id) || (!before.has(item.id) && others.length + stored.displaced.length >= MOST))
       waiting.push(items(local).get(item.id)!)
     else {
       const { sourceIds } = before.get(item.id) ?? {}
@@ -100,11 +123,13 @@ export function settle(
   sent: ReadonlyMap<string, readonly Words[]>,
   decided: ReadonlyMap<string, Decided>,
   holds: ReadonlyMap<string, readonly string[]>,
+  text: string,
   continued: (item: Item, accepted: Decided[]) => Displaced | null,
-): { seen: Map<string, Words>; local: Local; holds: Map<string, string[]> } {
+): { seen: Map<string, Words>; local: Local; holds: Map<string, string[]>; continuedIds: Set<string> } {
   const next = new Map(seen),
     held = new Map<string, string[]>(),
     renewed = new Set<string>(),
+    continuedIds = new Set<string>(),
     moved: Displaced[] = []
   const each = <T extends Item>(item: T): T[] => {
     const others = holds.get(item.id) ?? [],
@@ -112,7 +137,14 @@ export function settle(
       accepted = others.flatMap((id) => (!stored.has(id) && decided.get(id)?.action === "accept" ? [decided.get(id)!] : []))
     const move = (id: string, ends: Decided[]) => {
       const form = continued(item, ends)
-      if (form) moved.push({ ...form, id })
+      if (form) {
+        moved.push({ ...form, id })
+        // Only a known deletion at this exact place proves where the
+        // author's follow-up belongs. Shorter context can match elsewhere.
+        if (!form.expected && !lone(item) && item.expected &&
+          ends.some(end => end.expected === item.expected && !end.insert) &&
+          text === local.base.slice(0, item.from) + local.base.slice(item.to)) continuedIds.add(id)
+      }
       if (pending.length) held.set(id, pending)
       return []
     }
@@ -155,7 +187,7 @@ export function settle(
     // Taken away here, but someone put other words in it since: theirs stay, and come back on screen.
     if (!now || renewed.has(id) || (!here.has(id) && !same(now, words))) next.delete(id)
   }
-  return { seen: next, local: { base: local.base, suggestions, displaced: [...displaced, ...moved] }, holds: held }
+  return { seen: next, continuedIds, local: { base: local.base, suggestions, displaced: [...displaced, ...moved] }, holds: held }
 }
 
 /** More would only be a long passage of one repeated character. */
@@ -217,7 +249,7 @@ export function acceptedForm(item: Item, base: string, accepted: readonly Words[
     const fits = new Map<string, Displaced>()
     for (const wider of forms) {
       const form = near(wider, by),
-        place = placeSuggestions(text, [], [form], text).suggestions[0]
+        place = placeSuggestions(text, [], [form], text, new Set([form.id])).suggestions[0]
       if (place) fits.set(JSON.stringify([place.from, form.expected, form.insert]), form)
     }
     const [form] = fits.values()
@@ -253,4 +285,49 @@ export function shownReview(stored: ReviewRow | null, base: string, sent: Readon
   const all = [...keep.suggestions, ...own.suggestions].sort((a, b) => a.from - b.from || a.to - b.to)
   const together = placeSuggestions(base, all, [], base)
   return { base, suggestions: together.suggestions, displaced: [...keep.displaced, ...own.displaced, ...together.displaced] }
+}
+
+/** What someone wrote in suggestions of others that they may not change: `id` is the one that has the words here, `of` are theirs, as they are stored. */
+export type InOthers = { id: string; of: Item[]; change: Words }
+/**
+ * The person's own words in others' suggestions, told apart from the words of
+ * those who made them. `seen` is the stored review as this copy knows it.
+ */
+export function inOthers(record: ReviewRow | null, seen: ReadonlyMap<string, Words>, local: Local, userId: string): InOthers[] {
+  if (record?.status !== "open") return []
+  const here = items(local)
+  const touched = [...items({ suggestions: record.payload.suggestions, displaced: record.displaced }).values()].filter(({ id }) => {
+    const known = seen.get(id),
+      now = here.get(id)
+    return known && authorOf(record, id) !== userId && !(now && same(now, known))
+  })
+  if (!touched.length) return []
+  // The review as the others see it, in the text here.
+  const clean = shownReview(record, local.base, new Map(), { base: local.base, suggestions: [], displaced: [] }),
+    theirs = items(clean),
+    left = new Map(touched.map(({ id }) => [id, theirs.get(id)!]))
+  const found: InOthers[] = []
+  for (const item of local.suggestions) {
+    const of = [...left.values()].filter((other) => other && (other.id === item.id || (!lone(other) && !here.has(other.id) && other.from <= item.to && item.from <= other.to)))
+    if (!of.length) continue
+    for (const { id } of of) left.delete(id)
+    // Their words around it, in the text this one replaces.
+    let before = "",
+      at = item.from
+    for (const other of of)
+      if (!lone(other)) {
+        before += local.base.slice(at, other.from) + other.insert
+        at = other.to
+      }
+    before += local.base.slice(at, item.to)
+    let head = 0,
+      tail = 0
+    const most = Math.min(before.length, item.insert.length)
+    while (head < most && before[head] === item.insert[head]) head++
+    while (tail < most - head && before.at(-1 - tail) === item.insert.at(-1 - tail)) tail++
+    while (head && splitsPair(before, head)) head--
+    while (tail && splitsPair(before, before.length - tail)) tail--
+    found.push({ id: item.id, of, change: { expected: before.slice(head, before.length - tail), insert: item.insert.slice(head, item.insert.length - tail) } })
+  }
+  return found
 }

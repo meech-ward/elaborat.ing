@@ -100,6 +100,28 @@ export function mapThroughText(before: string, after: string): (offset: number) 
   return (offset) => throughChange(offset, from, to, to + delta, lines && delta > 0 && from < before.length);
 }
 
+/** Anchor an unchanged selection to either surviving end, without including
+ * insertions just outside it. Carets still follow the editor's ordinary map. */
+export function mapSelection(
+  { anchor, head }: { anchor: number; head: number },
+  map: (position: number) => number,
+  matches: (from: number, to: number, at: number) => boolean,
+): { anchor: number; head: number } {
+  if (anchor === head) {
+    const at = map(anchor);
+    return { anchor: at, head: at };
+  }
+  const from = Math.min(anchor, head), to = Math.max(anchor, head);
+  const length = to - from;
+  let start = map(from), end = map(to);
+  if (start !== end) {
+    if (matches(from, to, start)) end = start + length;
+    else if (end >= length && matches(from, to, end - length)) start = end - length;
+    else if (start > end) end = start;
+  }
+  return anchor < head ? { anchor: start, head: end } : { anchor: end, head: start };
+}
+
 type Stretch = { from: number; to: number; newTo: number };
 
 /** Where two runs of content that begin at `at` differ, from the first different character to the last. */
@@ -140,8 +162,13 @@ function blocksChanged(before: Fragment, after: Fragment, at: number): Stretch |
   if (before.childCount - first - last === 1 && after.childCount - first - last === 1) {
     const was = before.child(first);
     const now = after.child(first);
-    if (!was.isLeaf && was.sameMarkup(now))
-      return was.isTextblock ? narrowed(was.content, now.content, from + 1) : blocksChanged(was.content, now.content, from + 1);
+    // Marks and heading levels do not change positions in the text.
+    if (was.isTextblock && now.isTextblock && was.content.size === now.content.size &&
+        was.textBetween(0, was.content.size, "", "\ufffc") === now.textBetween(0, now.content.size, "", "\ufffc")) return null;
+    // Even a paragraph becoming a heading has a text range of its own.
+    // Mapping to the outer boundary would resolve into the following block.
+    if (was.isTextblock && now.isTextblock) return narrowed(was.content, now.content, from + 1);
+    if (!was.isLeaf && was.sameMarkup(now)) return blocksChanged(was.content, now.content, from + 1);
   }
   return narrowed(before.cut(from - at, to - at), after.cut(from - at, newTo - at), from);
 }

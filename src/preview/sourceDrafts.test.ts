@@ -382,6 +382,164 @@ test('a title typed where there was none goes on in the property made for it', (
   expect(store.recovery).toEqual([]);
 });
 
+const others = (from: number, to: number, insertLength: number, fromRevision = 1) => ({ fromRevision, others: true, patches: [{ from, to, insertLength }] });
+/** A field at `region` with `typed` in it, open and with the caret at its end, as someone else's version of the note comes. */
+const typing = (typed: string, cell = false) => {
+  const sent: unknown[] = [], store = new SourceDraftStore(message => sent.push(message));
+  store.beginRender('session-test', 1); store.finishRender([region]);
+  store.capture(region, { value: typed, start: typed.length, end: typed.length, focused: true }, 'Body', cell);
+  return { store, sent };
+};
+
+test('what is typed in a field stays there when someone else changes the note around it', () => {
+  const { store } = typing('Body typed');
+  expect(store.touched(others(3, 3, 6).patches)).toBe(false);
+  store.beginRender('session-test', 2, others(3, 3, 6));
+  const moved = { ...region, from: 26, to: 30 };
+  expect(store.get(moved, 'Body')).toMatchObject({ value: 'Body typed', start: 10, focused: true });
+  store.finishRender([moved]);
+  expect(store.recovery).toEqual([]);
+});
+
+test('and beside what they write in the same field', () => {
+  for (const cell of [false, true]) {
+    const { store } = typing('Body typed', cell);
+    expect(store.touched(others(20, 20, 4).patches)).toBe(true);
+    store.beginRender('session-test', 2, others(20, 20, 4));
+    const now = { from: 20, to: 28, expected: 'New Body' };
+    // Asked twice, as React draws twice, it answers the same.
+    for (let time = 0; time < 2; time++)
+      expect(cell ? store.cell(now, 'New Body') : store.get(now, 'New Body')).toMatchObject({ value: 'New Body typed', start: 14, end: 14, focused: true });
+    store.finishRender([now]);
+    expect(store.recovery).toEqual([]);
+  }
+});
+
+test('a text beside it that they added is not the one it was typed in', () => {
+  const { store } = typing('Body typed', true);
+  // `x | ` put before the cell: both cells touch the place.
+  store.beginRender('session-test', 2, others(20, 20, 4));
+  const added = { from: 20, to: 21, expected: 'x' }, own = { from: 24, to: 28, expected: 'Body' };
+  expect(store.cell(added, 'x')).toBeUndefined();
+  expect(store.cell(own, 'Body')).toMatchObject({ value: 'Body typed' });
+  store.finishRender([added, own]);
+  expect(store.recovery).toEqual([]);
+});
+
+test('of a text that became several, the one typed in takes it', () => {
+  const { store } = typing('Body typed', true);
+  // `**Bo**dy`
+  store.beginRender('session-test', 2, { fromRevision: 1, others: true, patches: [{ from: 20, to: 20, insertLength: 2 }, { from: 22, to: 22, insertLength: 2 }] });
+  const first = { from: 22, to: 24, expected: 'Bo', baseline: 'Bo' }, second = { from: 26, to: 28, expected: 'dy', baseline: 'dy' };
+  expect(store.cell(first, 'Bo')).toBeUndefined();
+  expect(store.cell(second, 'dy')).toBeUndefined();
+  expect(store.placeByTyping([first, second], true)).toEqual([second]);
+  expect(store.get(second)).toMatchObject({ value: 'dy typed', start: 8 });
+  store.finishRender([first, second]);
+  expect(store.recovery).toEqual([]);
+});
+
+test('typed in a field someone else took out, it can be recovered', () => {
+  const { store } = typing('Body typed');
+  store.beginRender('session-test', 2, others(10, 40, 0));
+  expect(store.get({ from: 10, to: 14, expected: 'Next' }, 'Next')).toBeUndefined();
+  store.finishRender([{ from: 10, to: 14, expected: 'Next' }]);
+  expect(store.recovery.map(item => item.value)).toEqual(['Body typed']);
+});
+
+test('typed in a text that took in what is beside it, it goes on in that one', () => {
+  for (const [typed, patch, now, baseline, value, start] of [
+    ['Body typed', { from: 25, to: 25, insertLength: 4 }, { from: 20, to: 29 }, 'Body\nNew', 'Body typed\nNew', 10],
+    ['Body typed', { from: 19, to: 19, insertLength: 4 }, { from: 19, to: 28 }, 'New Body', 'New Body typed', 14],
+  ] as const) {
+    const { store } = typing(typed, true);
+    expect(store.touched([patch])).toBe(false);
+    store.beginRender('session-test', 2, { fromRevision: 1, others: true, patches: [patch] });
+    const field = { ...now, expected: baseline, baseline };
+    expect(store.placeByTyping([field], true)).toEqual([field]);
+    expect(store.get(field)).toMatchObject({ value, start, focused: true });
+    store.finishRender([field]);
+    expect(store.recovery).toEqual([]);
+  }
+});
+
+test('the keyboard goes on in the text its own became, with all of it saved', () => {
+  const { store } = typing('Body', true);
+  store.beginRender('session-test', 2, { fromRevision: 1, others: true, patches: [{ from: 20, to: 20, insertLength: 2 }, { from: 22, to: 22, insertLength: 2 }] });
+  const texts = [{ from: 22, to: 24, expected: 'Bo', baseline: 'Bo' }, { from: 26, to: 28, expected: 'dy', baseline: 'dy' }];
+  expect(store.placeByTyping(texts, true)).toEqual([texts[1]]);
+  expect(store.get(texts[1])).toMatchObject({ value: 'dy', start: 2, focused: true });
+});
+
+test('a word put in the empty cell typed in is in that cell, not in the one beside it', () => {
+  const store = new SourceDraftStore(() => {}), empty = { from: 20, to: 20, expected: '' };
+  store.beginRender('session-test', 1); store.finishRender([empty]);
+  store.capture(empty, { value: 'typed', start: 5, end: 5, focused: true }, '', true);
+  // `|  | b |`: `New ` right after the bar, before the space the cell's text starts after.
+  store.beginRender('session-test', 2, others(19, 19, 4));
+  const cell = { from: 19, to: 22, expected: 'New', baseline: 'New' }, next = { from: 27, to: 28, expected: 'b', baseline: 'b' };
+  expect(store.placeByTyping([next, cell], true)).toEqual([cell]);
+  expect(store.get(cell)).toMatchObject({ value: 'typedNew', start: 5 });
+});
+
+test('of a row that moved, the cell typed in goes on where it is now', () => {
+  for (const typed of ['Body typed', 'Body']) {
+    const { store } = typing(typed, true);
+    store.beginRender('session-test', 2, { fromRevision: 1, others: true, patches: [{ from: 10, to: 40, insertLength: 0 }, { from: 60, to: 60, insertLength: 30 }] });
+    const same = { from: 12, to: 16, expected: 'Body', baseline: 'Body' }, moved = { from: 40, to: 44, expected: 'Body', baseline: 'Body' };
+    expect(store.cell(same, 'Body')).toBeUndefined();
+    expect(store.placeByTyping([same, moved], true)).toEqual([moved]);
+    expect(store.get(moved)).toMatchObject({ value: typed, start: typed.length, focused: true });
+    store.finishRender([same, moved]);
+    expect(store.recovery).toEqual([]);
+  }
+});
+
+test('undo in a field puts the caret where the typing began, wherever it was when the field was last looked at', () => {
+  const store = new SourceDraftStore(() => {});
+  store.beginRender('session-test', 1); store.finishRender([region]);
+  store.capture(region, { value: 'Body', start: 1, end: 1, focused: true }, 'Body');
+  store.capture(region, { value: 'Body t', start: 6, end: 6, focused: true }, 'Body');
+  expect(store.step(region, 'undo')).toEqual({ value: 'Body', start: 4, end: 4 });
+});
+
+test('all of a field is taken out: its text is not sent, and is offered for another place first', () => {
+  const { store, sent } = typing('Body typed');
+  // The space before a property goes with it, and nothing after it.
+  expect(store.touched(others(19, 24, 0).patches)).toBe(false);
+  store.beginRender('session-test', 2, others(19, 24, 0));
+  expect(store.placeByTyping([], false)).toEqual([]);
+  const offered: string[] = [];
+  store.landRest(field => { offered.push(field.value); return false; });
+  store.finishRender([]);
+  expect(offered).toEqual(['Body typed']);
+  expect(sent).toEqual([]);
+  expect(store.recovery.map(item => item.value)).toEqual(['Body typed']);
+});
+
+test('undo of what was typed in a field goes on in the version made with others\' changes', () => {
+  const { store } = typing('Body t');
+  store.capture(region, { value: 'Body typed', start: 10, end: 10, focused: true }, 'Body');
+  store.beginRender('session-test', 2, others(20, 20, 4));
+  const field = { from: 20, to: 28, expected: 'New Body', baseline: 'New Body' };
+  expect(store.get(field, 'New Body')).toMatchObject({ value: 'New Body typed' });
+  store.finishRender([field]);
+  expect(store.step(field, 'undo')).toEqual({ value: 'New Body', start: 8, end: 8 });
+  expect(store.step(field, 'undo')).toBeNull();
+  expect(store.step(field, 'redo')).toEqual({ value: 'New Body typed', start: 14, end: 14 });
+  // What is on its way is the note's to take back.
+  store.queue({ kind: 'prose-edit', session: 'session-test', revision: 2, ...field, value: 'New Body typed' });
+  expect(store.step(field, 'undo')).toBeNull();
+});
+
+test('of a number both changed, the person keeps their own', () => {
+  const store = new SourceDraftStore(() => {});
+  store.beginRender('session-test', 1); store.finishRender([region]);
+  store.capture(region, { value: '125', start: 3, end: 3, focused: true, saved: '125', number: true }, '12');
+  store.beginRender('session-test', 2, others(20, 24, 2));
+  expect(store.get({ from: 20, to: 22, expected: '40' }, '40')).toMatchObject({ value: '125', saved: '125' });
+});
+
 test('a component\'s first text is found between its tags, on the line made for it', () => {
   const { store, sent } = open([]);
   const place = { from: 30, to: 32, expected: '\n\n' }, text = { from: 31, to: 36, expected: 'First' };

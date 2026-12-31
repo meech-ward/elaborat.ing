@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { IDBFactory } from "fake-indexeddb"
 import { IndexedProjectDatabase } from "./database"
+import { ProjectFileStore } from "./fileStore"
 import type { LocalProject } from "./model"
 
 const project = (): LocalProject => ({
@@ -199,4 +200,30 @@ test("an inactive error thrown by callback code is not a native retry signal", a
     throw error
   })).rejects.toBe(error)
   expect(attempts).toBe(1)
+})
+
+test("a local save queues the entire batch before Firefox can finish its first write on reload", async () => {
+  const { db, inject } = database(), p = project()
+  await db.transaction(p.partition, "readwrite", tx => tx.putProject(p))
+  inject(() => {}) // saved versions before hashing
+  let committed = false
+  inject(tx => {
+    const store = tx.objectStore.bind(tx)
+    const files = store("files")
+    const put = files.put.bind(files)
+    files.put = value => {
+      const pending = put(value)
+      pending.addEventListener("success", () => {
+        if (committed) return
+        committed = true
+        tx.commit()
+      })
+      return pending
+    }
+  })
+  const store = new ProjectFileStore(db, p.partition, p.id)
+  await store.save(["a.md", "b.md"].map(path => ({ kind: "write", path, content: path, expectedRevision: null })))
+  expect(committed).toBe(true)
+  expect((await store.read("a.md")).content).toBe("a.md")
+  expect((await store.read("b.md")).content).toBe("b.md")
 })

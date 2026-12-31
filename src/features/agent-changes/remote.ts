@@ -72,6 +72,14 @@ export const AgentChangeContents = z.object({
   version: Version,
   content: z.nullable(z.string()),
   previous: z.nullable(z.object({ ...ImageFields, version: Version, content: z.nullable(z.string()) })),
+  /** Only a diagram Revert asks for the canvas and layout hidden from the list. */
+  companions: z.optional(z.array(z.object({
+    file_id: z.uuid(),
+    path: ProjectPath,
+    deleted: z.boolean(),
+    latest: z.boolean(),
+    previous: z.nullable(z.object({ path: ProjectPath, content: z.string() })),
+  }))),
 })
 export type AgentChangeContents = z.infer<typeof AgentChangeContents>
 
@@ -97,6 +105,10 @@ export function offline(): RemoteError {
   return new RemoteError("network", "Agent changes need a connection.")
 }
 
+export class MissingAgentChange extends RemoteError {
+  constructor() { super("invalid", "No such agent change") }
+}
+
 export class SupabaseAgentChangesRemote implements AgentChangesRemote {
   constructor(private readonly supabase: Pick<SupabaseClient, "rpc">) {}
 
@@ -108,6 +120,7 @@ export class SupabaseAgentChangesRemote implements AgentChangesRemote {
       throw offline()
     }
     if (response.error) {
+      if (name === "get_agent_change" && response.error.code === "22023") throw new MissingAgentChange()
       const error = classify(response.error)
       throw error.kind === "network" ? offline() : error
     }

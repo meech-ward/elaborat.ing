@@ -38,13 +38,26 @@ function createFileActions() {
 type FileActions = ReturnType<typeof createFileActions>;
 
 const TablineSlot = createContext<HTMLElement | null>(null);
+/** Beside the editor, for a panel of the open file. */
+const SidePanelSlot = createContext<HTMLElement | null>(null);
+export const useSidePanelSlot = () => useContext(SidePanelSlot);
 const TablineFileActions = createContext<FileActions | null>(null);
 
-export function TablineProvider({ slot, children }: { slot: HTMLElement | null; children: ReactNode }) {
+const CompactShare = createContext<(() => void) | undefined>(undefined);
+
+export function useCompactShare() {
+  return useContext(CompactShare);
+}
+
+export function TablineProvider({ slot, panel = null, share, children }: { slot: HTMLElement | null; panel?: HTMLElement | null; share?: () => void; children: ReactNode }) {
   const [actions] = useState(createFileActions);
   return (
     <TablineFileActions.Provider value={actions}>
-      <TablineSlot.Provider value={slot}>{children}</TablineSlot.Provider>
+      <CompactShare value={share}>
+        <SidePanelSlot.Provider value={panel}>
+          <TablineSlot.Provider value={slot}>{children}</TablineSlot.Provider>
+        </SidePanelSlot.Provider>
+      </CompactShare>
     </TablineFileActions.Provider>
   );
 }

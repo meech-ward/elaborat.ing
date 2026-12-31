@@ -53,8 +53,8 @@ export interface ReviewProject {
   file(id: string): { id: string; path: string; version: number; content: string; kind: string } | null
   /** The note's live editing, with a room or without. */
   room(fileId: string): FakeLiveNotes | null
-  /** The project has a new revision. */
-  revise(): void
+  /** The project has a new revision. `only`: with nothing new in it but suggestions. */
+  revise(only?: 'suggestions'): void
   /** save_files with this one text. False when it is a conflict. */
   put(user: string, mutation: string, path: string, base: number, content: string): boolean
 }
@@ -192,6 +192,8 @@ export class FakeNoteReviews {
   readonly records = new Map<string, FakeReview>()
   /** Oldest first. */
   readonly decisions: FakeReviewDecision[] = []
+  /** Each time a review was stored: which suggestions it had, and when. */
+  readonly saves: { reviewId: string; ids: string[]; at: string }[] = []
   private readonly receipts = new Map<string, { actor: string; request: string; result: unknown }>()
   private ticks = 0
   constructor(private readonly project: ReviewProject) {}
@@ -330,7 +332,8 @@ export class FakeNoteReviews {
         ])
         next = this.store(review, user, { payload, suggestion_authors })
       }
-      this.project.revise()
+      this.project.revise('suggestions')
+      this.saves.push({ reviewId: next.id, ids, at: next.updated_at })
       return { review: next }
     })
   }

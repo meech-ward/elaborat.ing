@@ -223,6 +223,34 @@ test("the prop controls change the output, and saving changes only those props",
   )
 })
 
+test("a box in a component of one's own, clicked right after typing in one of its fields, is ticked", async ({ page }) => {
+  // The press sends what was typed, and the component is made anew with it: before the button is up, or after.
+  const box = `<section className="release-card"><h3>{title}</h3><p>{ready ? "ready" : "waiting"}</p><label><input type="checkbox" /> <span>Seen</span></label></section>`
+  const note = `${importCard}Intro.\n\n<ReleaseCard title="Launch" count={2} ready={false} />\n`
+  const { fake, id } = await openProject(page, { [MODULE]: releaseCard(box), "notes/box.mdx": note }, "notes/box.mdx")
+  await rendered(page)
+  const frame = frameOf(page)
+  const card = frame.locator("section.release-card"), title = frame.getByLabel("ReleaseCard title")
+  await title.fill("Launch 1")
+  await card.getByText("Seen").click()
+  await expect(card.locator("h3")).toHaveText("Launch 1")
+  await expect(card.getByRole("checkbox")).toBeChecked()
+  await expect(card.getByRole("checkbox")).toBeFocused()
+  await page.keyboard.press("Space")
+  await expect(card.getByRole("checkbox")).not.toBeChecked()
+
+  await title.fill("Launch 2")
+  const ready = (await frame.getByLabel("ReleaseCard ready").boundingBox())!
+  await page.mouse.move(ready.x + ready.width / 2, ready.y + ready.height / 2)
+  await page.mouse.down()
+  await page.waitForTimeout(100)
+  await page.mouse.up()
+  await expect(card.locator("p")).toHaveText("ready")
+  await expect(card.locator("h3")).toHaveText("Launch 2")
+  await save(page)
+  await expect.poll(() => fake.server.content(id, "notes/box.mdx")).toBe(note.replace("Launch", "Launch 2").replace("false", "true"))
+})
+
 test("Insert block lists the local and imported components, and inserts one", async ({ page }) => {
   const note = `${importCard}export const Greeting = ({ name }) => <p className="greeting">Hello, {name}!</p>\n\nIntro.\n`
   const { fake, id } = await openProject(page, { [MODULE]: releaseCard(), "notes/insert.mdx": note }, "notes/insert.mdx")
@@ -508,6 +536,40 @@ test("components keep their own state, clicks never edit the note, and replaced 
   await expect(frame.locator("button.toggle")).toHaveText([/^local (on|off)$/])
   await expect.poll(() => cleanups(page)).toContain("swap")
   expect(fake.server.content(id, notePath)).toBe(stateNote)
+})
+
+test("a component that changes its own size when it is measured leaves the note open for writing", async ({ page }) => {
+  const notePath = "notes/grows.mdx"
+  const note = `import { useEffect, useRef } from "react"
+
+export const Grows = () => {
+  const box = useRef(null)
+  useEffect(() => {
+    const observer = new ResizeObserver(() => {
+      if (box.current.offsetHeight < 60) box.current.style.height = box.current.offsetHeight + 20 + "px"
+    })
+    observer.observe(box.current)
+    return () => observer.disconnect()
+  }, [])
+  return <div ref={box} className="grows">Grows</div>
+}
+
+First words.
+
+<Grows />
+`
+  const { fake, id } = await openProject(page, { [notePath]: note }, notePath)
+  await rendered(page)
+  const frame = frameOf(page)
+  await expect.poll(() => frame.locator(".grows").evaluate((box: HTMLElement) => box.offsetHeight)).toBeGreaterThanOrEqual(60)
+  // The browser says "ResizeObserver loop completed with undelivered notifications", which is no failure.
+  await page.waitForTimeout(500)
+  await expect(page.getByText("Preview failed")).toHaveCount(0)
+  await frame.locator("p", { hasText: "First words." }).click()
+  await page.keyboard.press("End")
+  await page.keyboard.type(" More.")
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect.poll(() => fake.server.content(id, notePath)).toBe(note.replace("First words.", "First words. More."))
 })
 
 for (const [width, scheme] of [

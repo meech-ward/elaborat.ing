@@ -23,7 +23,7 @@ async function open(page: Page, path: string, content: string) {
   return { fake, id }
 }
 
-test("a note with a byte order mark opens unchanged in Source and Rendered, and a save keeps the mark", async ({ page }) => {
+test("a note with a byte order mark opens unchanged in Source and Rendered, and a save keeps the mark", { tag: "@private-draft" }, async ({ page }) => {
   const note = `${BOM}# Café \u{1F600}\r\n\r\nFirst paragraph \u{1F389} here.\r\n`
   const { fake, id } = await open(page, "notes/bom.md", note)
   const save = page.getByRole("button", { name: "Save", exact: true })

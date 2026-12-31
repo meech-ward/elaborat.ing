@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DocumentSnapshot, SourcePatch } from "@/features/document";
 import type { CommentMark, NoteCommentRequest } from "@/features/comments";
 import { Banner, BannerAction, LoadingLine, type Shortcut } from "@/features/design-system";
 import { moduleLoader, useModule } from "@/lib/moduleLoader";
 import type { ComponentDefinition } from "../document/componentCatalog";
 import type { NotePlace } from "./renderedHistory";
+import type { TypedEdit } from "@/lib/documentStore";
 import type { WriteIn } from "../document/writeIn";
-import { createSourceHandoff, type SourceEditorApi } from "./sourceBuffer";
+import { createSourceHandoff, type HistoryOwner, type SourceEditorApi } from "./sourceBuffer";
 
 export { parseErrorPosition } from "@/lib/sourceDiagnostics";
 
@@ -63,7 +64,18 @@ export interface SourceEditorProps {
   renderError: string | null;
   /** Exact old-source patches when the editor can faithfully describe its transaction. */
   captureChanges?: boolean;
-  onChange: (text: string, patches?: SourcePatch[]) => void;
+  /**
+   * Whose Undo and Redo these are. Given from the start or not at all; what it
+   * answers may change. With it, `onChange` says exactly what was typed.
+   */
+  historyOwner?: HistoryOwner;
+  /**
+   * Someone composes text here (Japanese, a phone keyboard's word), or has
+   * finished: others' changes must wait, because one under a composition
+   * scrambles it.
+   */
+  onComposing?: (on: boolean) => void;
+  onChange: (text: string, patches?: SourcePatch[], typed?: TypedEdit) => void;
   onCursor: (line: number, column: number) => void;
   onSave: () => void;
   /** Set while mounted: calls reach the code editor once it has loaded, and the text kept without it before. */
@@ -101,11 +113,14 @@ export function preloadSourceEditor(): void {
  * drawing only on its canvas, never loads Monaco.
  */
 export function SourceEditor(props: SourceEditorProps) {
-  const { visible, apiRef, documentText, documentId, onChange, readOnly } = props;
+  const { visible, apiRef, documentText, documentId, onChange: changed, readOnly, historyOwner } = props;
   const [handoff] = useState(() => createSourceHandoff(props.initialText, props.documentId));
+  // Setting the model from props also emits a change. A shared review can
+  // arrive meanwhile, and must never interpret that echo as a suggestion.
+  const onChange = useMemo<SourceEditorProps["onChange"]>(() => handoff.documentSync.editsOnly(changed), [changed, handoff]);
   useEffect(() => {
-    handoff.connect({ onChange, readOnly: Boolean(readOnly) });
-  }, [handoff, onChange, readOnly]);
+    handoff.connect({ onChange, readOnly: Boolean(readOnly), historyOwner });
+  }, [handoff, onChange, readOnly, historyOwner]);
   useEffect(() => {
     apiRef.current = handoff.api;
     return () => {
@@ -140,14 +155,14 @@ export function SourceEditor(props: SourceEditorProps) {
   const shown = mode !== null;
   if (mode === "touch" && touch.module) {
     const { TouchSourceEditor } = touch.module;
-    return <TouchSourceEditor {...props} handoff={handoff} onFull={() => { pendingPlace.current = handoff.api.place(); setMode("code-with-touch-controls"); }} />;
+    return <TouchSourceEditor {...props} onChange={onChange} handoff={handoff} onFull={() => { pendingPlace.current = handoff.api.place(); setMode("code-with-touch-controls"); }} />;
   }
   if (mode === "touch" && touch.error) {
     return <Banner tone="danger" action={<BannerAction onClick={touch.retry}>Try again</BannerAction>}>The source editor could not load.</Banner>;
   }
   if (showCode && module) {
     const { MonacoSourceEditor } = module;
-    const editor = <MonacoSourceEditor {...props} handoff={handoff} onShown={fullShown} />;
+    const editor = <MonacoSourceEditor {...props} onChange={onChange} handoff={handoff} onShown={fullShown} />;
     if (mode === "code") return editor;
     // iOS can send Undo to Monaco's input textarea without undoing the document.
     return <div hidden={!visible} className="flex h-full min-h-0 flex-col">

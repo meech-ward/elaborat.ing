@@ -13,9 +13,13 @@ import {
   hardBreak,
   leftBreak,
   liftItem,
+  lineBreakEnter,
   listItemBackspace,
   listItemDelete,
   listsJoined,
+  nestedStartEnter,
+  quoteStartEnter,
+  removeEmptyLine,
   toggleTask,
   trailingBreak,
   typedTogether,
@@ -487,6 +491,31 @@ for (const format of ["md", "mdx"] satisfies DocumentFormat[])
   });
 
 for (const format of ["md", "mdx"] satisfies DocumentFormat[])
+  test(`${format}: the last of a paragraph's text between two lists of one kind can go, and leaves its line to write on`, async () => {
+    for (const [note, expected] of [
+      ["- aa\n\n|T|\n\n- bb\n- cc\n", "- aa\n\n\n\n* bb\n* cc\n"],
+      ["* aa\n\n|Some *words*|\n\n* bb\n", "* aa\n\n\n\n- bb\n"],
+      ["1. aa\n\n|T|\n\n1. bb\n2. cc\n", "1. aa\n\n\n\n1) bb\n2) cc\n"],
+      ["- [ ] aa\n\n|T|\n\n- [x] bb\n", "- [ ] aa\n\n\n\n* [x] bb\n"],
+      // What is in the items stays as it is written.
+      ["- aa\n\n|T|\n\n- bb\n\n  ```js\n  a  =  1\n  ```\n\n  - cc\n- *dd*\n\nEnd\n", "- aa\n\n\n\n* bb\n\n  ```js\n  a  =  1\n  ```\n\n  - cc\n* *dd*\n\nEnd\n"],
+      // Lists that Markdown keeps apart already keep their markers.
+      ["- aa\n\n|T|\n\n* bb\n", "- aa\n\n\n\n* bb\n"],
+      ["- aa\n\n|T|\n\n1. bb\n", "- aa\n\n\n\n1. bb\n"],
+    ])
+      expect((await over(note, deleteSelection, format)).text).toBe(expected);
+
+    // Text goes on in the line, and without it they are one list again.
+    const text = "- aa\n\n\n\n* bb\n* cc\n", projection = await projectFluidSource(text, format), line = projection.doc.child(0).nodeSize + 1;
+    const state = EditorState.create({ doc: projection.doc, selection: TextSelection.create(projection.doc, line) });
+    const typed = await prepareFluidTransaction({ text, revision: 1, format }, projection, state.tr.insertText("New").steps.map((step) => step.toJSON()));
+    expect(typed.text).toBe("- aa\n\nNew\n\n* bb\n* cc\n");
+    let gone: Transaction | undefined;
+    expect(joining(removeEmptyLine(-1))(state, (tr) => (gone = tr))).toBe(true);
+    expect((await prepareFluidTransaction({ text, revision: 1, format }, projection, gone!.steps.map((step) => step.toJSON()))).text).toBe("- aa\n- bb\n- cc\n");
+  });
+
+for (const format of ["md", "mdx"] satisfies DocumentFormat[])
   test(`${format}: Enter over a selection of several blocks deletes it, then splits there`, async () => {
     const enter = enterOver(chainCommands(splitListItem(fluidSchema.nodes.list_item), baseKeymap.Enter));
     for (const [note, expected, offset] of [
@@ -502,6 +531,27 @@ for (const format of ["md", "mdx"] satisfies DocumentFormat[])
       expect(made.caret.parentOffset).toBe(offset);
     }
   });
+
+test("Enter after spaces typed first on a line is Enter at the line's start", async () => {
+  const split = chainCommands(splitListItem(fluidSchema.nodes.list_item), baseKeymap.Enter);
+  const enter = enterOver(chainCommands(quoteStartEnter, nestedStartEnter, lineBreakEnter(split), split));
+  const pressed = (state: EditorState) => {
+    let made: Transaction | undefined;
+    expect(enter(state, (tr) => (made = tr))).toBe(true);
+    return made!;
+  };
+  for (const note of ["Alpha beta\n", "One\nAlpha beta\n", "- top\n\n  Alpha beta\n- other\n", "- Alpha beta\n", "> Alpha beta\n", "> One\n>\n> Alpha beta\n"])
+    for (const spaces of [" ", "   "]) {
+      const { state } = await at(note, "Alpha", 0);
+      const start = pressed(state), made = pressed(state.apply(state.tr.insertText(spaces)));
+      expect(made.doc.eq(start.doc), note).toBe(true);
+      expect(made.selection.head).toBe(start.selection.head);
+      expect(made.steps.length).toBe(1);
+    }
+  // Code has the spaces it starts with.
+  const { state } = await at("`Alpha` beta\n", "Alpha", 0);
+  expect(pressed(state.apply(state.tr.insert(1, fluidSchema.text(" ", [fluidSchema.marks.code.create()])))).doc.firstChild!.textContent).toBe(" ");
+});
 
 test("Backspace at a quote in an item takes its text out as a paragraph of its own", async () => {
   for (const format of ["md", "mdx"] satisfies DocumentFormat[]) {

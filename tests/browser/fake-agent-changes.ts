@@ -5,8 +5,8 @@ import { RemoteError } from "../../src/features/project-storage/remote.ts"
  * The agent changes functions of `supabase/schemas/agent_changes.sql`, in
  * memory, over the fake project server's projects: the versions an agent
  * saved (recorded by `save`, which saves through the server as the agent
- * would), listed without contents and fetched one at a time, and each
- * person's seen marker.
+ * would, or edits of live notes, which are in the server's versions), listed
+ * without contents and fetched one at a time, and each person's seen marker.
  */
 
 type Change = {
@@ -17,7 +17,7 @@ type Change = {
   deleted: boolean
   content: string | null
   created_at: string
-  author: string
+  author: string | null
   agent: string | null
   previous: { version: number; path: string; deleted: boolean; content: string | null } | null
   thread: { id: string; comment_id: string; opening: string | null } | null
@@ -33,7 +33,7 @@ export class FakeAgentChanges {
   constructor(private readonly server: FakeProjectServer) {}
 
   static handles(rpc: string): boolean {
-    return ["list_agent_changes", "get_agent_change", "count_agent_changes", "mark_agent_changes_seen"].includes(rpc)
+    return ["list_agent_changes", "list_agent_versions", "get_agent_change", "count_agent_changes", "mark_agent_changes_seen"].includes(rpc)
   }
 
   /** Put `content` at `path` as `user`'s agent (named `agent`): a new version on the server, recorded as an agent change. */
@@ -88,13 +88,30 @@ export class FakeAgentChanges {
     return file
   }
 
+  /** What agents changed in live notes. Nobody records those here, so they are read from the files' versions. */
+  private inLiveNotes(projectId: string): Change[] {
+    const recorded = new Set(this.changes.map(({ file_id, version }) => `${file_id}:${version}`))
+    const files = new Set(this.server.projects.get(projectId)!.history.map(({ fileId }) => fileId))
+    return [...files].flatMap((file_id) => {
+      const rows = this.server.versionsOf(projectId, file_id)
+      return rows.flatMap(({ version, path, content, created, author, agent }, index) => {
+        if (agent === null || recorded.has(`${file_id}:${version}`)) return []
+        const before = rows[index - 1]
+        return [{
+          projectId, file_id, version, path, deleted: content === null, content, created_at: new Date(created).toISOString(), author, agent, thread: null,
+          previous: before ? { version: before.version, path: before.path, deleted: before.content === null, content: before.content } : null,
+        }]
+      })
+    })
+  }
+
   call(user: string, rpc: string, args: Args): unknown {
     if (this.server.offline) throw new RemoteError("network", "Failed to fetch")
     const projectId = String(args.project_id)
     const project = this.server.projects.get(projectId)
     if (!project || !this.server.role(user, project)) throw new RemoteError("access", "Project unavailable")
     const seen = this.seen.get(`${projectId}:${user}`) ?? 0
-    const mine = this.changes.filter((change) => change.projectId === projectId).sort((a, b) => b.version - a.version || a.path.localeCompare(b.path))
+    const mine = [...this.changes.filter((change) => change.projectId === projectId), ...this.inLiveNotes(projectId)].sort((a, b) => b.version - a.version || a.path.localeCompare(b.path))
     switch (rpc) {
       case "count_agent_changes":
         return Math.min(100, mine.filter((change) => change.version > seen).length)
@@ -103,6 +120,8 @@ export class FakeAgentChanges {
         this.seen.set(`${projectId}:${user}`, marked)
         return { project_id: projectId, seen: marked }
       }
+      case "list_agent_versions":
+        return mine.filter((change) => change.file_id === args.file_id).map(({ version }) => version)
       case "get_agent_change": {
         const change = mine.find((one) => one.file_id === args.file_id && one.version === args.version)
         if (!change) throw new RemoteError("invalid", "No such agent change")
@@ -138,7 +157,7 @@ export class FakeAgentChanges {
                 size: previous.content === null ? null : new TextEncoder().encode(previous.content).length,
                 same_content: previous.content === content,
               },
-              author: { user_id: author, email: this.server.emails.get(author) ?? null, name: this.server.nameOf(author) },
+              author: author === null ? null : { user_id: author, email: this.server.emails.get(author) ?? null, name: this.server.nameOf(author) },
               latest: current.get(file_id) === version,
             })),
         }

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { Node as PMNode } from 'prosemirror-model';
 import { fluidSchema } from '../features/rendered/fluidSchema';
-import { mapReadingAnchor, readingAnchor } from './readingPosition';
+import { mapReadingAnchor, mapRenderedSelection, readingAnchor } from './readingPosition';
 
 const paragraph = (text: string) => fluidSchema.node('paragraph', null, fluidSchema.text(text));
 const note = (...blocks: PMNode[]) => fluidSchema.node('doc', null, blocks);
@@ -83,4 +83,79 @@ test('editing one repeated paragraph does not move its selection into another co
   const mapped = mapReadingAnchor(readingAnchor(before, start), after);
   expect(mapped).toBe(after.child(0).nodeSize + 1 + 'Changed '.length);
   expect(after.textBetween(mapped, mapped + 'line'.length)).toBe('line');
+});
+
+test('a backwards selection across paragraphs keeps its words even when only one entire block survives', () => {
+  const before = note(paragraph('old'), paragraph('keep this'), paragraph('and these words'), paragraph('long tail '.repeat(20)), paragraph('end'));
+  const after = note(paragraph('a longer start'), paragraph('keep this'), paragraph('and these instead'), paragraph('long tail '.repeat(20)), paragraph('done'));
+  const { anchor, head } = mapRenderedSelection(before, after, {
+    anchor: positionOf(before, ' words'), head: positionOf(before, 'this'),
+  });
+  expect(after.textBetween(head, anchor, '/')).toBe('this/and these');
+});
+
+test('a rendered selection excludes text added at its start', () => {
+  const before = note(paragraph('see notes'));
+  const after = note(paragraph('see our notes'));
+  const { anchor, head } = mapRenderedSelection(before, after, { anchor: 5, head: 10 });
+  expect(after.textBetween(anchor, head)).toBe('notes');
+});
+
+test('a new paragraph below the caret does not send it to a repeated group', () => {
+  const group = [paragraph('Review'), paragraph('Ready'), paragraph('Next')];
+  const before = note(...group, paragraph('Later'), ...group);
+  const after = note(group[0], group[1], paragraph('Done'), group[2], paragraph('Later'), ...group);
+  const caret = group[0].nodeSize + 3;
+  expect(mapReadingAnchor(readingAnchor(before, caret), after)).toBe(caret);
+});
+
+test('matching the new introduction by coincidence does not move a selection', () => {
+  const body = ['Left', 'Ready', 'Right', 'End of the long report'].map(paragraph);
+  const before = note(paragraph('Old'), ...body, paragraph('End'));
+  const after = note(paragraph('Ready'), ...body, paragraph('Done'));
+  const at = positionOf(before, 'Ready');
+  expect(mapRenderedSelection(before, after, { anchor: at, head: at + 5 })).toEqual({ anchor: at + 2, head: at + 7 });
+});
+
+test('heading levels and inline formatting change without shifting the selected text', () => {
+  const heading = (level: number) => fluidSchema.node('heading', { level }, fluidSchema.text('Launch plan'));
+  const linked = (href: string) => fluidSchema.node('paragraph', null,
+    fluidSchema.text('Launch plan', [fluidSchema.marks.link.create({ href })]));
+  for (const [previous, updated] of [[heading(2), heading(3)], [linked('old'), linked('new')],
+    [paragraph('Launch plan'), fluidSchema.node('paragraph', null, fluidSchema.text('Launch plan', [fluidSchema.marks.strong.create()]))]]) {
+    const before = note(previous, paragraph('Body'));
+    const after = note(updated, paragraph('Body'));
+    for (const range of [{ anchor: 10, head: 10 }, { anchor: 10, head: 8 }])
+      expect(mapRenderedSelection(before, after, range)).toEqual(range);
+  }
+});
+
+test('a changed title keeps its caret in the replacement block', () => {
+  const before = note(paragraph('Old title'), paragraph('Body'));
+  const after = note(fluidSchema.node('heading', { level: 1 }, fluidSchema.text('Updated plan')), paragraph('Body'));
+  const at = positionOf(before, 'e');
+  const caret = mapReadingAnchor(readingAnchor(before, at), after);
+  expect(after.resolve(caret).parent).toBe(after.firstChild!);
+  expect(caret).toBe('Updated plan'.length + 1);
+});
+
+test('repeated paragraphs use the neighbouring list items when both ends of a note change', () => {
+  const items = fluidSchema.node('bullet_list', null, ['Pending', 'Milk', 'Pending', 'Bread'].map(label =>
+    fluidSchema.node('list_item', null, paragraph(label))));
+  const before = note(paragraph('Old introduction'), items, paragraph('Old ending'));
+  const after = note(paragraph('A longer introduction about the groceries'), items, paragraph('Done'));
+  const at = positionOf(before, 'Pending') + 2;
+  expect(mapReadingAnchor(readingAnchor(before, at), after)).toBe(positionOf(after, 'Pending') + 2);
+});
+
+test('typing on an edited list item never moves to an unchanged copy with the same neighbour', () => {
+  const list = (labels: string[]) => note(fluidSchema.node('bullet_list', null, labels.map(label =>
+    fluidSchema.node('list_item', null, paragraph(label)))));
+  for (const rest of [['Pending request', 'Pending request'], ['Owner', 'Pending request', 'Owner']]) {
+    const before = list(['Pending request', ...rest]);
+    const after = list(['Approved request', ...rest]);
+    const start = positionOf(list(['Pending request']), 'request');
+    const moved = positionOf(after, 'Approved') + 'Approved '.length;
+    expect(mapRenderedSelection(before, after, { anchor: start, head: start + 7 })).toEqual({ anchor: moved, head: moved + 7 });
+  }
 });

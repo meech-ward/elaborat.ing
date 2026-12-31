@@ -30,10 +30,10 @@ const imageIdentity = (reference:{path:string;revision?:number}) => `${reference
 const deferredPaths = (file: CardFile): string[] => [...new Set(file.embeds.flatMap((embed) => (embed?.status === "deferred" ? [embed.path] : [])))]
 
 /** What `within` settles to when no answer came in time. */
-const NO_ANSWER = Symbol("no answer")
+export const NO_ANSWER = Symbol("no answer")
 
 /** What `promise` settles to, or NO_ANSWER once `ms` pass without it. */
-function within<T>(promise: Promise<T>, ms: number): Promise<T | typeof NO_ANSWER> {
+export function within<T>(promise: Promise<T>, ms: number): Promise<T | typeof NO_ANSWER> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<typeof NO_ANSWER>((resolve) => {
     timer = setTimeout(() => resolve(NO_ANSWER), ms)
@@ -53,6 +53,7 @@ function withLoaded(file: CardFile, loaded: Loaded, loading: boolean): CardFile 
   const embeds = file.embeds.map((embed): CardEmbed | null => {
     if (embed?.status !== "deferred") return embed
     const got = loaded.get(embed.path)
+    if (!got && embed.kind === "diagram" && svgs[embed.path]) return { ...embed, status: "stale" }
     if (got === undefined) return loading ? { ...embed, status: "loading" } : embed
     if (!got) return embed
     if (got.svg) svgs[embed.path] = got.svg

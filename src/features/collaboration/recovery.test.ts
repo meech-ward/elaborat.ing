@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test"
 import { FakeLiveNotes } from "../../../supabase/functions/_shared/fakeLiveNotes"
-import { IDBFactory } from "fake-indexeddb"
+import { IDBFactory, IDBObjectStore } from "fake-indexeddb"
 import { LiveDatabase, LiveJournal, type SyncMode } from "./journal"
-import { acquireJournal, journalKey, journalName, sendWaiting, takeDraft, textLeft } from "./recovery"
+import { acquireJournal, journalKey, journalName, sendWaiting, takeDraft, takeLeft, textLeft } from "./recovery"
 import { LiveSession } from "./session"
 import { testDatabase, testRemote } from "./testing"
 
@@ -10,6 +10,7 @@ const ACCOUNT = "account-ada"
 /** Web Locks as tabs of one browser share them. */
 class Locks {
   private held = new Set<string>()
+  query = async () => ({ held: [...this.held].map((name) => ({ name })) })
   request = async (name: string, ...rest: unknown[]) => {
     const work = rest.at(-1) as (lock: unknown) => unknown,
       options = (rest.length > 1 ? rest[0] : {}) as { ifAvailable?: boolean; signal?: AbortSignal }
@@ -105,6 +106,26 @@ test("an open tab keeps its own journal, and a private draft is listed but never
   expect(await send()).toMatchObject([{ reason: "private", mode: "manual-live" }])
   expect(db.room!.source).not.toContain("Private.")
 })
+test("a note that opens while what was left is being sent has the private draft of the tab before", async () => {
+  const { open, send } = await world(),
+    draft = await open(new Tab(), "manual-live")
+  await draft.type("Private.")
+  await draft.close()
+  for (let round = 0; round < 20; round++) {
+    const sending = send()
+    for (let turn = 0; turn < round; turn++) await Promise.resolve()
+    const opened = await open(new Tab(), "manual-live")
+    expect(opened.session.text()).toContain("Private.")
+    await sending
+    await opened.close()
+  }
+  // Beside an open tab that has it, it is not waited for.
+  const first = await open(new Tab(), "manual-live"),
+    started = Date.now()
+  expect((await open(new Tab(), "manual-live")).session.text()).not.toContain("Private.")
+  expect(Date.now() - started).toBeLessThan(500)
+  await first.close()
+})
 test("text that is only on this device is listed with the note it is in, and a draft that was thrown away is gone", async () => {
   const { disk, note, open, send, left } = await world(),
     draft = await open(new Tab(), "manual-live")
@@ -133,7 +154,10 @@ test("a device remembers what was last looked at for each account and note, and 
   })
   const disk = new LiveDatabase(factory)
   expect(await disk.recall("ada", "note")).toBeNull()
-  await disk.keep("ada", "note", { sequence: 4 })
+  const journal = new LiveJournal(disk, "a key")
+  await journal.keep("ada", "note", () => ({ value: { sequence: 4 }, over: (kept) => kept === null }))
+  // Something newer is there: it stays.
+  await journal.keep("ada", "note", () => ({ value: { sequence: 3 }, over: (kept) => (kept as { sequence: number }).sequence < 3 }))
   expect(await disk.recall<{ sequence: number }>("ada", "note")).toEqual({ sequence: 4 })
   expect(await disk.recall("bob", "note")).toBeNull()
   const rooms = (await disk.get()).transaction("rooms").objectStore("rooms").getAllKeys()
@@ -166,6 +190,121 @@ test("a reloaded tab finds its own journal; two tabs never share one; a new tab 
   expect(third.key).toBe(b.key)
   expect(third.session.text()).toContain("From the second tab.")
 })
+test("a private draft that a tab left when it was closed goes on in the tab that has the note open", async () => {
+  const { db, disk, open, left, locks, note } = await world(),
+    here = await open(new Tab(), "manual-live"),
+    other = await open(new Tab(), "manual-live")
+  const take = () => takeLeft(disk, note, here.session, here.key, locks)
+  await here.type("Here.\n")
+  other.session.change([{ from: 0, to: 0, insert: "There.\n" }])
+  await other.session.persist()
+  // It is the other tab's as long as that has it open.
+  expect(await take()).toBe(false)
+  await other.close()
+  const heard: boolean[] = []
+  here.session.onText(({ remote }) => void heard.push(remote))
+  expect(await take()).toBe(true)
+  expect(here.session.text()).toBe("There.\n# Plan\n\nOne.\nHere.\n")
+  // It arrives, as others' words do: nobody typed it just now.
+  expect(heard).toEqual([true])
+  expect(await left()).toEqual([here.key])
+  expect(await take()).toBe(false)
+  here.session.history("undo")
+  expect(here.session.text()).toBe("There.\n# Plan\n\nOne.\n")
+  await here.close()
+  const again = await open(new Tab())
+  expect(again.session.text()).toBe("There.\n# Plan\n\nOne.\n")
+  await again.session.send()
+  expect(db.room).toBeNull()
+  await again.session.send(true)
+  expect(db.room!.source).toBe("There.\n# Plan\n\nOne.\n")
+})
+test("a draft that a tab left stays private in a note that is live, and what was typed there still goes", async () => {
+  const { db, disk, net, open, locks, note } = await world(),
+    here = await open(new Tab()),
+    other = await open(new Tab(), "manual-live")
+  other.session.change([{ from: 0, to: 0, insert: "Private.\n" }])
+  await other.session.persist()
+  await other.close()
+  net.online = false
+  await here.type("For everyone.\n")
+  expect(await takeLeft(disk, note, here.session, here.key, locks)).toBe(true)
+  expect(here.session.mode).toBe("manual-live")
+  net.online = true
+  await here.session.send()
+  expect(db.room!.source).toBe("# Plan\n\nOne.\nFor everyone.\n")
+  expect(here.session.draft).toBe(true)
+  await here.session.send(true)
+  expect(db.room!.source).toBe("Private.\n# Plan\n\nOne.\nFor everyone.\n")
+})
+test("a passage that waits for a choice in a tab that was closed waits in the open one, and text on its way is left to go by itself", async () => {
+  const { disk, net, open, left, locks, note } = await world(),
+    here = await open(new Tab()),
+    other = await open(new Tab()),
+    passage = { from: 8, to: 12, base: "One.", mine: "My one.", theirs: "One.", before: "# Plan\n\n", after: "\n" }
+  const take = () => takeLeft(disk, note, here.session, here.key, locks)
+  net.online = false
+  other.session.kept = [passage]
+  await other.type("On its way.\n")
+  await other.session.setMode("live")
+  await other.close()
+  expect(await take()).toBe(false)
+  net.online = true
+  const next = await open(new Tab())
+  expect(next.key).toBe(other.key)
+  await next.session.send()
+  await next.close()
+  expect(await take()).toBe(true)
+  expect([here.session.kept, here.session.mode]).toEqual([[passage], "live"])
+  expect(await left()).toEqual([here.key])
+})
+test("a draft that a tab left waits while the text here cannot change", async () => {
+  const { disk, open, left, locks, note } = await world(),
+    here = await open(new Tab(), "manual-live"),
+    other = await open(new Tab(), "manual-live")
+  await other.type("There.\n")
+  await other.close()
+  const take = () => takeLeft(disk, note, here.session, here.key, locks)
+  for (const stop of [{ stopped: "access" as const }, { canEdit: false }]) {
+    const before = { stopped: here.session.stopped, canEdit: here.session.canEdit }
+    Object.assign(here.session, stop)
+    expect(await take()).toBe(false)
+    Object.assign(here.session, before)
+  }
+  await here.session.holdIncoming(true)
+  expect(await take()).toBe(false)
+  await here.session.holdIncoming(false)
+  expect(await left()).toHaveLength(2)
+  expect(here.session.text()).toBe("# Plan\n\nOne.\n")
+  expect(await take()).toBe(true)
+  expect(here.session.text()).toBe("# Plan\n\nOne.\nThere.\n")
+})
+for (const forgotten of [false, true])
+  test(`a draft that a tab left goes in once when the page closes halfway${forgotten ? ", also when its name is forgotten" : ""}`, async () => {
+    const { disk, open, left, locks, note } = await world(),
+      here = await open(new Tab(), "manual-live"),
+      other = await open(new Tab(), "manual-live")
+    await here.type("Here.\n")
+    other.session.change([{ from: 0, to: 0, insert: "There.\n" }])
+    await other.session.persist()
+    await other.close()
+    const { remove } = LiveJournal.prototype
+    LiveJournal.prototype.remove = () => Promise.reject(new Error("The page is gone."))
+    try {
+      await expect(takeLeft(disk, note, here.session, here.key, locks)).rejects.toThrow()
+    } finally {
+      LiveJournal.prototype.remove = remove
+    }
+    await here.close()
+    expect(await left()).toHaveLength(2)
+    // It opens with either of the two.
+    const again = await open(new Tab(), "manual-live")
+    // As a start does with the names of what the ordinary editor had.
+    if (forgotten) await again.session.forgetDrafts()
+    expect(await takeLeft(disk, note, again.session, again.key, locks)).toBe(true)
+    expect(again.session.text()).toBe("There.\n# Plan\n\nOne.\nHere.\n")
+    expect(await left()).toEqual([again.key])
+  })
 test("text keeps the mode it was typed in; an empty journal takes the mode the person uses now", async () => {
   const { db, net, open } = await world(),
     tab = new Tab(),
@@ -275,4 +414,21 @@ test("a connection the browser closed is opened again, and nothing typed meanwhi
   await close()
   const again = await open(tab, "manual-live")
   expect(again.session.text()).toContain("Before.Meanwhile.After.")
+})
+test("a write that the browser refuses rejects with its reason, and is no error of the page", async () => {
+  const { disk, open } = await world()
+  const { key, type } = await open(new Tab())
+  await type("Kept.")
+  const journal = new LiveJournal(disk, key)
+  await journal.load()
+  const { put } = IDBObjectStore.prototype
+  IDBObjectStore.prototype.put = () => {
+    throw new DOMException("The quota has been exceeded.", "QuotaExceededError")
+  }
+  try {
+    await expect(journal.append({ order: 9, update: new Uint8Array() })).rejects.toThrow("The quota has been exceeded.")
+  } finally {
+    IDBObjectStore.prototype.put = put
+  }
+  await journal.append({ order: 9, update: new Uint8Array() })
 })

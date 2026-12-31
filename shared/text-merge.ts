@@ -139,7 +139,8 @@ export function applyChanges(text: string, changes: readonly TextChange[]): stri
 }
 
 /** Where an insertion stands among others at its place: whole lines above, words in the line, new lines below. */
-const rank = (insert: string, lineStart: boolean) => (/^\r?\n/.test(insert) ? 2 : lineStart && insert.endsWith('\n') ? 0 : 1)
+export const insertionRank = (insert: string, lineStart: boolean) =>
+  /^\r?\n/.test(insert) ? 2 : lineStart && insert.endsWith('\n') ? 0 : 1
 const grown = ({ from, to, insert }: TextChange) => insert.length - (to - from)
 const within = (change: TextChange, region: { from: number; to: number }) =>
   (change.from < region.to && region.from < change.to) || (change.from === change.to && change.from > region.from && change.from < region.to)
@@ -170,7 +171,7 @@ export function mergeText(base: string, mine: string, theirs: string): Merge {
       i++
       if (x.insert === y.insert) continue
       const lineStart = x.from === 0 || base[x.from - 1] === '\n',
-        first = rank(y.insert, lineStart) < rank(x.insert, lineStart)
+        first = insertionRank(y.insert, lineStart) < insertionRank(x.insert, lineStart)
       if (x.from === x.to) changes.push({ from: first ? from : to, to: first ? from : to, insert: y.insert })
       else clashes.push({ from, to, base: base.slice(x.from, x.to), mine: y.insert, theirs: x.insert })
     } else if (x && x.to <= y.from) {

@@ -70,7 +70,7 @@ const both: Array<[string, string, string, string]> = [
   ["and in place of an empty one, with the list going on", "1. a\n2. |\n3. b\n", code, `1. a\n\n${code}¦\n\n2. b\n`],
   ["a paragraph with a list under it goes into an empty item", "- a\n- |\n", "To buy:\n\n- x", "- a\n- To buy:\n  - x|\n"],
   ["a list stays its own under another", "- a\n- b\n\nText|\n", "- one", "- a\n- b\n\nText\n\n- one|\n"],
-  ["in a quote all of it is quoted", "> a|\n\nb\n", `- one\n\n${fence}\nx\n${fence}`, `> a\n> \n> - one\n> \n> ${fence}\n> x\n> ${fence}¦\n\nb\n`],
+  ["in a quote all of it is quoted", "> a|\n\nb\n", `- one\n\n${fence}\nx\n${fence}`, `> a\n>\n> - one\n>\n> ${fence}\n> x\n> ${fence}¦\n\nb\n`],
   // What the copied text says elsewhere in it.
   ["a reference has its address where it is used", "|\n", "[Docs][1], [Site] and ![pic][P].\n\n[1]: https://a.com \"A title\"\n[site]: <https://b.com/a b>\n[p]: images/p.png", "[Docs](https://a.com \"A title\"), [Site](<https://b.com/a b>) and ![pic](images/p.png).|\n"],
   ["blank lines between blocks are one", "Text|\n", `a\n\n\n\n${fence}\nx\n\n\n\ny\n${fence}\n\n\n\n\nb`, `Texta\n\n${fence}\nx\n\n\n\ny\n${fence}\n\nb|\n`],
@@ -83,6 +83,11 @@ const both: Array<[string, string, string, string]> = [
 ];
 for (const [name, note, text, result] of both)
   for (const format of ["md", "mdx"] as const) test(`${name} (${format})`, async () => expect(await paste(note, text, format)).toBe(result));
+
+/** Text as an editor on Windows saves it. */
+const windows = (text: string) => text.replaceAll("\n", "\r\n");
+test.each(both.filter(([, note]) => note.includes("\n")))("in a note with Windows line ends all of it has them: %s", async (_, note, text, result) =>
+  expect(await paste(windows(note), text, "mdx")).toBe(windows(result)));
 
 test.each([
   ["what would run is text", "Set {value} and {fetch('/x')} <b onclick={go}>now</b>", "Set \\{value\\} and \\{fetch('/x')\\} \\<b onclick=\\{go\\}>now\\</b>|\n"],
@@ -200,4 +205,36 @@ test("frontmatter and code of the note stay, and those of the copied text are co
 
 test("nothing to paste is refused", async () => {
   expect(paste("a|\n", " \n\t\n", "md")).rejects.toThrow("Nothing to paste");
+});
+
+test("pasting a linked address with its paragraph break splits the destination", async () => {
+  for (const format of ["md", "mdx"] as const) {
+    const first = "Read https://example.org/page first.";
+    const source = first + "\n\nNext.\n\nPlease continue.\n";
+    const projection = await projectFluidSource(source, format);
+    const { doc } = projection;
+    // The clipboard keeps the trailing empty paragraph only in the open slice.
+    const slice = doc.slice(1, doc.firstChild!.nodeSize + 1, true);
+    const copied = { doc: doc.type.create(null, doc.firstChild!), sources: islandSources(projection), slice, words: false };
+    const at = fluidPositionForSourceOffset(projection, source.indexOf(" continue"))!;
+    const result = await pasteMarkdown({ text: source, format, revision: 1 }, projection, { from: at, to: at }, copied);
+    expect(result.projection.doc.children.map(block => block.textContent)).toEqual([first, "Next.", "Please" + first, "continue."]);
+  }
+});
+
+test("a copied paragraph starting with an address does not absorb the preceding word", async () => {
+  for (const format of ["md", "mdx"] as const) for (const address of ["a@example.org", "https://example.org/page"]) {
+    const first = address + " first.";
+    const source = first + "\n\nNext.\n\nPlease continue.\n";
+    const projection = await projectFluidSource(source, format);
+    const { doc } = projection;
+    const slice = doc.slice(1, doc.firstChild!.nodeSize + 1, true);
+    const copied = { doc: doc.type.create(null, doc.firstChild!), sources: islandSources(projection), slice, words: false };
+    const at = fluidPositionForSourceOffset(projection, source.indexOf(" continue"))!;
+    const result = await pasteMarkdown({ text: source, format, revision: 1 }, projection, { from: at, to: at }, copied);
+    const pasted = result.projection.doc;
+    expect(pasted.children.map(block => block.textContent)).toEqual([first, "Next.", "Please" + first, "continue."]);
+    expect(pasted.child(2).firstChild?.marks).toEqual([]);
+    expect(pasted.child(2).child(1).marks).toEqual(doc.firstChild!.firstChild!.marks);
+  }
 });

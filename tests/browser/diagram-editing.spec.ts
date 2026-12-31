@@ -149,6 +149,83 @@ test("a code change reaches the canvas on Regenerate, and a syntax error keeps t
   expect(await elementCount(page)).toBe(second)
 })
 
+test("new code in place of the old shows the diagram with nothing over it, and a shape the canvas does not have is one short note", async ({ page }) => {
+  await openProject(page, { "flow.d2": "start -> check -> ship -> fix -> start\n" }, "flow.d2")
+  await compiled(page)
+  const view = page.getByRole("group", { name: "Diagram view" }), notes = page.locator(".wb-native-view").getByRole("status")
+  const write = async (code: string) => {
+    await view.getByRole("button", { name: "Code", exact: true }).click()
+    await page.locator(".monaco-editor:visible .view-lines").first().click()
+    await page.keyboard.press("ControlOrMeta+a")
+    await page.keyboard.press("Delete")
+    await page.keyboard.insertText(code)
+    await menuAction(page, "Regenerate")
+    await expect(status(page)).toContainText("Regenerated.", { timeout: 30_000 })
+    await view.getByRole("button", { name: "Canvas", exact: true }).click()
+  }
+  await write("one -> two")
+  await expect.poll(() => elementCount(page)).toBe(5)
+  await expect(notes).toHaveCount(0)
+  await write("one -> two; one.shape: cylinder; two.shape: person")
+  await expect(notes).toHaveText(['The canvas has no cylinder or person shape, so "one" and "two" are drawn as simpler ones. Dismiss'])
+  expect((await notes.boundingBox())!.height).toBeLessThan(80)
+  // Read once, it is not said again until there is something else to say.
+  await notes.getByRole("button", { name: "Dismiss" }).click()
+  await expect(notes).toHaveCount(0)
+  await write("one -> two -> three; one.shape: cylinder; two.shape: person")
+  await expect.poll(() => elementCount(page)).toBe(8)
+  await expect(notes).toHaveCount(0)
+  await write("one -> two; one.shape: cylinder")
+  await expect(notes).toHaveText(['The canvas has no cylinder shape, so "one" is drawn as a simpler one. Dismiss'])
+})
+
+test("what someone moved is named in plain words when the code changes under it", async ({ page, appErrors }) => {
+  appErrors.expect("no longer in the code")
+  const { elements } = await savedDiagram(page, "one -> two\n")
+  const two = await onScreen(page, elements, "d2:two")
+  await page.mouse.click(two.x, two.y)
+  await page.keyboard.press("Shift+ArrowRight")
+  await page.keyboard.press("Shift+ArrowRight")
+  await page.getByRole("group", { name: "Diagram view" }).getByRole("button", { name: "Code", exact: true }).click()
+  await page.locator(".monaco-editor:visible .view-lines").first().click()
+  await page.keyboard.press("ControlOrMeta+a")
+  await page.keyboard.press("Delete")
+  await page.keyboard.insertText("one -> three")
+  await menuAction(page, "Regenerate")
+  const kept = page.locator(".wb-native-view").getByRole("alert")
+  // Its connection moved with it.
+  await expect(kept.locator("p")).toHaveText(['"two" and "one -> two" are no longer in the code, and are still here because you changed them on the canvas. You can delete them.', "Reset layout takes the generated version instead. Dismiss"], { timeout: 30_000 })
+  // Closing it changes nothing on the canvas.
+  const shapes = await elementCount(page)
+  await kept.getByRole("button", { name: "Dismiss" }).click()
+  await expect(kept).toHaveCount(0)
+  expect(await elementCount(page)).toBe(shapes)
+})
+
+test("somebody who can only view a diagram is not told that they changed it, and has nothing to save", async ({ page }) => {
+  // Its owner moved a shape, and other code was written since.
+  const { fake, id, elements } = await savedDiagram(page, "one -> two\n")
+  const first = fake.server.content(id, "flow.excalidraw")
+  const two = await onScreen(page, elements, "d2:two")
+  await page.mouse.click(two.x, two.y)
+  await page.keyboard.press("Shift+ArrowRight")
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect.poll(() => fake.server.content(id, "flow.excalidraw")).not.toBe(first)
+  const theirs = crypto.randomUUID(), owner = fake.server.remote(crypto.randomUUID())
+  await owner.createProject(theirs, "Theirs")
+  await owner.saveFiles(theirs, crypto.randomUUID(), [
+    { op: "put", path: "flow.d2", content: "one -> three\n" },
+    ...["flow.excalidraw", "flow.d2.json"].map((path) => ({ op: "put" as const, path, content: fake.server.content(id, path)! })),
+  ])
+  fake.server.share(theirs, person.id, "viewer")
+  await page.goto(projectUrl(theirs, "flow.d2"))
+  await compiled(page)
+  await expect(page.getByText("You can view this project but not change it.")).toBeVisible()
+  await expect(status(page)).toContainText("Saved.")
+  await expect(status(page)).not.toContainText("Unsaved changes")
+  await expect(page.locator(".wb-native-view").getByRole("alert")).toHaveCount(0)
+})
+
 test("opening an invalid D2 source shows each diagnostic on its own line", async ({ page, appErrors }) => {
   appErrors.expect("connection missing destination")
   await openProject(page, { "broken.d2": "x -> {\n" }, "broken.d2")
@@ -157,6 +234,27 @@ test("opening an invalid D2 source shows each diagnostic on its own line", async
     "[d2/syntax] broken.d2:1:1: connection missing destination",
     "[d2/syntax] broken.d2:1:6: maps must be terminated with }",
   ], { timeout: 30_000 })
+})
+
+test("a mistake in D2 code is underlined where it is", async ({ page, appErrors }) => {
+  appErrors.expect("connection missing destination")
+  await openProject(page, { "broken.d2": "one: First\ntwo: Second\ntwo ->\n" }, "broken.d2")
+  await expect(page.getByRole("alert").filter({ hasText: "broken.d2:3:1: connection missing destination" })).toBeVisible({ timeout: 30_000 })
+  // Monaco replaces its line nodes as diagnostics arrive. Measure both
+  // rectangles in a single layout, without holding a detached line handle.
+  const code = page.locator(".view-line").filter({ hasText: /^two\s->/ })
+  await expect(code).toBeVisible()
+  await expect(page.locator(".squiggly-error").first()).toBeVisible()
+  const { line, mark } = await page.evaluate(() => {
+    const element = [...document.querySelectorAll(".view-line")].find(node => /^two\s->/.test(node.textContent ?? ""))
+    const underline = element?.closest(".monaco-editor")?.querySelector(".squiggly-error")
+    if (!element || !underline) throw new Error("Expected the D2 error on the line with the unfinished connection")
+    return { line: element.getBoundingClientRect().toJSON(), mark: underline.getBoundingClientRect().toJSON() }
+  })
+  expect(line.height).toBeGreaterThan(0)
+  expect(mark.height).toBeGreaterThan(0)
+  expect(mark.y).toBeGreaterThanOrEqual(line.y - 1)
+  expect(mark.y + mark.height).toBeLessThanOrEqual(line.y + line.height + 1)
 })
 
 type SceneElement = { id: string; x: number; y: number; width: number; height: number; isDeleted?: boolean; points?: [number, number][] }
@@ -431,4 +529,34 @@ test("Save pressed again while the first save is being stored saves the code typ
   await page.keyboard.press("ControlOrMeta+s")
   await release()
   await expect.poll(() => fake.server.content(id, "flow.d2")).toBe("a -> b\nfirstsecond")
+})
+
+test("reconnecting preserves the diagram regenerated and saved offline", async ({ page }) => {
+  const { fake, id } = await openProject(page, { "flow.d2": "a -> b\n" }, "flow.d2")
+  await compiled(page)
+  await expect.poll(() => fake.server.content(id, "flow.excalidraw")).toBeDefined()
+  fake.offline = true
+  await page.reload()
+  await compiled(page)
+  const first = await elementCount(page)
+  await page.getByRole("group", { name: "Diagram view" }).getByRole("button", { name: "Code", exact: true }).click()
+  const code = page.locator(".monaco-editor:visible .view-lines").first()
+  await code.click()
+  await page.keyboard.press("ControlOrMeta+End")
+  await page.keyboard.type("b -> c\n")
+  await menuAction(page, "Regenerate")
+  await expect.poll(() => elementCount(page), { timeout: 30_000 }).toBeGreaterThan(first)
+  const updated = await elementCount(page)
+  await code.click()
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect(status(page)).toContainText("Saved flow.d2 and its generated files.")
+  const before = saves(fake).length
+  fake.offline = false
+  await page.evaluate(() => window.dispatchEvent(new Event("online")))
+  await expect.poll(() => fake.server.content(id, "flow.d2"), { timeout: 15_000 }).toBe("a -> b\nb -> c\n")
+  await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible({ timeout: 15_000 })
+  await expect(code).toContainText("b -> c")
+  expect(await elementCount(page)).toBe(updated)
+  expect(JSON.parse(fake.server.content(id, "flow.excalidraw")!).elements).toHaveLength(updated)
+  expect(saves(fake).slice(before)).toHaveLength(1)
 })

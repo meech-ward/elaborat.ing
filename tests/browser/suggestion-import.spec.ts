@@ -68,7 +68,7 @@ async function exportFromMenu(page: Page, action: "Export" | "Export suggestions
   return { filename: download.suggestedFilename(), text: readFileSync((await download.path())!, "utf8") }
 }
 
-test("imported suggestions stay pending through Save and reload, and portable export preserves original provenance", async ({ page }) => {
+test("imported suggestions stay pending through Save and reload, and portable export preserves original provenance", { tag: "@ordinary-editor" }, async ({ page }) => {
   const { fake, id } = await openNote(page)
   await importBundle(page)
   const review = reviewOf(page)
@@ -97,7 +97,7 @@ test("imported suggestions stay pending through Save and reload, and portable ex
   expect(fake.server.content(id, PATH)).toBe(BASE)
 })
 
-test("rejected mismatches allow a valid retry with unfamiliar source metadata", async ({ page, appErrors }) => {
+test("rejected mismatches allow a valid retry with unfamiliar source metadata", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   appErrors.expect("This review bundle belongs to a different note.")
   appErrors.expect("The saved note does not match this review bundle's original source.")
   const { fake, id } = await openNote(page)
@@ -117,7 +117,7 @@ test("rejected mismatches allow a valid retry with unfamiliar source metadata", 
   expect(fake.server.content(id, PATH)).toBe(BASE)
 })
 
-test("explicit partial acceptance saves only the chosen imported change and keeps the remainder pending", async ({ page }) => {
+test("explicit partial acceptance saves only the chosen imported change and keeps the remainder pending", { tag: "@ordinary-editor" }, async ({ page }) => {
   const { fake, id } = await openNote(page)
   await importBundle(page)
   const review = reviewOf(page)

@@ -1,11 +1,13 @@
 import type { CallToolResult, McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.108.2'
+import LZString from 'npm:lz-string@1.5.0'
 import { z } from 'npm:zod@4.4.3'
 
 import { noteSyntaxProblems, withSyntaxAdvice } from './noteSyntax.ts'
 import { COMPONENTS_META_KEY, componentEditors, componentSources, sharedWithUser } from './componentSources.ts'
 import { completeFile, DrawError } from './drawingCompletion.ts'
-import { drawingSvg, MAX_SVG_CHARS, parseDrawing } from './drawingSvg.ts'
+import { parseDrawingScene } from '../../_shared/drawing.ts'
+import { drawingSvg, MAX_SVG_CHARS, type RasterImage } from './drawingSvg.ts'
 import { drawingRasters } from './drawingRaster.ts'
 import { FILE_VIEW_HTML } from './fileViewHtml.ts'
 import { IMAGES_META_KEY, imageReferences, imageViews } from './imageAssets.ts'
@@ -36,9 +38,20 @@ import type { ToolContext } from './types.ts'
 // https://developers.openai.com/apps-sdk/mcp-apps-in-chatgpt
 
 /** Change the URI when the HTML changes: hosts cache the view by it. */
-export const FILE_VIEW_URI = 'ui://elaborating/file-view-v78.html'
+export const FILE_VIEW_URI = 'ui://elaborating/file-view-v89.html'
 /** Earlier URIs still served, with the current HTML, until hosts refresh the tool list. */
 const OLD_FILE_VIEW_URIS = [
+  'ui://elaborating/file-view-v88.html',
+  'ui://elaborating/file-view-v87.html',
+  'ui://elaborating/file-view-v86.html',
+  'ui://elaborating/file-view-v85.html',
+  'ui://elaborating/file-view-v84.html',
+  'ui://elaborating/file-view-v83.html',
+  'ui://elaborating/file-view-v82.html',
+  'ui://elaborating/file-view-v81.html',
+  'ui://elaborating/file-view-v80.html',
+  'ui://elaborating/file-view-v79.html',
+  'ui://elaborating/file-view-v78.html',
   'ui://elaborating/file-view-v77.html',
   'ui://elaborating/file-view-v76.html',
   'ui://elaborating/file-view-v75.html',
@@ -178,7 +191,7 @@ export const SOURCE_META_KEY = 'elaborat.ing/source'
 export const D2_META_KEY = 'elaborat.ing/d2'
 
 /** What the view draws a diagram from (D2_META_KEY). */
-export type DiagramSource = { source: string; canvas?: string; layout?: string }
+export type DiagramSource = { source: string; canvas?: string; layout?: string; compressed?: true; images?: Record<string, RasterImage> }
 
 /**
  * The callout a note's HTML starts with when its component files would take
@@ -253,28 +266,30 @@ function drawnFromOtherSource(path: string, files: Map<string, string>): boolean
 export type EmbedStatus = 'drawn' | 'stale' | 'not_drawn' | 'missing' | 'unreadable' | 'empty' | 'too_big' | 'deferred' | 'not_shown' | 'unsupported'
 export type EmbedView = EmbedRef & { url: string; status: EmbedStatus }
 
-async function drawOne(path: string, files: Map<string, string>): Promise<{ status: EmbedStatus; svg?: string }> {
+async function drawOne(path: string, files: Map<string, string>): Promise<{ status: EmbedStatus; svg?: string; images?: Record<string, RasterImage> }> {
   const kind = fileKind(path)
   if (kind !== 'drawing' && kind !== 'diagram') return { status: 'unsupported' }
   if (!files.has(path)) return { status: 'missing' }
   const content = files.get(kind === 'diagram' ? companionPath(path) : path)
   if (content === undefined) return { status: 'not_drawn' }
-  if (content.length > MAX_SCENE_CHARS) return { status: 'too_big' }
-  let elements
+  const stale = kind === 'diagram' && drawnFromOtherSource(path, files)
+  if (content.length > MAX_SCENE_CHARS) return { status: stale ? 'stale' : 'too_big' }
+  let scene
   try {
-    elements = parseDrawing(content)
+    scene = parseDrawingScene(content)
   } catch {
     return { status: 'unreadable' }
   }
   const images=await drawingRasters(content)
-  const drawn = drawingSvg(elements, MAX_SVG_CHARS, { diagram: kind === 'diagram',images })
-  if (!('svg' in drawn)) return { status: drawn.problem }
-  return { status: kind === 'diagram' && drawnFromOtherSource(path, files) ? 'stale' : 'drawn', svg: drawn.svg }
+  const drawn = drawingSvg(scene.elements, MAX_SVG_CHARS, { diagram: kind === 'diagram', images, background: scene.background })
+  if (!('svg' in drawn)) return { status: stale ? 'stale' : drawn.problem }
+  return { status: stale ? 'stale' : 'drawn', svg: drawn.svg, images }
 }
 
 /** What the view draws a diagram from: its source, with its canvas and layout record where they exist. */
 function diagramSource(path: string, files: Map<string, string>): DiagramSource {
   const canvas = files.get(companionPath(path))
+  if (canvas && canvas.length > MAX_SCENE_CHARS) return { source: files.get(path) ?? '' }
   const layout = files.get(sidecarPath(path))
   return { source: files.get(path) ?? '', ...(canvas !== undefined ? { canvas } : {}), ...(layout !== undefined ? { layout } : {}) }
 }
@@ -311,9 +326,11 @@ async function drawEmbeds(
   }
   const svgs: Record<string, string> = {}
   const statuses = new Map<string, EmbedStatus>()
+  const rasters = new Map<string, Record<string, RasterImage>>()
   let left = room
   for (const path of drawn) {
-    const { status, svg } = await drawOne(path, files)
+    const { status, svg, images } = await drawOne(path, files)
+    if (status === 'stale' && images && Object.keys(images).length) rasters.set(path, images)
     const size = svg === undefined ? 0 : metaSize(path, svg)
     if (svg === undefined) statuses.set(path, status)
     else if (size > ALONE) statuses.set(path, 'too_big')
@@ -328,13 +345,28 @@ async function drawEmbeds(
   for (const path of drawn) {
     const status = statuses.get(path)
     if (status !== 'not_drawn' && status !== 'stale') continue
-    const sent = diagramSource(path, files)
-    const size = metaSize(path, sent)
+    let sent = diagramSource(path, files)
+    if (rasters.has(path)) sent.images = rasters.get(path)
+    let size = metaSize(path, sent)
+    // The old SVG and the source needed to update it share one budget.
+    // Keep hand edits in the canvas and layout together, even for a redraw.
+    if (size > left && sent.canvas && sent.layout && size <= MAX_SCENE_CHARS) {
+      const packed: DiagramSource = {
+        ...sent, compressed: true,
+        canvas: LZString.compressToBase64(sent.canvas),
+        layout: LZString.compressToBase64(sent.layout),
+      }
+      const packedSize = metaSize(path, packed)
+      if (packedSize < size) {
+        sent = packed
+        size = packedSize
+      }
+    }
     if (size <= left) {
       diagrams[path] = sent
       left -= size
-    } else if (status === 'not_drawn' && size <= ALONE) {
-      // It has no drawing to show meanwhile; one out of date shows the one it has.
+    } else if (size <= ALONE && (!svgs[path] || room < ALONE)) {
+      // The view can request the file on its own, with a fresh budget.
       statuses.set(path, 'deferred')
     }
   }
