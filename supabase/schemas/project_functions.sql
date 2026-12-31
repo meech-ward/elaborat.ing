@@ -312,6 +312,56 @@ $$;
 revoke all on function public.share_project(uuid, uuid, text) from public, anon;
 grant execute on function public.share_project(uuid, uuid, text) to authenticated;
 
+-- An edit to an existing membership must never create an invitation. Match
+-- the invitation time returned by list_members as well as the observed role.
+create function private.change_member_role(
+  project_id uuid, member_id uuid, previous_role text, invited_at timestamptz, member_role text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  uid uuid := private.require_user();
+  p public.projects;
+begin
+  select * into p from public.projects where id = change_member_role.project_id for update;
+  if p.id is null or p.owner_id <> uid then
+    raise exception 'Only the project owner can change sharing' using errcode = '42501';
+  end if;
+  if member_role is null or member_role not in ('viewer', 'commenter', 'editor') or member_role = previous_role then
+    raise exception 'Choose a different role' using errcode = '22023';
+  end if;
+
+  update public.project_members m set role = member_role
+  where m.project_id = p.id and m.user_id = member_id
+    and m.role = previous_role and m.created_at = invited_at;
+  if not found then
+    raise exception 'Access has changed. Check the current role before changing it.' using errcode = 'PT409';
+  end if;
+  update public.projects set revision = revision + 1, updated_at = now() where id = p.id;
+  return jsonb_build_object('project_id', p.id, 'member_id', member_id, 'role', member_role);
+end;
+$$;
+
+revoke all on function private.change_member_role(uuid, uuid, text, timestamptz, text) from public, anon;
+grant execute on function private.change_member_role(uuid, uuid, text, timestamptz, text) to authenticated;
+
+create function public.change_member_role(
+  project_id uuid, member_id uuid, previous_role text, invited_at timestamptz, member_role text
+)
+returns jsonb
+language sql
+security invoker
+set search_path = ''
+as $$
+  select private.change_member_role(project_id, member_id, previous_role, invited_at, member_role)
+$$;
+
+revoke all on function public.change_member_role(uuid, uuid, text, timestamptz, text) from public, anon;
+grant execute on function public.change_member_role(uuid, uuid, text, timestamptz, text) to authenticated;
+
 -- Hand a project to one of its members, who becomes its owner; the old owner
 -- stays on as an editor. Owner only, and only a signed-in person: tokens
 -- issued to OAuth clients (agents) are refused, as for permanent deletes,

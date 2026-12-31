@@ -1,15 +1,12 @@
 import { z } from 'npm:zod@4.4.3'
 
-// Share a project by email, for its signed-in owner. An email that already has
-// an account gets the usual invitation (public.share_project, as the caller).
-// An email without one gets an account created through Auth's invite, which
-// sends the invitation email, and the invitation is recorded for it. Either
-// way the invitation grants nothing until the person signs in and accepts it,
-// and the answer is the same.
+// Both account paths use the insert-only invitation operation. Only an
+// address without an account receives an Auth email. Neither path grants
+// access until the person accepts the invitation.
 //
 // Only people share by email: a token issued to an OAuth client (an agent) is
 // refused. Looking up an account by email, counting the owner's daily limit and
-// recording an invitation for a new account run with the service role, through
+// recording an invitation run with the service role, through
 // database functions only it may call, after the ownership check here.
 
 export const ShareRequest = z.object({
@@ -37,8 +34,6 @@ export type ShareDeps = {
   readProject: (projectId: string) => Promise<Answer<{ owner_id: string; title: string }>>
   /** public.prepare_email_invitation, with the service role. */
   prepare: (args: { inviter_id: string; project_id: string; email: string }) => Promise<Answer<Prepared>>
-  /** public.share_project as the caller: the invitation for an existing account. */
-  shareProject: (args: { project_id: string; member_id: string; member_role: Role }) => Promise<Answer<unknown>>
   /** Auth's admin invite, with the service role: creates the account and sends the email. */
   inviteUserByEmail: (
     email: string,
@@ -55,6 +50,8 @@ const refuse = (status: number, error: string) => Response.json({ error }, { sta
 /** A database refusal as the caller should see it; anything unexpected is logged, not shown. */
 function refusal(error: DbError): Response {
   switch (error.code) {
+    case 'PT409':
+      return refuse(409, error.message)
     case '42501':
       return refuse(403, error.message)
     case 'PT429': // a per-account limit (supabase/schemas/limits.sql); the message says when to try again
@@ -63,7 +60,7 @@ function refusal(error: DbError): Response {
       return refuse(400, error.message)
     default:
       console.error('share: database error', error.code, error.message)
-      return refuse(500, 'The project could not be shared. Try again.')
+      return refuse(500, 'We couldn’t confirm the invitation. Check current access.')
   }
 }
 
@@ -83,11 +80,12 @@ export async function handleShare(caller: Caller, body: unknown, deps: ShareDeps
   if (prepared.error || !prepared.data) return refusal(prepared.error ?? { message: 'No answer' })
   const { member_id: existing, title, inviter_email: inviterEmail } = prepared.data
 
-  if (existing) {
-    const shared = await deps.shareProject({ project_id: projectId, member_id: existing, member_role: role })
-    if (shared.error) return refusal(shared.error)
+  async function record(member_id: string) {
+    const result = await deps.record({ inviter_id: caller.id, project_id: projectId, member_id, member_role: role })
+    if (result.error) return refusal(result.error)
     return Response.json({ projectId, email, role })
   }
+  if (existing) return record(existing)
 
   const invited = await deps.inviteUserByEmail(email, {
     redirectTo: deps.redirectTo,
@@ -103,7 +101,5 @@ export async function handleShare(caller: Caller, body: unknown, deps: ShareDeps
     return refuse(502, 'The invitation email could not be sent. Try again later.')
   }
 
-  const recorded = await deps.record({ inviter_id: caller.id, project_id: projectId, member_id: invited.data.user.id, member_role: role })
-  if (recorded.error) return refusal(recorded.error)
-  return Response.json({ projectId, email, role })
+  return record(invited.data.user.id)
 }
