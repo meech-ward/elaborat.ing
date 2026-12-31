@@ -18,5 +18,9 @@
   {
     "build": "6",
     "commit": "7f515ccbf6ff3a4e7614ea80d0f8fd94c007fc30"
+  },
+  {
+    "build": "7",
+    "commit": "94cb21bc23e3108efad27211b51692acc01f1505"
   }
 ]

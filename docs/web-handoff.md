@@ -1,4 +1,32 @@
-# Web work after iOS build 6
+# Web work after iOS build 7
+
+## Before the next web deployment
+
+The [build 7 release](apple-delivery.md#swift-build-7-for-internal-testing)
+updated the shared database and `share` function, then the mobile preview
+from `94cb21bc`. The older notes below describe the build 6 baseline.
+Do not deploy the unmodified backend from `17b8f13f` or `1f2493ec`.
+Deployment publishes functions before checking database history. An old
+function would restore the previous invitation behavior and the migration
+step would then reject the two missing versions.
+
+- Carry across migrations `20261231002014` and `20261231032222`, both
+  corresponding schema files, the share handler, its entry point and tests
+  from `94cb21bc`. Preserve the staging origin and new-account invitation
+  restriction when integrating with staging.
+- When promoting staging, six pending migrations from 28–30 December
+  predate those two live versions. Review the exact allowlist in the local
+  staging patch and run both upgrade directions on a disposable database.
+  Keep the checks that reject unknown gaps and remote-only versions.
+- Two alternative patches are beside the build 7 IPA in the local
+  `apple/build/exports/Elaborating-0.3.0-7-94cb21bc/` directory.
+  Use `membership-staging-1f2493ec.patch` for staging or
+  `membership-backend.patch` for main at `17b8f13f`. Use only one.
+  Check the target revision and run `git apply --check` first. Neither
+  patch was pushed or applied to a shared branch. The main-only patch
+  does not include the staging migration allowlist.
+
+## Build 6 design baseline
 
 Start with the current web app. The first deliverable is a short gap report
 with a failing example or a passing test for each proposed change. The first
@@ -13,7 +41,7 @@ change set. Compare `8363f80a..8b716ea2` for the shared code. The first
 commit (`4eb6c898`) covers email invitations, the role dialog and the
 backend. The second (`8b716ea2`) covers the account, role, departure and
 file-link contracts. Reconcile both with current main before release.
-The migration and matching share function need separate hosted approval.
+The build 7 release above covers the membership migrations and share function.
 The [second pass](apple-review-78.md) starts at `faece25c`. Bring over
 the conditional role RPC before enabling the new dialog and workbench.
 Keep the insert-only invitation path. Include the optional comment expiry

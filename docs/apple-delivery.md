@@ -8,6 +8,50 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 See the [C6.3 implementation record](apple-c6.md) for the screen-by-screen
 review and the [web handoff](web-handoff.md) for integration with main.
 
+## Swift build 7 for internal testing
+
+On 31 December 2026 at 05:12 UTC, App Store Connect accepted **0.3.0 (7)**
+for internal TestFlight and began processing the upload. Tester availability
+still needs confirmation in App Store Connect.
+
+| Component | Released source or result |
+| --- | --- |
+| Swift app, bundled bridge and [mobile preview](https://mobile-preview.elaborat.ing) | `94cb21bc23e3108efad27211b51692acc01f1505`, Xcode 27.3, `ing.elaborat.mobile` |
+| Signing | Verified archive, IPA, provisioning, entitlements and symbols. Matching arm64 UUID `7E5B534E-C829-3B10-9629-B01C6E927085`. Xcode uploaded symbols with the binary. |
+| Shared database | `20261231002014` and `20261231032222` applied. All 57 migration identifiers matched. Verified the invitation and conditional role functions and grants. |
+| Shared edge function | `share` version 222, JWT verification enabled. Unauthenticated POST returned 401 and OPTIONS returned 200. |
+| Mobile preview | Worker version `7d349d93-f0a5-4b81-a7e2-c25b2afe60e2` replaced build 6's preview. All 483 hosted checks matched after propagation. |
+
+Release order was database, share function, mobile preview, then internal
+upload. The shared backend also serves the website. The production website
+bundle and hosted staging were left unchanged. See the [web handoff](web-handoff.md)
+before deploying either branch.
+
+### Verification for build 7
+
+- 2,179 database assertions and 13 share handler tests passed locally.
+  Rehearsing the staging history first passed all 44 membership assertions.
+  Rehearsing the reverse order on a disposable database passed all 2,194
+  assertions. The local staging integration passed 17 handler tests and four
+  migration script tests. No actual invitations were sent.
+- WebKit compatibility passed for builds 1, 3, 4, 5 and 6 with 22, 41, 41,
+  74 and 77 checks. The build 7 workbench passed 32 checks. Two guest
+  upgrade checks exercised the previous editor cache. The app association
+  files were checked at both origins and Apple's CDN.
+- On an iOS 27.3 iPhone 18 Pro Max simulator, Release build 6 created an
+  unsaved local draft against the previous preview. After the preview
+  update, installing Release build 7 over it preserved the exact Markdown.
+  The draft saved, survived relaunch and rendered its link with no pending
+  Save action. For the preparation step only, the build 5 test's older
+  button labels were replaced with `enter()` and
+  `createItem("New note", name: upgradeDraft)`. The recovery test ran
+  unchanged. The simulator can move its data directory during an install.
+  Verify the content instead of comparing container paths.
+
+An actual TestFlight update over build 6 with unsynced account edits, real
+mail, authentication, two-account access changes and the remaining
+[hardware checks](#remaining-release-checks) are still outstanding.
+
 ## Swift build 6 for internal testing
 
 On 29 December 2026 UTC, Xcode uploaded 0.3.0 (6) for **internal TestFlight
