@@ -32,6 +32,8 @@ final class Editor: UIViewController {
   private var savingToLeave: Task<Void, Never>?
   private var openingFile: Task<Void, Never>?
   private weak var delayAlert: UIAlertController?
+  private weak var fileAlert: UIAlertController?
+  private var reportedFailure: UUID?
   private var openingTimeout: Task<Void, Never>?
   private var keyboardFrame: CGRect = .null
   private var keyboardOverlap: CGRect {
@@ -70,6 +72,12 @@ final class Editor: UIViewController {
     title = path.components(separatedBy: "/").last
   }
   func follow(_ path: String) {
+    if requestedPath != path {
+      cancelOpening()
+      reportedFailure = nil
+      opened = false
+      if isViewLoaded { watchOpen() }
+    }
     requestedPath = path
     if isViewLoaded && session.web.superview !== surface {
       attach(opening: nil)
@@ -245,6 +253,8 @@ final class Editor: UIViewController {
     openingTimeout?.cancel()
     spinner.stopAnimating()
     delayAlert?.dismiss(animated: false)
+    fileAlert?.dismiss(animated: false)
+    fileAlert = nil
   }
 
   private func watchOpen() {
@@ -271,7 +281,18 @@ final class Editor: UIViewController {
     }
   }
 
-  private func showError(_ text: String) {
+  func checkLinkedFile() {
+    guard !opened, isViewLoaded, session.web.superview === surface,
+      let catalog = session.catalog, catalog.route == session.path,
+      catalog.failedPath == requestedPath, let message = catalog.openError,
+      catalog.key != reportedFailure
+    else { return }
+    reportedFailure = catalog.key
+    showError(message, link: catalog.key)
+  }
+
+  private func showError(_ text: String, link: UUID? = nil) {
+    let path = requestedPath
     openingTimeout?.cancel()
     spinner.stopAnimating()
     clearPreview()
@@ -281,25 +302,43 @@ final class Editor: UIViewController {
     if let transitionCoordinator,
       transitionCoordinator.animate(
         alongsideTransition: nil,
-        completion: { [weak self] _ in self?.presentOpenFailure(text) }
+        completion: { [weak self] _ in self?.presentOpenFailure(text, path: path, link: link) }
       )
     {
       return
     }
-    presentOpenFailure(text)
+    presentOpenFailure(text, path: path, link: link)
   }
 
-  private func presentOpenFailure(_ text: String) {
-    guard navigationController?.topViewController === self else { return }
+  private func presentOpenFailure(_ text: String, path: String, link: UUID?) {
+    guard navigationController?.topViewController === self, requestedPath == path,
+      link == nil || (!opened && session.catalog?.key == link)
+    else { return }
     if let delayAlert {
       self.delayAlert = nil
-      delayAlert.dismiss(animated: false) { [weak self] in self?.presentOpenFailure(text) }
+      delayAlert.dismiss(animated: false) { [weak self] in self?.presentOpenFailure(text, path: path, link: link) }
       return
     }
+    guard fileAlert == nil else { return }
     let alert = UIAlertController(title: "Can’t open this file", message: text, preferredStyle: .alert)
+    fileAlert = alert
+    if link != nil {
+      alert.addAction(
+        UIAlertAction(title: "Retry file", style: .default) { [weak self] _ in
+          guard let self, !opened, requestedPath == path, let catalog = session.catalog,
+            catalog.route == session.path, catalog.failedPath == path
+          else { return }
+          fileAlert = nil
+          spinner.startAnimating()
+          watchOpen()
+          session.run("files", ["action": "retry-link", "key": catalog.key.wire])
+        }
+      )
+    }
     alert.addAction(
       UIAlertAction(title: "Return to files", style: .default) { [weak self] _ in
-        self?.navigationController?.popViewController(animated: true)
+        guard let self, requestedPath == path, link == nil || !opened else { return }
+        navigationController?.popViewController(animated: true)
       }
     )
     present(alert, animated: true)
@@ -572,13 +611,17 @@ final class Editor: UIViewController {
     if !opened, session.state?.path == requestedPath {
       openingTimeout?.cancel()
       delayAlert?.dismiss(animated: false)
+      fileAlert?.dismiss(animated: false)
       openingFile = nil
       opened = true
       spinner.stopAnimating()
       session.web.alpha = 1
       clearPreview()
     }
-    guard opened else { return }
+    guard opened else {
+      checkLinkedFile()
+      return
+    }
     // A linked file can reuse this controller. Only the original document
     // can confirm its save and complete the pending Back action.
     let route = WorkspaceRoute(path: session.path)

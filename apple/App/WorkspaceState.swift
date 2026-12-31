@@ -70,6 +70,8 @@ struct Catalog: Decodable, Equatable {
     let count: Int?
   }
   let access: Access?
+  let profile: UUID?
+  let failedPath, openError: String?
   let projectId: UUID
   let key: UUID
   let lifetime: UUID?

@@ -53,6 +53,153 @@ final class Journeys: XCTestCase {
     app.buttons[title].tap()
   }
 
+  func testIncomingLinkWaitsForCommentClose() throws {
+    try fixture("c6-navigation")
+    let passage = app.buttons["Comment on passage"]
+    XCTAssertTrue(passage.waitForExistence(timeout: 20), app.debugDescription)
+    passage.tap()
+    let input = app.textViews["comment-composer"]
+    XCTAssertTrue(input.waitForExistence(timeout: 8))
+    input.tap()
+    input.typeText("Draft for A")
+    let link = try XCTUnwrap(URL(string: "\(scheme)://projects/0f2062d7-f573-48e1-afbf-02e31f0178dd/B.md"))
+    app.open(link)
+    XCTAssertTrue(input.waitForExistence(timeout: 4), app.debugDescription)
+    XCTAssertEqual(target("Quoted passage").value as? String, "A selected sentence")
+    XCTAssertEqual(input.value as? String, "Draft for A")
+    app.buttons["Close discussion"].tap()
+    XCTAssertTrue(target("Keep this comment open.").waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertEqual(input.value as? String, "Draft for A")
+    capture("link-refused-close")
+    app.open(link)
+    app.buttons["Close discussion"].tap()
+    XCTAssertTrue(target("B.md opened 1 time").waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertFalse(input.exists)
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+    capture("link-after-close")
+  }
+
+  func testIncomingLinkWaitsForUncertainComment() throws {
+    try fixture("c6-navigation")
+    let passage = app.buttons["Comment on passage"]
+    XCTAssertTrue(passage.waitForExistence(timeout: 20))
+    passage.tap()
+    let input = app.textViews["comment-composer"]
+    XCTAssertTrue(input.waitForExistence(timeout: 8))
+    input.tap()
+    input.typeText("Check me")
+    app.buttons["Post comment"].tap()
+    let retry = app.buttons["Retry"]
+    XCTAssertTrue(retry.waitForExistence(timeout: 6))
+    let link = try XCTUnwrap(URL(string: "\(scheme)://projects/0f2062d7-f573-48e1-afbf-02e31f0178dd/B.md"))
+    app.open(link)
+    XCTAssertEqual(input.value as? String, "Check me")
+    retry.tap()
+    XCTAssertTrue(target("B.md opened 1 time").waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+  }
+
+  func testRefusedBackRestoresProject() throws {
+    try fixture("c6-back")
+    let actions = app.buttons["Project actions"]
+    XCTAssertTrue(actions.waitForExistence(timeout: 25), app.debugDescription)
+    dragBack(to: 0.12)
+    XCTAssertTrue(actions.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+    let back = app.navigationBars.buttons.element(boundBy: 0)
+    back.tap()
+    XCTAssertTrue(target("Please finish the pending edit.").waitForExistence(timeout: 8), app.debugDescription)
+    capture("refused-back")
+    app.alerts.buttons["Close"].tap()
+    XCTAssertTrue(actions.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    back.tap()
+    XCTAssertTrue(app.buttons["Search projects"].waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertFalse(actions.exists)
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+    capture("back-retried")
+  }
+
+  func testMissingFileLinkCanRetryAndReturn() throws {
+    enter()
+    app.terminate()
+    let root = "\(scheme)://projects/6c0ca1a0-0000-4000-8000-000000000001/"
+    app.open(try XCTUnwrap(URL(string: root + "no-longer-here.mdx")))
+    let error = app.alerts["Can’t open this file"]
+    XCTAssertTrue(error.waitForExistence(timeout: 18), app.debugDescription)
+    XCTAssertFalse(app.alerts["Still opening this file"].exists)
+    XCTAssertTrue(error.staticTexts["This file isn’t in the project. Check the link or choose another file."].exists)
+    capture("missing-file")
+    error.buttons["Retry file"].tap()
+    XCTAssertTrue(error.buttons["Return to files"].waitForExistence(timeout: 12))
+    error.buttons["Return to files"].tap()
+    XCTAssertTrue(file("welcome.mdx").waitForExistence(timeout: 12))
+    open("welcome.mdx")
+    XCTAssertFalse(error.exists)
+  }
+
+  func testFavouriteFromDirectProject() throws { try checkFavourite(throughHome: false) }
+  func testFavouriteAfterProjects() throws { try checkFavourite(throughHome: true) }
+
+  private func checkFavourite(throughHome: Bool) throws {
+    try fixture(throughHome ? "c6-via-home" : "c6-direct")
+    if throughHome {
+      let project = target("Travel")
+      XCTAssertTrue(project.waitForExistence(timeout: 20))
+      project.tap()
+    }
+    let actions = app.buttons["Project actions"]
+    XCTAssertTrue(actions.waitForExistence(timeout: 20), app.debugDescription)
+    actions.tap()
+    let add = app.buttons["Add to Favourites"]
+    XCTAssertTrue(add.waitForExistence(timeout: 6), app.debugDescription)
+    add.tap()
+    XCTAssertTrue(add.waitForNonExistence(timeout: 6))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(target("Favourites").waitForExistence(timeout: 10), app.debugDescription)
+    target("Travel").press(forDuration: 0.7)
+    XCTAssertTrue(app.buttons["Remove from Favourites"].waitForExistence(timeout: 5))
+    capture(throughHome ? "favourite-via-home" : "favourite-direct")
+  }
+
+  func testFavouriteSurvivesRelaunch() throws {
+    try fixture("c6-restore")
+    let actions = app.buttons["Project actions"]
+    XCTAssertTrue(actions.waitForExistence(timeout: 20))
+    actions.tap()
+    let add = app.buttons["Add to Favourites"]
+    XCTAssertTrue(add.waitForExistence(timeout: 6))
+    add.tap()
+    XCTAssertTrue(add.waitForNonExistence(timeout: 6))
+    try fixture("c6-restore")
+    XCTAssertTrue(actions.waitForExistence(timeout: 20))
+    actions.tap()
+    let remove = app.buttons["Remove from Favourites"]
+    XCTAssertTrue(remove.waitForExistence(timeout: 6), app.debugDescription)
+    remove.tap()
+  }
+
+  func testConfirmChangeToEditor() throws {
+    try fixture("c6-direct")
+    let actions = app.buttons["Project actions"]
+    XCTAssertTrue(actions.waitForExistence(timeout: 20))
+    actions.tap()
+    app.buttons["Project access"].tap()
+    let role = target("Change role for Alex")
+    XCTAssertTrue(role.waitForExistence(timeout: 8), app.debugDescription)
+    for choice in ["Cancel", "Confirm"] {
+      role.tap()
+      let editor = target("Editor")
+      XCTAssertTrue(editor.waitForExistence(timeout: 5), app.debugDescription)
+      editor.tap()
+      let warning = app.alerts["Change Alex’s role from viewer to editor?"]
+      XCTAssertTrue(warning.waitForExistence(timeout: 6))
+      XCTAssertTrue(warning.staticTexts["Editors can change and delete files, and their agents can too."].exists)
+      capture("change-role-" + choice)
+      warning.buttons[choice].tap()
+    }
+    XCTAssertTrue(target("Role changed.").waitForExistence(timeout: 6), app.debugDescription)
+  }
+
   private func fixture(_ name: String) throws {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait
@@ -345,15 +492,45 @@ final class Journeys: XCTestCase {
     capture("filtered-library")
   }
 
-  func testClearingPendingProjectSearch() throws {
-    try checkPendingProjectSearch(useButton: false)
+  func testDeletingProjectFilter() throws {
+    try checkProjectFilter(useButton: false)
   }
 
-  func testResettingPendingProjectSearch() throws {
-    try checkPendingProjectSearch(useButton: true)
+  func testCancellingProjectFilter() throws {
+    try checkProjectFilter(useButton: true)
   }
 
-  private func checkPendingProjectSearch(useButton: Bool) throws {
+  func testProjectPagingAndRepeatedFileSearch() throws {
+    try fixture("c6-paging")
+    XCTAssertTrue(target("Field notes").waitForExistence(timeout: 25))
+    let search = openProjectSearch()
+    search.typeText("Trip 76")
+    XCTAssertTrue(target("Loading projects…").waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertFalse(target("No matching projects").exists)
+    capture("search-loading")
+    app.buttons["All files"].tap()
+    XCTAssertTrue(target("Searching…").waitForExistence(timeout: 6))
+    app.buttons["Projects"].firstMatch.tap()
+    XCTAssertTrue(target("Trip 76").waitForExistence(timeout: 10), app.debugDescription)
+    app.buttons["All files"].tap()
+    XCTAssertTrue(target("current.mdx").waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertFalse(target("obsolete.mdx").exists)
+    capture("repeated-search")
+  }
+
+  func testPartialLibraryFailureKeepsMatches() throws {
+    try fixture("c6-failed-page")
+    XCTAssertTrue(target("Some projects couldn’t load. Try again.").waitForExistence(timeout: 20))
+    let field = openProjectSearch()
+    field.typeText("Garden")
+    XCTAssertTrue(target("Garden plans").waitForExistence(timeout: 6))
+    field.typeText("s")
+    XCTAssertTrue(target("Garden plans").waitForNonExistence(timeout: 5))
+    XCTAssertFalse(target("No matching projects").exists)
+    XCTAssertTrue(target("Some projects couldn’t load. Try again.").exists)
+  }
+
+  private func checkProjectFilter(useButton: Bool) throws {
     try fixture("library")
     let garden = target("Garden plans")
     let notes = target("Field notes")
@@ -441,7 +618,7 @@ final class Journeys: XCTestCase {
     search.typeText("e")
     XCTAssertTrue(field.isHittable && garden.isHittable)
     XCTAssertFalse(app.buttons["Account"].exists)
-    capture("projects-reordered")
+    capture("projects-before-account-change")
     garden.tap()
     XCTAssertTrue(target("Sunny coast").waitForExistence(timeout: 8), app.debugDescription)
     XCTAssertTrue(search.waitForNonExistence(timeout: 5))
@@ -1262,14 +1439,22 @@ final class Journeys: XCTestCase {
       XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 10))
       choose("New Window")
       let guest = target("Work on this device only")
-      XCTAssertTrue(guest.waitForExistence(timeout: 20))
-      XCTAssertTrue(note.exists, "Run in iPad Split View with both windows visible.")
+      XCTAssertTrue(guest.wait(for: \.isHittable, toEqual: true, timeout: 20))
+      XCTAssertTrue(note.exists, app.debugDescription)
+      // Split View keeps both windows interactive. In a stacked pair,
+      // bringing the editor forward covers the Projects button.
+      let beside = save.isHittable && !source.frame.intersects(guest.frame)
+      if #unavailable(iOS 26.0) { XCTAssertTrue(beside, "Run in iPad Split View with both windows visible.") }
+      func checkProjectsWindow() {
+        XCTAssertTrue(guest.exists, app.debugDescription)
+        if beside { XCTAssertTrue(guest.isHittable) }
+        XCTAssertEqual(app.buttons.matching(identifier: "File actions").count, 1)
+      }
       XCTAssertFalse(app.navigationBars["Projects"].buttons["Back"].exists)
       capture("pair-before")
       guest.tap()
       XCTAssertTrue(note.wait(for: \.isHittable, toEqual: true, timeout: 10))
-      XCTAssertTrue(guest.isHittable)
-      XCTAssertEqual(app.buttons.matching(identifier: "File actions").count, 1)
+      checkProjectsWindow()
       XCUIDevice.shared.press(.home)
       XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
       capture("interrupt-scenes")
@@ -1277,21 +1462,30 @@ final class Journeys: XCTestCase {
       app.activate()
       XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
       XCTAssertTrue(note.waitForExistence(timeout: 35), app.debugDescription)
-      XCTAssertTrue(guest.waitForExistence(timeout: 15), app.debugDescription)
+      if beside { XCTAssertTrue(guest.waitForExistence(timeout: 15), app.debugDescription) }
       XCTAssertEqual(app.buttons.matching(identifier: "File actions").count, 1)
       XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 12))
       choose("Source")
       expectSourceLine(draft)
       capture("pair-restored")
 
-      // Deliver a link with both scenes restored. The original project
-      // keeps ownership of the edit even if the system targets Projects.
+      // In Split View both scenes must restore together. With stacked
+      // windows iPadOS reconnects the foreground editor on activation.
+      // Open Projects over it again and deliver the link there.
+      if !beside {
+        choose("New Window")
+        XCTAssertTrue(guest.wait(for: \.isHittable, toEqual: true, timeout: 20), app.debugDescription)
+        XCTAssertTrue(note.exists)
+        capture("stacked-projects")
+      }
       let link = try XCTUnwrap(URL(string: "\(scheme)://projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx"))
       app.open(link)
-      XCTAssertTrue(app.navigationBars["welcome.mdx"].waitForExistence(timeout: 25), app.debugDescription)
+      XCTAssertTrue(
+        app.navigationBars["welcome.mdx"].wait(for: \.isHittable, toEqual: true, timeout: 25),
+        app.debugDescription
+      )
       XCTAssertTrue(save.waitForNonExistence(timeout: 10))
-      XCTAssertTrue(guest.isHittable)
-      XCTAssertEqual(app.buttons.matching(identifier: "File actions").count, 1)
+      checkProjectsWindow()
       capture("pair-link")
       backFromEditor()
       XCTAssertTrue(folder.waitForExistence(timeout: 12))

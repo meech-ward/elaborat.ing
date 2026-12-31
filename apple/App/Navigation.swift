@@ -6,11 +6,13 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
   private let projects: Projects
   private let parking = UIView()
   private var route: WorkspaceRoute = .projects
+  private var departure: (id: UUID, source: String, previous: UIViewController)?
   private var sidebarRequest: Task<Void, Never>?
   private var split: WorkspaceSplit? { splitViewController as? WorkspaceSplit }
   private var lastShown: UIViewController?
   private var pendingRoute: (destination: WorkspaceRoute, followsLink: Bool)?
   private var fallback: Task<Void, Never>?
+  private var discussionLink: (url: URL, source: String, scene: String, identity: UUID?)?
   lazy var comments = Comments(workspace: workspace)
   private lazy var recovery = DraftRecovery(workspace: workspace)
   private var animated: Bool { view.window != nil && !UIAccessibility.isReduceMotionEnabled }
@@ -67,12 +69,34 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
 
   func open(_ url: URL) {
     guard let link = workspace.site.incoming(url) else { return }
-    if let id = WorkspaceRoute(path: link.path(percentEncoded: true)).projectId,
+    let destination = WorkspaceRoute(path: link.path(percentEncoded: true))
+    if destination.projectId != nil, comments.blocksNavigation {
+      guard let scene = view.window?.windowScene else { return }
+      discussionLink = (link, workspace.path, scene.session.persistentIdentifier, workspace.browsing.identity)
+      return
+    }
+    if let id = destination.projectId,
       showOpenProject(id, document: link)
     {
       return
     }
     workspace.navigate(to: link)
+  }
+
+  func cancelDiscussionLink() {
+    discussionLink = nil
+  }
+
+  func discussionClosed() {
+    guard !comments.blocksNavigation, let link = discussionLink else { return }
+    discussionLink = nil
+    guard workspace.navigation === self, workspace.ready, workspace.path == link.source,
+      workspace.browsing.identity == link.identity,
+      let scene = view.window?.windowScene, scene.session.persistentIdentifier == link.scene,
+      scene.activationState != .unattached
+    else { return }
+    // Revalidate the URL and look up the owning window again after dismissal.
+    open(link.url)
   }
 
   func showWebOnly() {
@@ -136,7 +160,21 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     pushViewController(editor, animated: animated)
   }
 
+  func departureRefused(_ request: UUID, reason: String) {
+    guard let departure, departure.id == request else { return }
+    self.departure = nil
+    guard current === projects, workspace.path == departure.source else { return }
+    if let folder = departure.previous as? Folder {
+      install([projects, folder], detail: [], animated: false)
+    }
+    else {
+      display(route, followsLink: false)
+    }
+    showProblem(reason, title: "Couldn’t leave this project")
+  }
+
   func routeChanged(_ path: String, category: Bool, followsLink: Bool) {
+    if path != departure?.source { departure = nil }
     let next = WorkspaceRoute(path: path, category: category)
     if transitionCoordinator != nil {
       pendingRoute = (next, followsLink)
@@ -165,7 +203,6 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
       }
       install([projects], detail: [WebPage(workspace, path: path)], animated: animated)
     case .project(let id, let file):
-      if last == .projects { workspace.browsing.visit(id) }
       if direct, let file {
         install([projects], detail: [Editor(workspace, path: file)], animated: animated)
         return
@@ -273,6 +310,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
 
   func catalogChanged(_ catalog: Catalog?) {
     (topViewController as? Editor)?.checkVersions()
+    (topViewController as? Editor)?.checkLinkedFile()
     split?.reflow()
     for folder in folders {
       if let panel = folder.projectPanel, folder.panelKey != catalog?.lifetime {
@@ -360,7 +398,14 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
       workspace.run("return-to-search", [:])
     }
     else if controller === projects, route != .projects {
-      workspace.navigate(to: workspace.site.home)
+      if let departed, route.projectId != nil {
+        let id = UUID()
+        departure = (id, workspace.path, departed)
+        workspace.run("navigate", ["action": "open", "url": workspace.site.home.absoluteString, "request": id.wire])
+      }
+      else {
+        workspace.navigate(to: workspace.site.home)
+      }
     }
     else if let folder = controller as? Folder, departed is Editor, case .project(_, .some) = route {
       workspace.navigate(to: workspace.site.home.appending(path: "projects/" + folder.project.wire))
@@ -394,8 +439,10 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     fallback?.cancel()
     sidebarRequest?.cancel()
     sidebarRequest = nil
+    departure = nil
     pendingRoute = nil
     route = .projects
+    cancelDiscussionLink()
     let draft = comments.interrupt()
     recovery.check(nil, presenter: nil)
     projects.reset()

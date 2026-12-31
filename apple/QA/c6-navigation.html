@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="elaborating-apple-workbench" content="1">
+<title>Navigation outcomes</title>
+<p style="padding-top:12rem"><button onclick="comment()">Comment on passage</button></p>
+<script>
+const projectId = "0f2062d7-f573-48e1-afbf-02e31f0178dd"
+const root = "/projects/" + projectId
+const scope = crypto.randomUUID()
+const profile = location.pathname.endsWith("c6-restore.html")
+  ? "91fc38b0-8271-4c47-819c-aa280ad14966" : crypto.randomUUID()
+const catalog = { projectId, key:crypto.randomUUID(), lifetime:crypto.randomUUID(), title:"Travel",
+  canManage:true, access:{owner:true, online:true, prepared:true} }
+const emit = (name, detail) => dispatchEvent(new CustomEvent("elaborating:" + name + ":v1", {detail}))
+const back = location.pathname.endsWith("c6-back.html")
+const direct = /c6-(direct|restore)\.html$/.test(location.pathname)
+const viaHome = location.pathname.endsWith("c6-via-home.html")
+history.replaceState({}, "", viaHome ? "/" : back || direct ? root : root + "/A.md")
+const home = {scope, profile, identity:crypto.randomUUID(), snapshot:crypto.randomUUID(), kind:"account", offline:false,
+  loaded:true, total:1, deleted:0, invitations:0, offset:0, query:"", rows:[{
+    id:projectId, title:"Travel", role:"owner", archived:false, available:true, status:"Saved", fileCount:2,
+  }] }
+function library() { if (location.pathname === "/") emit("library-state", home) }
+addEventListener("elaborating:library-probe:v1", library)
+addEventListener("elaborating:library-command:v1", ({detail:{command, reply}}) => {
+  if (command.action !== "open" || command.projectId !== projectId) return reply({ok:false})
+  history.replaceState({}, "", root)
+  reply({ok:true})
+})
+let refused
+const member = { userId:crypto.randomUUID(), name:"Alex", role:"viewer", invited:false }
+const file = () => location.pathname.slice(root.length + 1)
+function publish() {
+  if (file()) emit("chrome-state", {scope, path:file(), title:file(), surface:"document", dirty:false, saveEnabled:false, actions:[]})
+}
+addEventListener("elaborating:chrome-probe:v1", publish)
+addEventListener("elaborating:file-request:v1", ({detail:q}) => {
+  if (q.action === "probe") q.reply(location.pathname === "/" ? null : { ...catalog, route:location.pathname, profile })
+  if (q.action === "project") {
+    const cmd = q.command
+    if (cmd.kind === "change-role" && member.userId === cmd.userId && member.role === cmd.previous) {
+      member.role = cmd.role
+    } else if (cmd.kind !== "access") return q.reply({error:"Unexpected change"})
+    q.reply({ members:[member] })
+  }
+  if (q.action === "browse") q.reply({rows:[],total:0})
+})
+function comment() {
+  emit("comment-state", { scope, mode:"compose", fileName:file(), quote:"A selected sentence", attached:true,
+    canWrite:true, canReveal:false, messages:[], draftKey:crypto.randomUUID() })
+}
+let closes = 0, visits = 0, uncertain
+addEventListener("elaborating:comment-command:v1", ({detail:{command,reply}}) => {
+  if (command.scope !== scope || file() !== "A.md") return reply({ok:false,error:"Wrong note"})
+  if (command.action === "send") {
+    if (!uncertain) {
+      uncertain = command
+      emit("comment-state", null)
+      return reply({ok:false,error:"Check this post."})
+    }
+    if (uncertain.id !== command.id || uncertain.body !== command.body) return reply({ok:false,error:"Different post"})
+    emit("comment-state", null)
+    return reply({ok:true})
+  }
+  if (!closes++) {
+    emit("comment-state", null)
+    return reply({ok:false,error:"Keep this comment open."})
+  }
+  if (command.draft !== "Draft for A") return reply({ok:false,error:"Lost draft"})
+  emit("comment-state", null)
+  reply({ok:true})
+})
+addEventListener("elaborating:navigate:v1", event => {
+  event.preventDefault()
+  const destination = new URL(event.detail.url).pathname
+  if (destination === "/") {
+    const request = event.detail.request
+    if (back && !refused) {
+      refused = request
+      emit("departure-refused", {request, reason:"Please finish the pending edit."})
+      return
+    }
+    if (back) emit("departure-refused", {request:refused, reason:"Obsolete refusal"})
+    history.replaceState({nativeDeparture:request}, "", destination)
+    library()
+    return
+  }
+  history.replaceState({}, "", destination)
+  // A late report from A must not cover B, even before B publishes its state.
+  catalog.failedPath = "A.md"
+  catalog.openError = "Obsolete failure"
+  emit("file-availability")
+  emit("comment-state", null)
+  publish()
+  document.querySelector("p").textContent = file() + " opened " + (++visits) + " time"
+})
+</script>
+</html>

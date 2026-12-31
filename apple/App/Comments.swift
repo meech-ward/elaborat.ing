@@ -36,6 +36,11 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
   }
   private let workspace: Workbench
   private weak var controller: UIViewController?
+  // The state event can precede the command reply. Keep the composer until
+  // both agree, then wait for UIKit to finish dismissing the sheet.
+  private var receivedClose = false
+  private var dismissing = false
+  var blocksNavigation: Bool { discussion != nil || dismissing }
   private var submissions: [String: Submission] = [:]
   private var drafts: [String: Draft] = [:]
   @Published private(set) var discussion: Discussion?
@@ -60,14 +65,31 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
   init(workspace: Workbench) { self.workspace = workspace }
 
   func apply(_ next: Discussion?, in navigation: Navigation) {
-    let previous = discussion
-    discussion = next
     guard let next else {
-      controller?.dismiss(animated: true)
-      controller = nil
+      guard discussion != nil else { return }
+      if busy {
+        receivedClose = true
+        return
+      }
+      guard !retry else { return }
+      discussion = nil
+      busy = false
       text = ""
+      guard let controller else {
+        navigation.discussionClosed()
+        return
+      }
+      dismissing = true
+      self.controller = nil
+      controller.dismiss(animated: true) { [weak self, weak navigation] in
+        self?.dismissing = false
+        navigation?.discussionClosed()
+      }
       return
     }
+    receivedClose = false
+    let previous = discussion
+    discussion = next
     if previous?.scope != next.scope {
       busy = false
       failure = nil
@@ -125,6 +147,8 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
   }
 
   func clear() {
+    busy = false
+    retry = false
     discussion = nil
     controller?.dismiss(animated: false)
     controller = nil
@@ -147,10 +171,18 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
     // Close and Reveal need only the discussion identity. Keep an oversized
     // draft and its selection in this window until the discussion reopens.
     busy = true
+    receivedClose = false
     let submission = submissions[discussion.key]?.id
     Task {
       do {
         _ = try await workspace.command("comment", scope: discussion.scope, command)
+        guard self.discussion?.scope == discussion.scope, let navigation = workspace.navigation else { return }
+        busy = false
+        // Don't follow a queued link away from an unresolved submission.
+        // Closing still lets the user reopen it offline and retry the same ID.
+        if submission != nil || action == "web" || action == "attach" { navigation.cancelDiscussionLink() }
+        retry = false
+        if receivedClose { apply(nil, in: navigation) }
         // More actions hands the draft and any pending send to the full discussion.
         // Respect subsequent edits, cancellation and posting in that composer.
         if action == "web", drafts[discussion.key]?.text == draft, submissions[discussion.key]?.id == submission {
@@ -176,6 +208,7 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
     let previous = submissions[discussion.key]
     let submission = previous ?? Submission(text: text)
     submissions[discussion.key] = submission
+    receivedClose = false
     failure = nil
     busy = true
     Task {
@@ -199,6 +232,7 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
         text = ""
         retry = false
         busy = false
+        if receivedClose, let navigation = workspace.navigation { apply(nil, in: navigation) }
       }
       catch {
         guard self.discussion?.key == discussion.key else { return }

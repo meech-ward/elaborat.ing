@@ -6,14 +6,16 @@ extension Folder {
   func projectActions(title: String) -> UIMenu {
     let saved = workspace.browsing.preferences.favourites.contains(project)
     var actions: [UIMenuElement] = []
-    if project.wire != WorkspaceSite.localProject {
+    if project.wire != WorkspaceSite.localProject, let identity = workspace.browsing.identity,
+      let lifetime = catalog?.lifetime
+    {
       actions.append(
         UIAction(
           title: saved ? "Remove from Favourites" : "Add to Favourites",
           image: UIImage(systemName: saved ? "bookmark.slash" : "bookmark")
         ) { [weak self] _ in
-          guard let self, catalog?.projectId == project else { return }
-          workspace.browsing.toggleFavourite(project)
+          guard let self, catalog?.projectId == project, catalog?.lifetime == lifetime else { return }
+          workspace.browsing.setFavourite(project, saved: !saved, identity: identity)
           statusChanged()
         }
       )
@@ -107,6 +109,7 @@ private struct ProjectPanel: View {
 
   struct Response: Decodable {
     struct Member: Decodable {
+      let userId: UUID?
       let name, role: String
       let invited: Bool
     }
@@ -145,10 +148,46 @@ private struct ProjectPanel: View {
   @State private var more = false
   @State private var selected: Response.Deletion?
   @State private var destination = ""
+  private enum Command {
+    case access, storage, offline
+    case rename(String)
+    case invite(String, role: String)
+    case changeRole(UUID, from: String, to: String)
+    case deleted(before: Response.Deletion?)
+    case restore(Response.Deletion, to: String)
+
+    var payload: [String: Any] {
+      switch self {
+      case .access: return ["kind": "access"]
+      case .storage: return ["kind": "storage"]
+      case .offline: return ["kind": "offline"]
+      case .rename(let title): return ["kind": "rename", "title": title]
+      case .invite(let email, let role): return ["kind": "invite", "email": email, "role": role]
+      case .changeRole(let id, let previous, let role):
+        return ["kind": "change-role", "userId": id.wire, "previous": previous, "role": role]
+      case .deleted(let before):
+        var input: [String: Any] = ["kind": "deleted"]
+        input["before"] = before?.cursor
+        return input
+      case .restore(let item, let destination):
+        var input = item.cursor
+        input["kind"] = "restore"
+        input["destination"] = destination
+        return input
+      }
+    }
+  }
+
+  private struct PermissionChange: Identifiable {
+    let id = UUID()
+    let title: String
+    let role: String
+    let command: Command
+  }
+  @State private var confirmation: PermissionChange?
   private struct Submission {
     let id = UUID()
-    let command: [String: Any]
-    let close: Bool
+    let command: Command
   }
   @State private var submission: Submission?
   @State private var downloaded = false
@@ -166,7 +205,7 @@ private struct ProjectPanel: View {
           case .offline: offline
           case .rename:
             TextField("Project title", text: $title)
-            Button("Rename") { run(["kind": "rename", "title": title], close: true) }
+            Button("Rename") { run(.rename(title)) }
               .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || title == name)
           case .deleted: recovery
           }
@@ -186,26 +225,72 @@ private struct ProjectPanel: View {
       .task(id: submission?.id) {
         guard let submission else { return }
         defer { self.submission = nil }
-        await submit(submission.command, close: submission.close)
+        await submit(submission.command)
       }
       .task {
         title = name
-        if mode == .offline { await submit(["kind": "storage"]) }
-        if mode == .access || mode == .deleted { await submit(["kind": mode == .access ? "access" : "deleted"]) }
+        if mode == .offline { await submit(.storage) }
+        if mode == .access { await submit(.access) }
+        if mode == .deleted { await submit(.deleted(before: nil)) }
+      }
+      .alert(item: $confirmation) { change in
+        Alert(
+          title: Text(change.title),
+          message: change.role == "editor"
+            ? Text("Editors can change and delete files, and their agents can too.") : nil,
+          primaryButton: .default(Text("Confirm")) { run(change.command) },
+          secondaryButton: .cancel()
+        )
       }
     }
   }
 
   @ViewBuilder private var sharing: some View {
+    let roles = ["viewer", "commenter", "editor"]
     ForEach(Array(members.enumerated()), id: \.offset) { _, member in
-      LabeledContent(member.name, value: member.invited ? "Invited · " + member.role : member.role.capitalized)
+      let label = member.invited ? "Invited · " + member.role : member.role.capitalized
+      if access.owner && writable, let id = member.userId, roles.contains(member.role) {
+        Menu {
+          ForEach(roles.filter { $0 != member.role }, id: \.self) { next in
+            Button(next.capitalized) {
+              confirmation = PermissionChange(
+                title: "Change \(member.name)’s role from \(member.role) to \(next)?",
+                role: next,
+                command: .changeRole(id, from: member.role, to: next)
+              )
+            }
+          }
+        } label: {
+          LabeledContent(member.name) {
+            HStack {
+              Text(label)
+              Image(systemName: "chevron.up.chevron.down").font(.caption)
+            }
+          }
+          .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Change role for \(member.name)")
+        .accessibilityValue(label)
+      }
+      else {
+        LabeledContent(member.name, value: label)
+      }
     }
     if access.owner && writable {
       TextField("Email address", text: $email).textInputAutocapitalization(.never).keyboardType(.emailAddress)
       Picker("Permission", selection: $role) {
-        ForEach(["viewer", "commenter", "editor"], id: \.self) { Text($0.capitalized) }
+        ForEach(roles, id: \.self) { Text($0.capitalized) }
       }
-      Button("Invite") { run(["kind": "invite", "email": email, "role": role]) }.disabled(!email.contains("@"))
+      Button("Invite") {
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let command = Command.invite(address, role: role)
+        if role == "editor" {
+          confirmation = PermissionChange(title: "Invite \(address) as an editor?", role: role, command: command)
+        }
+        else {
+          run(command)
+        }
+      }.disabled(!email.contains("@") || members.isEmpty)
     }
   }
 
@@ -222,7 +307,7 @@ private struct ProjectPanel: View {
     }
     else {
       Text("Download the files and images in this project for offline use.")
-      Button("Keep offline") { run(["kind": "offline"]) }.disabled(!access.online || notice != nil)
+      Button("Keep offline") { run(.offline) }.disabled(!access.online || notice != nil)
     }
   }
 
@@ -232,10 +317,7 @@ private struct ProjectPanel: View {
       Text("Restore the last saved version as a new file in \(name). Existing files won’t be overwritten.")
       TextField("Restore to", text: $destination).autocorrectionDisabled().textInputAutocapitalization(.never)
       Button("Restore") {
-        var input = selected.cursor
-        input["kind"] = "restore"
-        input["destination"] = destination
-        run(input)
+        run(.restore(selected, to: destination))
       }.disabled(destination.isEmpty)
       Button("Cancel", role: .cancel) {
         self.selected = nil
@@ -253,44 +335,46 @@ private struct ProjectPanel: View {
         }.disabled(!writable)
       }
       if more, let last = deleted.last {
-        Button("Show earlier files") { run(["kind": "deleted", "before": last.cursor]) }
+        Button("Show earlier files") { run(.deleted(before: last)) }
       }
     }
   }
 
-  private func run(_ command: [String: Any], close: Bool = false) {
+  private func run(_ command: Command) {
     guard submission == nil, !busy else { return }
-    submission = Submission(command: command, close: close)
+    submission = Submission(command: command)
   }
 
-  private func submit(_ command: [String: Any], close: Bool = false) async {
+  private func submit(_ command: Command) async {
     guard !busy else { return }
     busy = true
     defer { busy = false }
     problem = nil
     notice = nil
     do {
-      let result = try await perform(command)
+      let result = try await perform(command.payload)
       if let list = result.members { members = list }
       if let list = result.files {
-        if command["before"] == nil { deleted = [] }
+        if case .deleted(nil) = command { deleted = [] }
         deleted += list
         more = result.more == true
       }
-      switch command["kind"] as? String {
-      case "restore":
+      switch command {
+      case .restore:
         notice = "Restored \(destination) on this device."
         selected = nil
-      case "invite":
+      case .invite(let address, _):
         email = ""
-        notice = "Invitation sent."
-      case "storage", "offline":
+        notice = "Invited \(address)."
+      case .changeRole:
+        notice = "Role changed."
+      case .rename: dismiss()
+      case .storage, .offline:
         storage = result
         if result.prepared == true { downloaded = true }
-      default: break
+      case .deleted, .access: break
       }
       if let warning = result.warning { notice = warning }
-      if close { dismiss() }
     }
     catch { if !Task.isCancelled { problem = error.localizedDescription } }
   }

@@ -1,18 +1,9 @@
-import UIKit
-import WorkspaceKit
+import Foundation
 
 enum BrowserOrder: String, CaseIterable, Codable {
   case edited = "Last edited"
   case viewed = "Last viewed"
   case name = "Name"
-
-  @MainActor func menu(_ select: @escaping (Self) -> Void) -> UIMenu {
-    UIMenu(
-      children: Self.allCases.map { order in
-        UIAction(title: order.rawValue, state: self == order ? .on : .off) { _ in select(order) }
-      }
-    )
-  }
 }
 
 /// The library keeps only file paths, never their text. Recheck project access before showing a shortcut.
@@ -34,6 +25,7 @@ enum BrowserOrder: String, CaseIterable, Codable {
   }
 
   private final class Store {
+    let identity = UUID()
     var value: Preferences
     var key: String?
 
@@ -46,6 +38,8 @@ enum BrowserOrder: String, CaseIterable, Codable {
   }
   private static var accounts: [String: Store] = [:]
   private var store = Store()
+  var identity: UUID? { store.key == nil ? nil : store.identity }
+
   var preferences: Preferences {
     get { store.value }
     set {
@@ -94,24 +88,27 @@ enum BrowserOrder: String, CaseIterable, Codable {
     preferences = value
   }
 
-  func toggleFavourite(_ project: UUID) {
-    if preferences.favourites.contains(project) {
-      preferences.favourites.removeAll { $0 == project }
+  func setFavourite(_ project: UUID, saved: Bool, identity: UUID) {
+    guard self.identity == identity, preferences.favourites.contains(project) != saved else { return }
+    if saved {
+      preferences.favourites.insert(project, at: 0)
     }
     else {
-      preferences.favourites.insert(project, at: 0)
+      preferences.favourites.removeAll { $0 == project }
     }
   }
 
   func visit(_ project: UUID, file: String? = nil, saved: Bool = false) {
     let now = Date()
-    preferences.opened[project] = now
+    var next = preferences
+    defer { preferences = next }
+    next.opened[project] = now
     guard let file else { return }
     let visit = Visit(project: project, path: file, date: now)
     func updated(_ list: [Visit]) -> [Visit] {
       [visit] + list.lazy.filter { $0.project != project || $0.path != file }.prefix(99)
     }
-    preferences.visits = updated(preferences.visits)
-    if saved { preferences.edits = updated(preferences.edits) }
+    next.visits = updated(next.visits)
+    if saved { next.edits = updated(next.edits) }
   }
 }

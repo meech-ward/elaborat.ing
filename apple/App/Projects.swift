@@ -146,7 +146,9 @@ final class Projects: UIViewController, UISearchBarDelegate {
       request = nil
       pendingOffset = nil
     }
-    if old?.profile != next.profile || old?.identity != next.identity || old == nil {
+    if old?.profile != next.profile || old?.identity != next.identity || old == nil
+      || (next.profile != nil && history.identity == nil)
+    {
       history.select(origin: workspace.site.origin, account: next.profile)
     }
     if next.kind == .guest {
@@ -186,26 +188,29 @@ final class Projects: UIViewController, UISearchBarDelegate {
     guard let snapshot = next.snapshot else { return }
     reading?.cancel()
     failure = nil
-    if (rows.isEmpty || next.total <= next.rows.count) && (next.error == nil || !next.rows.isEmpty) { rows = next.rows }
+    reading = nil
+    rows = next.rows
     if inFiles { queryChanged(keepingPosition: true) }
     guard next.rows.count < next.total else { return }
     reading = Task { [weak self, workspace] in
-      var index = next.rows
+      var offset = next.rows.count
       do {
-        while index.count < next.total {
+        while offset < next.total {
           let result = try await workspace.request(
             "library",
             [
               "id": UUID().wire, "scope": next.scope.wire, "action": "read",
-              "snapshot": snapshot.wire, "offset": index.count,
+              "snapshot": snapshot.wire, "offset": offset,
             ],
             as: LibraryPage.Results.self
           )
-          guard let batch = result.rows, result.ok, !batch.isEmpty else { throw WorkspaceFailure.unavailable }
-          index += batch
+          guard !Task.isCancelled, let self, page?.scope == next.scope, page?.snapshot == snapshot else { return }
+          guard result.ok, let batch = result.rows, !batch.isEmpty, batch.count <= next.total - offset
+          else { throw WorkspaceFailure.unavailable }
+          rows.append(contentsOf: batch)
+          offset += batch.count
+          if offset < next.total { render() }
         }
-        guard !Task.isCancelled, self?.page?.snapshot == snapshot else { return }
-        self?.rows = index
       }
       catch {
         guard !Task.isCancelled, self?.page?.snapshot == snapshot else { return }
@@ -329,6 +334,7 @@ final class Projects: UIViewController, UISearchBarDelegate {
     if !keepingPosition { table.setContentOffset(CGPoint(x: 0, y: -table.adjustedContentInset.top), animated: false) }
     guard let page, inFiles, !text.isEmpty, searchLimitNotice(for: text) == nil else { return }
     finding = Task { [weak self, workspace] in
+      defer { if !Task.isCancelled { self?.finding = nil } }
       do {
         try await Task.sleep(for: .milliseconds(250))
         let result = try await workspace.request(
@@ -344,8 +350,14 @@ final class Projects: UIViewController, UISearchBarDelegate {
       }
       catch {
         guard !Task.isCancelled, self?.page?.scope == page.scope else { return }
-        self?.sections = [Section(name: "", items: [.message(error.localizedDescription)])]
-        self?.table.reloadData()
+        self?.results = LibraryPage.Results(
+          ok: false,
+          error: error.localizedDescription,
+          warning: nil,
+          rows: nil,
+          files: nil
+        )
+        self?.render()
       }
     }
   }
@@ -643,8 +655,16 @@ final class Projects: UIViewController, UISearchBarDelegate {
         return .file(row, file.path)
       }
       var items = hits
-      if let notice = results?.warning ?? results?.error { items.append(.message(notice)) }
-      if items.isEmpty {
+      if let result = results, !result.ok {
+        items.append(.message(result.error ?? "File search couldn’t finish. Try again."))
+      }
+      else if let notice = results?.warning {
+        items.append(.message(notice))
+      }
+      if items.isEmpty, results != nil, rows.count < page.total, failure == nil, page.error == nil {
+        items.append(.message("Loading projects…"))
+      }
+      if items.isEmpty, failure == nil, page.error == nil {
         let prompt = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         items = [
           .message(
@@ -682,7 +702,10 @@ final class Projects: UIViewController, UISearchBarDelegate {
       }
       var items = projects.map(Item.project)
       if page.snapshot == nil, failure == nil, rows.count < page.total { items.append(.more) }
-      if items.isEmpty, page.loaded, page.error == nil {
+      if page.snapshot != nil, rows.count < page.total, page.error == nil, failure == nil {
+        items.append(.message("Loading projects…"))
+      }
+      if items.isEmpty, page.loaded, page.error == nil, failure == nil, rows.count >= page.total {
         if rows.isEmpty && !searching && category == nil {
           items = page.snapshot == nil ? [.create] : [.create, .importFiles]
         }
@@ -702,15 +725,20 @@ final class Projects: UIViewController, UISearchBarDelegate {
     table.reloadData()
   }
 
-  private func favourite(_ project: LibraryPage.Row) -> UIAction {
+  private func favourite(_ project: LibraryPage.Row) -> UIAction? {
+    guard let account = history.identity, let scope = page?.scope, project.role != nil, project.available,
+      project.blocked != true
+    else { return nil }
     let saved = history.preferences.favourites.contains(project.id)
     let identity = page?.identity
     return UIAction(
       title: saved ? "Remove from Favourites" : "Add to Favourites",
       image: UIImage(systemName: saved ? "bookmark.slash" : "bookmark")
     ) { [weak self] _ in
-      guard let self, page?.identity == identity, rows.contains(where: { $0.id == project.id }) else { return }
-      history.toggleFavourite(project.id)
+      guard let self, page?.scope == scope, page?.identity == identity,
+        rows.contains(where: { $0.id == project.id && $0.role != nil && $0.available && $0.blocked != true })
+      else { return }
+      history.setFavourite(project.id, saved: !saved, identity: account)
       render()
     }
   }
@@ -760,7 +788,9 @@ extension Projects: UITableViewDataSource, UITableViewDelegate {
     if group.sortable {
       let sort = heading.addButton("Sort projects", image: "arrow.up.arrow.down")
       sort.showsMenuAsPrimaryAction = true
+      let identity = history.identity
       sort.menu = history.preferences.projectOrder.menu { [weak self] order in
+        guard self?.history.identity == identity else { return }
         self?.history.preferences.projectOrder = order
         self?.render()
       }
@@ -819,7 +849,7 @@ extension Projects: UITableViewDataSource, UITableViewDelegate {
         )
         mark.tintColor = .secondaryLabel
         mark.accessibilityLabel = "Manage favourite " + row.title
-        mark.menu = UIMenu(children: [favourite(row)])
+        if let action = favourite(row) { mark.menu = UIMenu(children: [action]) }
         mark.showsMenuAsPrimaryAction = true
         cell.accessoryView = mark
       }
@@ -864,7 +894,7 @@ extension Projects: UITableViewDataSource, UITableViewDelegate {
     point: CGPoint
   ) -> UIContextMenuConfiguration? {
     guard case .project(let row) = sections[indexPath.section].items[indexPath.row] else { return nil }
-    let action = favourite(row)
+    guard let action = favourite(row) else { return nil }
     return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in UIMenu(children: [action]) }
   }
 

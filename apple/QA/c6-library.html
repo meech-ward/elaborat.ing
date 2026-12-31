@@ -5,6 +5,9 @@
 <meta name="elaborating-apple-workbench" content="1">
 <title>Native library fixture</title>
 <script>
+const holdPage = location.pathname.endsWith("c6-paging.html")
+const failPage = location.pathname.endsWith("c6-failed-page.html")
+let releasePage, firstFind, cancelled = false
 history.replaceState({}, "", "/")
 const scope = crypto.randomUUID()
 const snapshot = crypto.randomUUID()
@@ -27,12 +30,34 @@ addEventListener("elaborating:library-command:v1", event => {
   const {command, reply} = event.detail
   if (command.scope !== scope) return reply({ok:false})
   if (command.action === "read" && command.snapshot === snapshot) {
-    return reply({ok:true, rows:projects.slice(command.offset, command.offset + 24)})
+    const deliver = () => reply({ok:true, rows:projects.slice(command.offset, command.offset + 24)})
+    if (failPage) return reply({ok:false})
+    if (holdPage && command.offset === 24) releasePage = deliver
+    else deliver()
+    return
+  }
+  if (holdPage && command.action === "find" && command.query === "Trip 76") {
+    if (releasePage) {
+      // Seeing Trip 76 in Projects proves that the first file search arrived.
+      firstFind = reply
+      releasePage()
+      releasePage = null
+      return
+    }
+    if (!cancelled || !firstFind) return reply({ok:false, error:"Expected cancellation before retry."})
+    const result = path => ({ok:true,files:[{projectId:projects[76].id, path}]})
+    reply(result("current.mdx"))
+    firstFind(result("obsolete.mdx"))
+    firstFind = null
+    return
   }
   if (command.action === "find") {
     return setTimeout(() => reply({ok:true, files:[{projectId:projects[76].id, path:"research/" + command.query + ".mdx"}]}), 450)
   }
-  if (command.action === "cancel-find") return reply({ok:true})
+  if (command.action === "cancel-find") {
+    if (firstFind) cancelled = true
+    return reply({ok:true})
+  }
   reply({ok:false,error:"Read-only fixture"})
 })
 </script>

@@ -231,7 +231,13 @@ final class Workbench: NSObject, WKScriptMessageHandler {
       in: .page
     ) { [weak self] result in
       if operation == "navigate", (try? result.get() as? Bool) != true {
-        self?.navigation?.showProblem("The workspace couldn’t navigate. Check for unsaved changes and try again.")
+        let reason = "The workspace couldn’t navigate. Check for unsaved changes and try again."
+        if let raw = input["request"] as? String, let id = UUID(uuidString: raw) {
+          self?.navigation?.departureRefused(id, reason: reason)
+        }
+        else {
+          self?.navigation?.showProblem(reason)
+        }
       }
     }
   }
@@ -312,7 +318,10 @@ final class Workbench: NSObject, WKScriptMessageHandler {
         web.isUserInteractionEnabled = true
         let followsLink = body["from"] as? String == path && route != path
         if route != path {
-          if WorkspaceRoute(path: route).projectId != projectStatus?.projectId { projectStatus = nil }
+          navigation?.cancelDiscussionLink()
+          let project = WorkspaceRoute(path: route).projectId
+          if project != projectStatus?.projectId { projectStatus = nil }
+          if project != WorkspaceRoute(path: path).projectId { browsing.select(origin: site.origin, account: nil) }
           catalog = nil
           source = nil
           canvasTools = nil
@@ -333,7 +342,14 @@ final class Workbench: NSObject, WKScriptMessageHandler {
       case "export-invalidated":
         exports.invalidate()
         navigation?.clearPreviews()
+        navigation?.cancelDiscussionLink()
         navigation?.comments.clear()
+        browsing.select(origin: site.origin, account: nil)
+      case "departure-refused" where route == path:
+        guard let result = value as? [String: Any], let raw = result["request"] as? String,
+          let id = UUID(uuidString: raw), let reason = result["reason"] as? String
+        else { return }
+        navigation?.departureRefused(id, reason: String(reason.prefix(2000)))
       case "comment" where route == path:
         if let navigation { navigation.comments.apply(try read(Discussion?.self), in: navigation) }
       case "forget-account":
@@ -348,6 +364,14 @@ final class Workbench: NSObject, WKScriptMessageHandler {
       case "catalog" where route == path:
         let next = try read(Catalog?.self)
         guard next?.route == route || next == nil else { return }
+        if let next, next.projectId == WorkspaceRoute(path: route).projectId, let account = next.profile {
+          let previous = browsing.identity
+          browsing.select(origin: site.origin, account: account)
+          if previous != browsing.identity {
+            browsing.visit(next.projectId, file: state?.path)
+            if previous != nil { navigation?.cancelDiscussionLink() }
+          }
+        }
         catalog = next
         navigation?.catalogChanged(next)
       case "source" where route == path:
@@ -465,7 +489,9 @@ extension Workbench: WKNavigationDelegate {
   }
 
   private func resetDocument() {
+    navigation?.cancelDiscussionLink()
     path = ""
+    browsing.select(origin: site.origin, account: nil)
     insertRequest = nil
     web.isUserInteractionEnabled = true
     focused = false

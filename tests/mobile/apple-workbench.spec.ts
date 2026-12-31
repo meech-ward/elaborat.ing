@@ -262,6 +262,8 @@ test("a Swift email link waits for explicit guest transfer and keeps the draft l
   const link = new URL("/sign-in", phoneOrigin)
   link.hash = new URLSearchParams({ token_hash: emailTokenHash, type: "email" }).toString()
   await send(page, "navigate", { action: "open", url: link.href })
+  // Sign-in reloads the page. Wait for Projects before reading from the new bridge.
+  await expect(page).toHaveURL(phoneOrigin + "/")
 
   const library = () => report(page, "library-state")
   await expect.poll(library).toMatchObject({ kind: "account", profile: person.id, rows: [] })

@@ -1,6 +1,16 @@
 import UIKit
 import WorkspaceKit
 
+extension BrowserOrder {
+  @MainActor func menu(_ select: @escaping (Self) -> Void) -> UIMenu {
+    UIMenu(
+      children: Self.allCases.map { order in
+        UIAction(title: order.rawValue, state: self == order ? .on : .off) { _ in select(order) }
+      }
+    )
+  }
+}
+
 /// Every level owns its list and its query. A new command key does not invalidate
 /// pages unless the inventory version also changes.
 final class Folder: UIViewController, UISearchBarDelegate {
@@ -148,8 +158,12 @@ final class Folder: UIViewController, UISearchBarDelegate {
     }
     let sort = heading.addButton("Sort files", image: "arrow.up.arrow.down")
     sort.showsMenuAsPrimaryAction = true
+    let identity = workspace.browsing.identity
+    let lifetime = catalog?.lifetime
     sort.menu = order.menu { [weak self] choice in
-      guard let self, choice != order else { return }
+      guard let self, choice != order, workspace.browsing.identity == identity, catalog?.lifetime == lifetime else {
+        return
+      }
       workspace.browsing.preferences.fileOrder = choice
       refresh(force: true)
     }

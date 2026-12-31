@@ -148,7 +148,7 @@
     "delivery": "native",
     "surfaces": ["apple/App/Projects.swift", "shared/libraryContract.ts", "mobile/src/LibraryScreen.tsx", "src/features/projects/mobileLibrary.ts"],
     "checks": ["mobile/src/libraryPages.test.ts", "tests/browser/project-categories.spec.ts", "tests/mobile/library.spec.ts", "src/features/projects/mobileLibrary.test.ts", "mobile/src/librarySession.test.ts"],
-    "deviceCheck": "Run testLateLibraryStaysOnProjects with the Swift guest fixtures. Verify a delayed list replaces the inline retry. Run testClearingPendingProjectSearch, testResettingPendingProjectSearch and testProjectSearchLimit. Clearing or cancelling a pending search must restore the full list. Rotate during testLibraryControls on iPad mini. Open the local project signed out. Sign in, create and open a project, scroll to load more projects, filter a category, then use Manage to edit its members and categories. Verify the library after returning from another app."
+    "deviceCheck": "Run testLateLibraryStaysOnProjects with the Swift guest fixtures. Verify a delayed list replaces the inline retry. Run testDeletingProjectFilter, testCancellingProjectFilter and testProjectSearchLimit. Clear and Cancel restore the list. Run testProjectPagingAndRepeatedFileSearch and testPartialLibraryFailureKeepsMatches for paging, cancellation, late file replies and incomplete results. Rotate during testLibraryControls on iPad mini. Open the local project signed out. Sign in, create and open a project, scroll to load more projects, filter a category, then use Manage to edit its members and categories. Verify the library after returning from another app."
   },
   {
     "name": "iPhone source editor and typing recovery",
