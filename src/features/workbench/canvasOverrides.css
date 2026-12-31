@@ -135,5 +135,3 @@ html[data-mobile-workbench="1"] .canvas-save-failure { position: absolute !impor
   --color-on-primary-container: var(--tool-on-ink);
   --color-surface-low: var(--island);
 }
-
-.wb-app[data-focus="true"] .wb-native-view .excalidraw :is(.layer-ui__wrapper, .App-menu, .footer-center, .excalidraw-contextMenuContainer) { display: none !important; }

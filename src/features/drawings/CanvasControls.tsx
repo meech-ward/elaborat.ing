@@ -260,11 +260,12 @@ export function CanvasControls({
 
 /**
  * The pencil sound's mute button, as the chat card has it: in an island of
- * its own beside the fullscreen control (above the tools on a phone)
+ * its own at the bottom right, clear of any installed fullscreen control
  * while elements are sketched in, and never otherwise. The icon says whether
  * the sound is on; the choice is remembered for this viewer.
  */
 function PencilSound({ store, onToggle, size }: { store: SketchSoundStore; onToggle: () => void; size: IslandSize }) {
+  const { installed } = useWorkbenchPresentation();
   const { playing, on } = useSyncExternalStore(store.subscribe, store.get, store.get);
   if (!playing) return null;
   const button = (
@@ -280,7 +281,9 @@ function PencilSound({ store, onToggle, size }: { store: SketchSoundStore; onTog
     </Button>
   );
   return (
-    <CanvasIsland size={size} className={size === "touch" ? "pointer-events-auto absolute top-3 right-3" : "pointer-events-auto absolute right-[calc(var(--control-right,16px)+60px)] bottom-4"}>
+    <CanvasIsland size={size} className={size === "touch"
+      ? "pointer-events-auto absolute top-3 right-3"
+      : cn("pointer-events-auto absolute bottom-4", installed ? "right-[calc(var(--control-right,16px)+60px)]" : "right-4")}>
       {size === "touch" ? button : <Hint label={on ? "Mute the pencil sound" : "Turn the pencil sound on"} side="top">{button}</Hint>}
     </CanvasIsland>
   );
