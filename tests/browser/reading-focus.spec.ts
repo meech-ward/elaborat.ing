@@ -81,6 +81,22 @@ test.describe("compact reading", () => {
     await expect(page.getByRole("toolbar", { name: "Source tools" })).toBeVisible()
   })
 
+  test("Source's line numbers stand beside their lines", { tag: "@mobile-parity" }, async ({ page }) => {
+    await open(page)
+    await button(page, "File actions").click()
+    await page.getByRole("menuitemradio", { name: "Source" }).click()
+    const scroller = page.locator(".cm-scroller")
+    // How far the number of a line is from its line, first as opened, then after scrolling.
+    const apart = (text: string, number: string) => scroller.evaluate((el, [text, number]) => {
+      const line = [...el.querySelectorAll(".cm-line")].find(({ textContent }) => textContent === text)
+      const marker = [...el.querySelectorAll(".cm-lineNumbers .cm-gutterElement")].find(({ textContent }) => textContent === number)
+      return line && marker ? Math.round(Math.abs(line.getBoundingClientRect().top - marker.getBoundingClientRect().top)) : null
+    }, [text, number])
+    await expect.poll(() => apart("# Reading", "1")).toBe(0)
+    await scroller.evaluate(el => { el.scrollTop = 1500 })
+    await expect.poll(() => apart("Line 30 of this long document.", "63")).toBe(0)
+  })
+
   test("Back exits full screen before leaving the project", async ({ page }) => {
     const fake = await fakeSupabase(page)
     const id = crypto.randomUUID()

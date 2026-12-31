@@ -377,7 +377,8 @@ html[data-native-chrome="1"] .wb-app[data-compact="true"][data-focus="true"],
    lives inside the document, so hiding the bar never resizes the reader. */
 .wb-app[data-phone] .wb-session:is([data-reading], :has(.wb-source-stage:not([hidden]) .touch-source)) { padding-top: 0; }
 .wb-app[data-phone] .wb-session .cm-scroller { scroll-padding-top: 68px; }
-.wb-app[data-phone] .wb-session :is(.cm-content, .cm-gutter) { padding-top: 68px; }
+/* The editor moves the line numbers down by the same amount itself. */
+.wb-app[data-phone] .wb-session .cm-content { padding-top: 68px; }
 .wb-app[data-phone] [data-slot="phone-header"] {
   padding: 10px 56px 10px 10px;
   gap: 4px;
