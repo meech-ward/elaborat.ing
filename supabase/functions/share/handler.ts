@@ -1,4 +1,4 @@
-import { z } from 'npm:zod@4.4.3'
+import { z } from 'npm:zod@4.6.7'
 
 // Both account paths use the insert-only invitation operation. Only an
 // address without an account receives an Auth email. Neither path grants

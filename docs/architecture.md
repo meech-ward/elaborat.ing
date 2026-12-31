@@ -1285,6 +1285,13 @@ Limits that were there already, kept as they are:
   confirmation or reset email after 60 seconds. SMS limits apply once phone
   codes are on.
 
+**Per MCP request** (`tools/limits.ts` in `mcp-server`): 6 MiB, and 100,000
+list items and object keys in a tool call's arguments. The MCP SDK checks the
+second before it validates the arguments, because validating a long list can
+take more memory than the function has. A 2 MiB file fits even when all its
+text is escaped, and so does a `save_files` call with 4,096 changes. The probe
+below takes 64 KiB, since nobody signs in to it.
+
 ## Agents (MCP)
 
 **Decision:** the `mcp-server` Edge Function is Supabase's MCP Server block
@@ -3322,6 +3329,30 @@ For concurrent worktrees, `ELABORATING_BROWSER_TEST_PORT_OFFSET=100 npx
 playwright test` uses 4273, 4274 and 4275 for the app, harness and sandbox.
 The default remains 4173 through 4175. A nonzero offset starts its own strict
 servers instead of reusing another checkout's preview build.
+
+## Packages
+
+Versions are exact, and `bun audit` lists the known problems. Where a package
+pins a version with one, `overrides` in `package.json` replaces it. Remove an
+override once the package itself asks for a fixed version:
+
+- `lodash-es`: pinned by Chevrotain, which Mermaid uses.
+- `nanoid`: pinned by Excalidraw and by its Mermaid import.
+- `dompurify` for Mermaid, which would otherwise share the version Monaco pins.
+- `postcss-selector-parser`: pinned by the Tailwind typography plugin.
+- `ws`: pinned by Miniflare, the local Worker.
+
+What `bun audit` still lists (checked 31 December 2026):
+
+- **DOMPurify 3.4.8:** Monaco has its own copy inside its build, which an
+  override does not reach. The problems are in options Monaco 0.56 does not
+  use (`IN_PLACE`, `SAFE_FOR_TEMPLATES`, `CUSTOM_ELEMENT_HANDLING`,
+  `setConfig`). Check again when Monaco is updated.
+- **glob and minimatch:** Workbox reads our own build folder with them when it
+  writes the service worker. Nothing a visitor sends reaches them.
+- **KaTeX:** Mermaid draws formulas with it. The problem needs a page that
+  another fault has already changed, and Mermaid 11 does not take the fixed
+  version.
 
 ## Manual steps
 

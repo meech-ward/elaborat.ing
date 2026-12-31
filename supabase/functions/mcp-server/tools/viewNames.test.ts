@@ -1,6 +1,6 @@
 import { assertEquals } from 'jsr:@std/assert@1.0.19'
-import { Client } from 'npm:@modelcontextprotocol/client@2.0.0'
-import { InMemoryTransport, McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
+import { Client } from 'npm:@modelcontextprotocol/client@2.3.1'
+import { InMemoryTransport, McpServer } from 'npm:@modelcontextprotocol/server@2.3.1'
 
 import { FILE_VIEW_URI } from './fileView.ts'
 import { registerTools, type ToolContext } from './index.ts'

@@ -14,8 +14,10 @@ things".
    with a test that fails without it.
 4. Contributors: work on a branch from `main` and open a pull request titled
    `T<number>: <task title>`, listing what you checked and any decision the
-   maintainer should confirm. Don't merge. The maintainer's own agents push to
-   `main` once the checks pass; CI runs again there and the deploy follows.
+   maintainer should confirm. Don't merge. The maintainer's own agents open
+   pull requests too, following [Branches](../AGENTS.md#branches), and merge
+   once the checks pass and the maintainer agrees; CI runs again on `main` and
+   the deploy follows.
 
 Every task is done only when `bun run build`, `bun run typecheck`,
 `bun run lint` and `bun run test` pass, plus the task's own checks.

@@ -1,9 +1,9 @@
 import type {
   CallToolResult,
   McpServer,
-} from 'npm:@modelcontextprotocol/server@2.0.0'
+} from 'npm:@modelcontextprotocol/server@2.3.1'
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.108.2'
-import { z } from 'npm:zod@4.4.3'
+import { z } from 'npm:zod@4.6.7'
 import { inspectImage } from '../../../../src/features/images/format.ts'
 import {
   type ImageReference,

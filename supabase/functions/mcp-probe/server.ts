@@ -9,9 +9,10 @@
 // structured log line with its method, so a test can be read from the logs.
 // https://github.com/openai/mcp-extensions/blob/main/docs/spec.md
 
-import { createMcpHandler, McpServer, type ServerCapabilities } from 'npm:@modelcontextprotocol/server@2.0.0'
-import { z } from 'npm:zod@4.4.3'
+import { createMcpHandler, McpServer, type ServerCapabilities } from 'npm:@modelcontextprotocol/server@2.3.1'
+import { z } from 'npm:zod@4.6.7'
 
+import { boundedRequest } from '../_shared/boundedRequest.ts'
 import { type EventsDeps, listEvents, log, subscribe, unsubscribe } from './events.ts'
 import { MCP_APP_MIME_TYPE, PROBE_VIEW_HTML, PROBE_VIEW_META, PROBE_VIEW_URI } from './view.ts'
 
@@ -32,6 +33,9 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type, Accept, Mcp-Protocol-Version, Mcp-Session-Id, Mcp-Method, Mcp-Name',
 }
+
+/** Nobody signs in here, so a request may only be as large as a probe's messages are. */
+const MAX_REQUEST_BYTES = 64 * 1024
 
 /** Request `_meta` keys whose values are safe to show: client hints, never ids. */
 const SHOWN_HINTS = ['openai/locale', 'openai/userAgent']
@@ -121,6 +125,12 @@ export function createProbeHandler(deps: EventsDeps): (request: Request) => Prom
   const handler = createMcpHandler(() => createProbeServer(deps), { onerror: (error) => console.error('MCP probe request failed', error) })
   return async (request) => {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS })
+    const bounded = await boundedRequest(request, MAX_REQUEST_BYTES, 'The request is too large.')
+    if (bounded instanceof Response) {
+      log('request', { method: 'too large' })
+      return withCors(bounded)
+    }
+    request = bounded
     const described = await describeRequest(request)
     log('request', described)
     // One message per request: a batch could make one request send many challenges. Protocol 2026-07-28 has no batches.
