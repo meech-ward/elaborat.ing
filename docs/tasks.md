@@ -1169,6 +1169,13 @@ matters.
   letters, the browser starts a new step there. Nothing is lost, and the steps stay
   in order. To see it, hold that answer back in a test (`holdNote`) and let it go
   in the middle of a word. The browser's step should stay open then.
+- On a Mac with an Apple chip, Chromium can crash in the browser tests ("Page
+  crashed", Playwright's build 1243, on an M2 and an M4). The crash reports are all
+  alike: a worker that has just started stops at an illegal instruction which is a
+  valid one, in code the browser made itself. That looks like the browser's own
+  fault. It was seen while diagrams were compared or drawn in a note, and once with
+  an image. The same tests pass when they run again. Look again with the next
+  Playwright.
 - Three browser tests fail now and then, for reasons of their own. In
   `tests/browser/document-embeds.spec.ts`, "renaming an expanded child" can end
   with `renamed.md.md`: the name is filled in while the dialog still adds the
