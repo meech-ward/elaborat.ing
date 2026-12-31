@@ -73,6 +73,7 @@ function LiveZoom() {
       onZoomOut={zoom > 0.1 ? () => step(-0.1) : undefined}
       onZoomIn={zoom < 3 ? () => step(0.1) : undefined}
       onReset={() => setZoom(1)}
+      onFit={() => setZoom(0.6)}
     />
   )
 }
@@ -104,7 +105,7 @@ function IslandDemos() {
         <LiveZoom />
         <ZoomControl zoom={0.1} onZoomIn={noop} />
       </div>
-      <GuideValue>The percentage resets to 100%; at a limit its button is disabled (right: at 10%, without reset).</GuideValue>
+      <GuideValue>The percentage resets to 100%, and Fit shows the whole drawing; at a limit its button is disabled (right: at 10%, without reset or Fit).</GuideValue>
     </div>
   )
 }

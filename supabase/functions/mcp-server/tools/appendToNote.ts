@@ -1,6 +1,7 @@
 import type { McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
 import { z } from 'npm:zod@4.4.3'
 
+import { noteSyntaxProblems, withSyntaxAdvice } from './noteSyntax.ts'
 import { mutationId, path, projectId } from './projects.ts'
 import { errorResult, jsonResult, runtimeErrorResult } from './result.ts'
 import type { ToolContext } from './types.ts'
@@ -16,9 +17,9 @@ import type { ToolContext } from './types.ts'
 // apart from the whitespace at its end, which the join replaces. The text
 // goes after it with exactly one blank line between, and the note ends with
 // one line break. The save is write_file's: save_files with the version it
-// read. When someone saved the note in between, it reads it again and adds
-// once more, since an addition at the end goes on top of their change. A
-// mutation_id that already saved this text is answered with that save.
+// read. When someone changed the note in between, or is typing in it, it adds
+// to the note as it is then, since an addition at the end goes on top of their
+// change. A mutation_id that already saved this text is answered with that save.
 
 /** The notes this tool adds to. */
 const NOTE = /\.mdx?$/i
@@ -27,6 +28,9 @@ const OBSIDIAN_DRAWING = /\.excalidraw\.md$/i
 
 /** The most text one call adds, in characters: a section, such as a heading and its paragraphs. */
 export const MAX_APPEND_CHARS = 4000
+
+/** How often one call adds the text again when others change the note at the same time. */
+const ATTEMPTS = 5
 
 /** Why a path is not a note this tool adds to, and the tool that changes it. */
 function notANote(path: string): string {
@@ -98,6 +102,17 @@ export function registerAppendToNote(server: McpServer, { supabase }: ToolContex
         if (error) throw error
         return data ? { content: String(data.content ?? ''), version: Number(data.version) } : null
       }
+      /** What was added, and why the note will not render, if it will not: the text is saved either way. */
+      const saved = (content: string, version: number | null) => {
+        const problems = noteSyntaxProblems([{ path, content }])
+        return withSyntaxAdvice(jsonResult({
+          path,
+          version,
+          added: added.length,
+          length: content.length,
+          ...(problems.length ? { syntax_errors: problems } : {}),
+        }), problems)
+      }
       try {
         if (mutation_id) {
           // A retry of a call that saved: its save, not the text added twice.
@@ -114,7 +129,7 @@ export function registerAppendToNote(server: McpServer, { supabase }: ToolContex
             if (!same?.content) {
               return errorResult(`The mutation_id ${mutation_id} was already used for a different change. Nothing was saved. Use a new mutation_id for new text.`)
             }
-            return jsonResult({ path, version: Number(same.version), added: added.length, length: same.content.length })
+            return saved(same.content, Number(same.version))
           }
         }
         let note = await read()
@@ -135,19 +150,19 @@ export function registerAppendToNote(server: McpServer, { supabase }: ToolContex
           })
           if (error) throw error
           if (data?.status !== 'conflict') {
-            return jsonResult({ path, version: data?.changes?.[0]?.version ?? null, added: added.length, length: content.length })
+            return saved(content, data?.changes?.[0]?.version ?? null)
           }
-          // Someone saved the note in between. Added to the note as it is now,
+          // Someone changed the note in between. Added to the note as it is now,
           // the text goes after their change, so it is added once more; a
           // note changed since base_version is the caller's to look at.
-          const current = data.conflicts?.[0]?.current?.version
-          if (base_version !== undefined || attempt === 2) {
+          const current = data.conflicts?.[0]?.current as { content: string; version: number } | null | undefined
+          if (base_version !== undefined || attempt === ATTEMPTS) {
             return errorResult(
-              `${path} changed while the text was being added${current ? `: it is now version ${current}` : ''}. Nothing was saved. ` +
+              `${path} changed while the text was being added${current ? `: it is now version ${current.version}` : ''}. Nothing was saved. ` +
                 (base_version !== undefined ? 'Read it again, or call append_to_note without base_version.' : 'Call append_to_note again.')
             )
           }
-          note = await read()
+          note = current ? { content: String(current.content ?? ''), version: Number(current.version) } : null
         }
       } catch (error) {
         return runtimeErrorResult(error)

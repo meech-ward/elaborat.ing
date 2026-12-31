@@ -105,15 +105,6 @@ html[data-embed] .wb-app { height: 100%; }
   font-size: 12px;
   margin: 5px 10px;
 }
-.wb-app .excalidraw {
-  --color-primary: var(--accent);
-  --color-primary-light: var(--accent-soft);
-  --color-surface-low: var(--bg);
-  --color-surface-mid: var(--seg);
-  --color-surface-high: var(--seg);
-  --color-on-surface: var(--text);
-  --color-border: var(--panel-border);
-}
 /* Not on Excalidraw's container: it fills the window and takes the keyboard
    when an element is clicked, and Excalidraw draws no ring around it. */
 .wb-app :focus-visible:where(:not([data-slot], .excalidraw, .cm-content)) {
@@ -212,100 +203,6 @@ html[data-embed] .wb-app { height: 100%; }
 .wb-app:not([data-compact="true"]) .wb-horizontal-panels > .wb-resize-handle:is(:hover, :focus-visible, [data-separator="active"]) {
   background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat;
   outline: none;
-}
-
-/* Full-bleed canvases (desktop): a drawing or diagram on its canvas fills the
-   window behind the panels, over dots that pan and zoom with the scene
-   (canvasStage.ts). The side panels and the top line float above it and keep
-   their pointer events; everywhere else reaches the canvas. The editor panel
-   shows only its top line. */
-.wb-app:not([data-compact="true"]):has(.wb-native-view[data-canvas-bleed]) .wb-main-panel {
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
-  overflow: visible;
-}
-.wb-app:not([data-compact="true"]):has(.wb-native-view[data-canvas-bleed]) :is(.wb-explorer-panel, .wb-resize-handle, .wb-diagnostics-panel, .wb-notice) {
-  position: relative;
-  z-index: 1;
-}
-.wb-app:not([data-compact="true"]):has(.wb-native-view[data-canvas-bleed]) .wb-diagnostics-panel {
-  background: var(--panel);
-  border: 1px solid var(--panel-border);
-  border-radius: var(--radius-menu);
-}
-.wb-app:not([data-compact="true"]):not([data-focus="true"]):has(.wb-native-view[data-canvas-bleed]) .wb-tabline {
-  position: relative;
-  z-index: 1;
-  min-height: 46px;
-  border: 1px solid var(--panel-border);
-  border-radius: var(--radius-panel);
-  box-shadow: 0 10px 30px var(--shadow);
-}
-.wb-native-view[data-canvas-bleed] {
-  overflow: visible;
-  padding-top: 68px;
-}
-/* A canvas's dots, desktop and phone: the canvas itself is clear (viewTheme.ts). */
-.wb-native-view > [data-canvas-stage] {
-  background-color: var(--bg);
-  background-image: radial-gradient(var(--dot) 1px, transparent 1.4px);
-  background-size: var(--canvas-dot-size, 22px) var(--canvas-dot-size, 22px);
-  background-position: var(--canvas-dot-x, 0) var(--canvas-dot-y, 0);
-}
-.wb-native-view[data-canvas-bleed] > [data-canvas-stage] {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-}
-/* Banners and conflicts sit under the tool island (the saved state is for
-   screen readers only). */
-.wb-native-view[data-canvas-bleed] > :not([data-canvas-stage], [aria-live]) {
-  position: relative;
-  z-index: 1;
-  width: min(640px, calc(100% - 32px));
-  margin: 8px auto 0;
-}
-/* Split: the source is an opaque panel over the left half of the canvas
-   area, under the top line. The canvas stays behind it and shows to its
-   right, where the banners, errors and Excalidraw's controls sit. */
-.wb-native-view[data-canvas-bleed][data-view="split"] {
-  position: relative;
-}
-.wb-native-view[data-canvas-bleed][data-view="split"] > .wb-native-source {
-  position: absolute;
-  top: 16px;
-  bottom: 0;
-  left: 0;
-  z-index: 1;
-  width: 50%;
-  margin: 0 !important;
-  background: var(--panel);
-  border: 1px solid var(--panel-border) !important;
-  border-radius: var(--radius-panel) !important;
-  box-shadow: 0 10px 30px var(--shadow);
-}
-.wb-native-view[data-canvas-bleed][data-view="split"] > :not([data-canvas-stage], [aria-live], .wb-native-source) {
-  width: auto;
-  margin: 8px 16px 0 calc(50% + 16px);
-}
-/* The canvas area: right of the side panels, left of the comments panel
-   and below the top line (the tool island's top is 76), or in Split right
-   of the source. The canvas controls float over it (CanvasControls.tsx),
-   comment pins show only in it, and Excalidraw's selection properties and
-   library keep to it. In focus mode it is the whole window left of the
-   comments, except in Split, where the uncovered half is too narrow to
-   share its top with the focus panel. */
-.wb-native-view[data-canvas-bleed] > [data-canvas-stage] {
-  --canvas-area-top: max(60px, var(--canvas-notice-bottom, 0px));
-  --canvas-area-left: var(--canvas-left, 0px);
-  --canvas-area-right: var(--canvas-right, 0px);
-}
-.wb-native-view[data-canvas-bleed][data-view="split"] > [data-canvas-stage] {
-  --canvas-area-left: var(--canvas-split, 50%);
-}
-.wb-app[data-focus="true"] .wb-native-view[data-canvas-bleed]:not([data-view="split"]) > [data-canvas-stage] {
-  --canvas-area-top: var(--canvas-notice-bottom, 0px);
 }
 
 /* The current iOS shell owns the system bar and reports its actual bounds.
@@ -454,8 +351,6 @@ html[data-native-library="1"] .wb-app[data-compact="true"][data-side-controls]:n
   --control-margin: 14px;
   --control-gutter: 58px;
 }
-
-.canvas-save-failure { position: absolute !important; z-index: 40 !important; top: max(80px, var(--native-top, 0px)); inset-inline: 16px; max-height: 35%; overflow: auto; }
 
 /* UIKit owns the installed app's navigation material and device-edge controls. */
 html[data-native-chrome="1"] .wb-app[data-compact="true"] .wb-session::after { display: none; }

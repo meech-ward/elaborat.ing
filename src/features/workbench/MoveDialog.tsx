@@ -46,7 +46,7 @@ export function MoveDialog({ path, kind = "file", folders, folder, plan, pending
         {plan.moves.length > 0 && <><h3>Files to move</h3>
         <ul>{plan.moves.map(move => <li key={move.from}>{move.from} → {move.to}</li>)}</ul></>}
         {plan.updates.length > 0 && <><h3>References to update</h3><ul>{plan.updates.map(update => <li key={update.path}>
-          {update.path}<ul>{update.references.map((reference, index) => <li key={index}>Line {reference.line}: {reference.from} → {reference.to}</li>)}</ul>
+          {update.path}<ul>{update.references.map((reference, index) => <li key={index}>Line {reference.line}: {reference.from === reference.to ? `the path to ${reference.to}` : `${reference.from} → ${reference.to}`}</li>)}</ul>
         </li>)}</ul></>}
         {plan.blockers.map((blocker, index) => <p role="alert" className={dialogError} key={index}>{blocker.path}: {blocker.reason}</p>)}
       </section>}

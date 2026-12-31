@@ -3,25 +3,25 @@
  *
  * The viewer never edits files: zoom/pan state is local view state only.
  * Scale stays within explicit bounds so touch controls cannot lose the
- * image; Fit returns to the initial fitted view.
+ * image; Fit, which every picture opens at, shows all of it.
  */
 import { describe, expect, test } from 'bun:test';
 import {
   INITIAL_VIEW,
   MAX_VIEW_SCALE,
   MIN_VIEW_SCALE,
-  fitView,
   fitWidthView,
   stepViewScale,
   clampViewScale,
   scaleViewAt,
+  viewFor,
   pictureSize,
 } from './resourceViewer.ts';
 
-test('reading-width opening enlarges tall drawings and starts at their top', () => {
+test('Fit width enlarges tall drawings and starts at their top', () => {
   expect(fitWidthView(1200, 600, 0.5)).toEqual({ scale: 4, x: 0, y: 900 });
-  expect(fitWidthView(1200, 600, 3)).toEqual(fitView());
-  expect(fitWidthView(0, 0, 1)).toEqual(fitView());
+  expect(fitWidthView(1200, 600, 3)).toEqual(INITIAL_VIEW);
+  expect(fitWidthView(0, 0, 1)).toEqual(INITIAL_VIEW);
   const longDrawing = fitWidthView(1200, 600, 0.1);
   expect(longDrawing.scale).toBe(20);
   expect(stepViewScale(longDrawing.scale, 'in', longDrawing.scale * MAX_VIEW_SCALE)).toBe(25);
@@ -52,9 +52,13 @@ describe('resourceViewer scale bounds', () => {
     expect(scale).toBe(MAX_VIEW_SCALE);
   });
 
-  test('fit returns the initial fitted view', () => {
-    expect(fitView()).toEqual({ scale: 1, x: 0, y: 0 });
-    expect(INITIAL_VIEW).toEqual({ scale: 1, x: 0, y: 0 });
+  test('Fit shows all of a picture at any size, and Fit width follows the viewport, until someone moves it', () => {
+    const wide = fitWidthView(1200, 600, 0.5), narrow = fitWidthView(390, 700, 0.5);
+    expect(viewFor('fit', wide)).toEqual({ scale: 1, x: 0, y: 0 });
+    expect(viewFor('width', wide)).toBe(wide);
+    expect(viewFor('width', narrow)).toBe(narrow);
+    const moved = { scale: 2, x: 10, y: -4 };
+    expect(viewFor(moved, wide)).toBe(moved);
   });
 });
 

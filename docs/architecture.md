@@ -320,7 +320,18 @@ verifies the frozen revision, including validated originals, before success.
 
 ## Supabase as code
 
-**Decision:** the standard Supabase CLI layout, pinned to one CLI version.
+**Decision:** the standard Supabase CLI layout, pinned to CLI 3.6.0
+(`bunx supabase@3.6.0`). Use the CLI first for Supabase administration,
+including queries, logs and advisors; use Supabase MCP only for an operation
+the CLI cannot perform or an environment where it cannot run. Read official
+docs directly, with MCP search as a fallback. The app's own MCP interface is
+independent of this tooling choice.
+
+CLI v3 targets the local stack by default. Hosted operations explicitly pass
+`--remote=<project-ref>`; authorized unattended writes also pass `--yes`.
+Read-only SQL uses `db query --read-only`, and structured output uses
+`--output-format json`. Discover flags with the pinned CLI's `--help`.
+See the [v3 migration guide](https://supabase.com/docs/guides/local-development/cli/migrating-to-v3).
 
 ```
 supabase/
@@ -369,9 +380,10 @@ supabase/
   to Vault only when it applies a migration, so rotating one means updating
   its GitHub secret and committing an empty migration.
 - **`config.toml` holds the hosted project's values.** The file describes the
-  real project: site URL, redirect URLs, email confirmation and so on. The
-  throwaway test stack starts from the same file. Self-hosters change these for
-  their own copy.
+  real project: site URL, redirect URLs, email confirmation and so on. A deploy
+  pushes the file, so a value set only in the hosted project is lost with the
+  next one. The throwaway test stack starts from the same file. Self-hosters
+  change these for their own copy.
 - **Generating migrations needs a throwaway Postgres.** The sync command builds
   shadow databases locally, which needs Docker (an experimental Docker-free
   runtime exists but is undocumented and unverified). That happens on a
@@ -406,7 +418,7 @@ Bucket provisioning uses the official Storage API through
 declaration in `config.toml`. It creates or updates that one bucket with the
 existing database secret API key. It never lists or deletes other buckets.
 The pinned CLI's `seed buckets` has no bucket selection flag: its
-[2.118.0 seeding implementation](https://github.com/supabase/cli/blob/v2.118.0/apps/cli/src/command-internal/seed-buckets.ts)
+[3.6.0 seeding implementation](https://github.com/supabase/cli/blob/v3.6.0/apps/cli/src/command-internal/seed-buckets.ts)
 also processes analytics buckets when enabled and `--yes` confirms pruning
 undeclared buckets. Its linked credential resolver also reads all API keys
 unless a service key override is supplied. The direct
@@ -440,8 +452,9 @@ After the backend, app, config and MCP jobs succeed, the workflow records the
 exact deployed SHA and a link to the run. A retry of that SHA reuses the receipt.
 
 - **No `supabase link`.** Linking reads the project's API keys, which needs a
-  token that can see every secret key. Each command takes `--project-ref`
-  instead, which also makes `db push` connect through the IPv4 pooler.
+  token that can see every secret key. Each command names its target with
+  `--remote` instead, which also makes `db push` connect through the IPv4
+  pooler.
 - **Two scoped access tokens.** The deploy token, which the `supabase` and
   `mcp-server` jobs use, has Edge Functions Read-write and Connection Pooling
   Read. The config token has Project Settings and Auth Config Read-write,
@@ -495,6 +508,34 @@ spend cap), or a persistent branch (about $10 a month, outside the spend cap).
 
 ## Data
 
+**Decision: a live note is an ordinary file whose typed text becomes versions by
+itself.** People and agents share its Markdown or MDX source as a Yjs document
+beside the file. `save_files` makes a version of what was typed before it replaces
+or deletes a note's text, and a job in the database saves what a closed device
+left. Nothing is refused because a note is live. One Edge Function checks each
+update, the database checks current access and accepts changes one after another,
+and private Broadcast signals cause authorized reads. This needs no server
+besides Supabase. Live editing is behind one row in the database and is off
+without it. The database, the function, the agent tools, the project sync and the
+client library, with suggestions that follow the text, are built. The app's note
+editor does not use live text or live suggestions yet: it keeps drafts on the
+device until Save. See [Live notes](live-notes.md).
+
+Rejected:
+
+- **Rooms that people open and close, and that lock the note.** The first build did
+  this. A forgotten room blocked saves, renames and deletes of the whole project,
+  and agents' usual tools were refused.
+- **Merging every save in the Edge Function.** All saves would then need the
+  function, and one save of several files would no longer be one transaction.
+- **Accepting a save made from an old version.** An older app would remove text it
+  never showed. It gets the conflict it knows. Only a caller that knows `live`
+  merges and saves again.
+- **A new error code for a live note.** Older apps and agents would stop at an
+  answer they do not know.
+- **A Vault or function secret as the switch.** The function and the database could
+  then disagree about it.
+
 **Decision:** a user's space is their projects. A project holds files and
 folders, has an owner and members, and every save is version-checked.
 
@@ -522,6 +563,14 @@ moderate. Revocation or replacement invalidates the old link, including
 further reads and comment writes, without granting or removing project
 membership. Already delivered content cannot be taken back. See
 [unlisted file sharing](file-sharing.md) for release scope and verification.
+
+**Decision: a file link keeps a copy of its owner's Reading settings.** Reading
+settings live in each browser, so there is no single current value for a link
+to follow, and a copy survives a change of owner. The link's settings are
+changed by an operation of their own (`set_file_share_view`), which can never
+turn a link on. A reader's own changes stay on their device and are never sent.
+A drawing, diagram or image shared on its own opens whole, or at full height,
+and zooms from there: the page itself does not zoom on phones.
 
 **Decision (T63, T64): owner review and private agent handoffs.** The current
 owner and agents acting for that owner can also read link threads through the
@@ -551,9 +600,11 @@ source stream. Files and images arrive as separate graph-bound records and
 publish independently. Active-link revision checks avoid rebuilding unchanged bundles.
 The existing no-store policy and complete export checks remain in force.
 
-**Decision: project categories are personal organization.** Flat categories
-and project associations belong to an account, and a project may be in several.
-They are separate from project content, revisions and access. Even a viewer
+**Decision: project categories are personal organization.** Categories and
+project associations belong to an account. A category can be inside another, up
+to five levels, and a project may be in several. Archiving one archives the
+active ones inside it together, so an active category is never inside an
+archived one. They are separate from project content, revisions and access. Even a viewer
 can organize a readable project without changing collaborators' categories.
 Association reads recheck project access. Category writes require a connection;
 an account-partitioned sidecar caches the last successful view for offline
@@ -585,7 +636,10 @@ path.
 **Decision: file history groups existing saves by UTC calendar day.** File
 actions opens Version history for a synced file, following its stable file id
 through moves. Grouping is presentation only: every `file_versions` row stays
-intact, including identical saves and deletions. Metadata loads in pages of
+intact, including identical saves and deletions. The one exception is made when a
+version is written, not when it is shown: while people type in a live note, its
+newest version takes the newer text and number until the stretch of typing ends
+([Live notes](live-notes.md#versions-of-typing)). Metadata loads in pages of
 whole days under the existing table grants and RLS, without contents or OAuth
 client ids. Comparisons load only when expanded. A day's combined comparison
 uses the revision immediately before that day's earliest revision and that
@@ -593,7 +647,10 @@ day's final revision; timestamps determine the UTC day, revisions determine
 the before and after states. A chronological keyset keeps days complete even
 when transaction times and revision order differ. Individual saves show the
 author's current member name, else account id, or Deleted account, and a full
-UTC timestamp. History needs a connection and does not enter the offline cache.
+UTC timestamp, and in a live note whether the version was typed live, restores or
+undoes another one, or is an accepted suggestion. An agent's edit is a version of
+its own, under the name of the person it acts for, and in a live note marked as an
+agent's: `list_agent_versions` gives the numbers, never which agent. History needs a connection and does not enter the offline cache.
 
 Restore copies an individual save's content to the current file path through
 the normal local save and background sync, with both local revision and server
@@ -683,11 +740,49 @@ retried without saving twice. A project's local revision is the highest server
 revision this device has fully taken in: a pull reads files changed and
 deleted after it, leaves files with local changes alone, and holds the
 revision below anything it left, so the next pull looks again. A save that
-conflicts marks the file with the server's copy, and the person keeps theirs,
-keeps mine, or keeps both. Two known gaps: swapping two files' paths offline
-cannot sync (the server takes each path once per save), and a pulled file can
-briefly sit under a local file of the same name until the push marks the path
-as taken.
+conflicts marks the file with the server's copy, and the person chooses whose
+version the file keeps. The version not chosen, with any unsaved edits, is
+copied beside it in the same transaction ("a (my copy).md" or
+"a (other copy).md") and then syncs like any other file. A D2 diagram's
+source, canvas and layout are one choice and one copy, because the explorer
+shows only the source: a conflict in any of the three shows on the diagram. A
+file deleted here and edited elsewhere comes back with that edit, and one
+deleted on both devices goes: this device has no version of its own to choose.
+When the server has nothing under a changed file's name, the pull after it
+finds out whether the file was deleted or has another name there, and the
+choice says which. Taking the version of a file renamed elsewhere brings it
+here at once under its new name, as this device last had it, and opens it
+there; the next pull brings anything newer. A diagram deleted elsewhere stays
+whole on the device while a part of it that changed here waits for the choice. An unsaved picture stays
+when another device saves one with its name, and is a choice once it is saved.
+
+Making a choice is one short transaction on the device, without the sync lock
+and without waiting for the server: the next sync sends it, and an answer to a
+save made before the choice cannot undo it. For a choice that copies this
+device's version, the editor first finishes edits still on their way (an open
+code block, table cell or canvas label), and says so when that closed a field
+of a note. It stores its text, and goes on taking edits. What is typed after that is not in the
+copy: it stays in the editor as unsaved edits over the version taken, or as a
+new file when the version taken is a deletion.
+
+A copy never stops sync. Its name leaves a folder whose name is now a file,
+and is cut to fit the longest path the server takes. When the project has no
+room for it, a copy of the other version is not made, since the server's
+version history has it, and the person is told; a copy of this device's
+version stays on the device and is sent once there is room. A file whose name
+is taken on the server by another file or folder can only be kept under
+another name, so Keep both is the one choice. One server file is one file on
+the device: an older record of it goes when nothing changed in it, and any
+unsaved edits it has stay as a new file.
+
+The server takes each path once per save. When files saved together use a name
+twice (one leaves it and another gets it), the first save sends those that
+wait for nothing, and the rest follows. Files that swapped names have no first:
+one of them goes by a temporary name on the server for a save.
+
+Two known gaps: files that swapped names in separate local saves can still
+meet a choice, and a pulled file can briefly sit under a local file of the same
+name until the push marks the path as taken.
 
 **Progressive first open (T56):** a targeted authenticated read publishes the
 requested file before the full metadata and image pull completes. A durable
@@ -731,11 +826,51 @@ refers to it is rewritten. The moves and rewrites are saved together, so sync
 sends them as one `save_files` call and no one ever sees a moved file with
 stale references to it. A file with unsaved edits or a sync conflict that the
 move would touch stops it until that is settled, and so does a reference the
-planner cannot rewrite safely (a document-relative link, or a computed embed).
-The move is planned again just before saving, and if anything changed since
-the preview the person sees the new preview first. There is no move journal on
-the server: the device's save is atomic, and the mutation id covers a lost
-answer. The planner is `src/features/workbench/movePlan.ts`.
+planner cannot rewrite safely (such as a computed embed, or a custom component's
+`href` that would have to change). The move is planned again just before saving,
+and if anything changed since the preview the person sees the new preview first.
+There is no move journal on the server: the device's save is atomic, and the
+mutation id covers a lost answer. The planner is
+`src/features/workbench/movePlan.ts`.
+
+**Decision: a click, a move and a delete read a link in one way.** A link
+without a scheme is a path from the note's folder, or from the project's root
+when it starts with "/" (`openedFile` in `src/features/workspace/noteLinks.ts`).
+When nothing is there from the folder and a file is there from the root, the
+link means that file, since agents write paths from the root, as
+`<Drawing src>` takes them. A file in the folder always wins. A "%" that two
+letters or digits do not follow, as in `<100% done.md>`, is part of the name, as
+it is where the page encodes the address. A move writes a
+link again only when, as it is, it would no longer open the same file, so a
+folder that moves changes no link between its own files. The link keeps its
+style: "/", "./", a path from the root, or a name without its extension, where
+that still opens the file. This goes for Markdown links and definitions, and in
+an MDX note for `<a>` with a quoted `href`. Shared pages and exports read links
+without the step to the root. Drawing hyperlinks, D2 destinations and HTML in a
+`.md` note are still read from the root, and stop a move of the file they name.
+
+**Decision: open files follow what happens to them elsewhere.** When another
+person, an agent or another device moves a file that is open here, its tab goes
+to the new path, found by the file's identity on this device
+(`FileRef.localId`), and keeps its view and its unsaved edits, still based on
+the saved copy they started from. A file deleted elsewhere closes its tab, or
+stays as a file not saved yet when it has unsaved edits, so Save creates it
+again; a note's editor goes on as it is. One line says which. A note with
+suggestions the project does not have yet stays where it is until they are
+saved or settled, since opening it again would lose them. So does a file whose
+conflict choice is being stored, and a diagram whose canvas or layout changed
+here and is not synced yet: those are still under the old name. A moved file opens
+again at its new path, so its undo history starts over, as after a rename made
+here. The one on screen first waits for a pause of a second in the person's
+typing, and a note then puts them back where they were. One move, delete or
+follow runs at a time, and a follow ends once the tabs show it
+(`useFollowedFiles.ts` and `followFiles.ts` in `src/features/workbench/`).
+
+**Decision: unsaved edits keep the version they started from.** A draft kept on
+the device records the revision of the saved copy it was based on, and the file
+opens with that revision rather than the newest one (`baseRevisionOf` in
+`src/features/workbench/tabs.ts`). When a newer version was saved in the
+meantime the editor says so, and Save asks before replacing it.
 
 **Decision: D2 compiles in the browser.** D2 runs in a worker from
 `@terrastruct/d2`'s own files, loaded the first time a diagram compiles: its
@@ -766,6 +901,9 @@ makes edits to different files conflict. It is not carried forward.)
 token, null for the app, and, as for comments, readers cannot select it.
 `list_file_authors` returns who saved each file's current version and the
 agent's name, and the MCP `list_files` tool shows it ("Claude for Ada").
+A version made from live typing can have several authors: `author_id` is whoever
+typed last and `file_version_coauthors` holds the others, who are named in the
+version history.
 
 **Decision: Agent changes, per project and per person.** `list_agent_changes`
 returns the versions agents saved, newest first and a page of whole saves at
@@ -861,8 +999,9 @@ it never becomes document HTML. Its server thumbnails embed the existing OFL
 Space Grotesk Latin font as a deterministic text fallback, without system
 fonts or network reads; the original SVG retains its own typography.
 The font is a statically imported, generated TypeScript module. The pinned
-CLI's API deploy collector skips dynamic imports with import attributes,
-which can make a JSON font work locally but disappear from a deployed bundle
+CLI's API deploy collector is checked for every version bump. In CLI 2.118,
+it skipped dynamic imports with import attributes, which could make a JSON
+font work locally but disappear from a deployed bundle
 ([CLI 2.118 source](https://github.com/supabase/cli/blob/v2.118.0/apps/cli/src/shared/functions/deploy.ts#L65-L66)).
 CI captures the real CLI's multipart source upload against a refusing
 loopback API and checks that images and MCP include the exact font module.
@@ -949,13 +1088,20 @@ schema is `supabase/schemas/search.sql`.
   are written), and a passage whose input the file already has an embedding
   for, in its current passages or kept, is not embedded again. So an edit
   embeds only the passages it changed, and a long file that needs more than
-  one request's 2 s of CPU finishes over several tries instead of starting over.
-  When the runtime is about to stop a request (`beforeunload`, reason "cpu"),
-  the request starts no more embeddings, and if it kept a new one it makes its
-  unfinished jobs visible again after 2 seconds (`pgmq.set_vt`), so the next
-  try comes within seconds. A stop that kept nothing new, a job that failed on
-  its own, a worker killed outright at the hard CPU limit and a failed
-  `set_vt` all leave jobs to the 5-minute visibility timeout.
+  one worker's 2 s of CPU, about three embeddings, finishes over several tries
+  instead of starting over. A worker is often killed at that limit in the
+  middle of an embedding, with no time to bring its jobs back. So as soon as a
+  worker has kept a new embedding, the unfinished jobs of its requests are
+  hidden for 5 seconds only (`pgmq.set_vt`), and the next try comes within
+  seconds however the worker ends. The limit counts all of a worker's requests,
+  of which it can have several at once, so one that has embedded before does
+  this at the start of a request. A stop that kept nothing new and a failed
+  `set_vt` leave jobs to the 5-minute visibility timeout. Each run spreads the
+  waiting files over all ten requests it may send, and a file that has had a new
+  embedding and needs more goes to the end of the queue, so every file gets its
+  turn. In a simulation of an import of 383 notes with 6,200 passages, half were
+  done in 15 minutes and all in 40, and a small edit made meanwhile waited one
+  to six minutes.
 - **Embedding model:** Supabase's built-in `gte-small`, run inside Edge
   Functions with no API key and no extra cost, on any Supabase Cloud project.
 - **Function auth:** `embed` is called by the database, not a user, so it sets
@@ -971,6 +1117,12 @@ schema is `supabase/schemas/search.sql`.
   deploys `embed` and `search`, and `db push` writes the key and the project's
   API URL to Vault (`[db.vault]` in `config.toml`). Until then, saved files
   wait in the queue and nothing is sent.
+
+**Decision: the search page's address holds the search** (`/search?q=…`), so
+Back and a reload keep it. It changes in place once typing pauses, because a
+browser limits how often a page may change its address. When a result opens,
+the place in the results is kept in that history entry. The router's own
+scroll restoration stays off: it would move the explorer off the open file.
 
 ## Comments
 
@@ -988,6 +1140,11 @@ approach Hypothesis uses, rather than anything custom.
   context must still match around it, so a deleted quote detaches rather than
   moving onto text that looks a little like it.
 - A section comment quotes its heading line. A document comment has no selector.
+- In a rendered note, the button that comments on a heading or a selection sits
+  in the margin right of the text column, level with it, so it never covers a
+  place to click and write. Where the margin is narrow it is the icon alone,
+  no wider than the margin.
+  An empty heading offers none.
 - A drawing comment uses the Excalidraw element ID, which is stable.
 - A comment that can no longer be found is shown as detached, at document
   level, with its original quote. Nothing is ever written into the source.
@@ -1157,6 +1314,12 @@ device remembers the last account signed in, so its projects can open offline;
 this marker selects local data only and is never a credential. Someone signed
 in stays signed in while the Auth server cannot be reached.
 
+**Decision: Sign out is for this device.** It ends this session only (Auth's
+`local` scope), so leaving a borrowed computer or a second account does not sign
+out the person's phone. Settings > Account has "Sign out other devices" (the
+`others` scope) for a lost one. A page already open there can keep working until
+its access token runs out, an hour at most (`jwt_expiry`).
+
 **Decision: a person deletes their own account with one Edge Function.**
 Settings > Account first shows what happens, from `account_deletion_summary`
 (read as the person): the projects they own, each with how many people have
@@ -1168,7 +1331,8 @@ service key), then, as
 the person, calls `begin_account_deletion` (which refuses OAuth sessions too
 and counts the daily limit) and `delete_project` for each project they own,
 so those go for everyone through the same path as the project page. Only then
-does it delete the account with Auth's admin API, which ends its sessions and
+does it delete the account with Auth's admin API (tried up to three times, because
+Postgres ends it when a save of the same person waits for it), which ends its sessions and
 agent connections; the foreign keys remove its memberships and counters and
 leave its comments, file versions and threads with no author ("Deleted
 account"). A failure part way keeps the account, and trying again carries on.
@@ -1217,11 +1381,15 @@ files panel's search shows it; the MCP server returns it to the agent as is.
 | --- | --- | --- |
 | New projects | 100 a day | `create_project`, only when it creates one (a repeated call does not count) |
 | Projects owned, archived included | 1,000 | `create_project`; permanently deleting one makes room |
-| Saves | 300 a minute | `save_files` (every call, retries included; the app's save, every MCP write tool) |
+| Saves | 300 a minute | `save_files` (every call, retries included; the app's save, every MCP write tool), `save_live_note` when it has something to save, each agent edit of a live note, and every change to a review of suggestions |
+| Live editing requests | 900 a minute, by weight | `count_live_request`, which the `live-notes` function calls before it reads a document; large updates and documents count for more |
+| Live presence | 360 a minute | `touch_live_note_presence` |
 | Searches | 120 a minute | `hybrid_search` (the `search` function, which answers 429, and the MCP `search` tool) |
 | Agent tool calls | 300 a minute | the MCP server calls `count_tool_call()` before every tool runs |
 | Invitations by email | 50 a day | `prepare_email_invitation`, which the `share` function calls for every invitation, for the owner |
 | Comment changes | 120 a minute | every comment write: new threads, replies, edits, resolves, reopens and deletes (retries included) |
+| Project categories | 1,000, 128 of them active, 5 levels; 10,000 projects in one | the category functions |
+| Category changes | 300 a minute | every category write |
 | Account deletion attempts | 5 a day | `begin_account_deletion`, which the `delete-account` function calls once the typed email matches |
 | Event subscriptions | 20 live a person | `save_event_subscription`; each `events/subscribe` also counts as an agent tool call |
 
@@ -1282,6 +1450,13 @@ The production server's tools are unchanged.
   archive and unarchive, share, and leave. There is no tool to
   permanently delete a project or accept an invitation; the database refuses
   both for agents anyway. Search is added with hybrid search.
+- **Decision: a save says when a note will not render, and is never refused for
+  it.** `write_file`, `save_files`, `append_to_note`, `create_and_show` and
+  `update_and_show` keep an `.mdx` note as it was sent. The result then names
+  each note that does not parse, with the place and how to write a literal `<`
+  or `{`, so the agent can fix it (`tools/noteSyntax.ts`). They parse with the
+  plugins search reads notes with and run nothing. A call checks at most 128 K
+  characters, which keeps it well inside a function's CPU time.
 - **Every tool states its title and three hints** (`annotations.title`,
   `readOnlyHint`, `destructiveHint`, `openWorldHint`). Claude's directory
   requires the title in the annotations. Tools with a top-level `title` use
@@ -1647,14 +1822,15 @@ The production server's tools are unchanged.
   is out of sight (outside the visible part of the canvas, clear of its
   islands), the view first follows them with Excalidraw's `scrollToContent`:
   they go to the middle at the same zoom, zooming out only as far as it takes
-  to fit them (not below the readable zoom a drawing opens at), over 500 ms
+  to fit them (not below 60%, so they stay readable), over 500 ms
   or at once with reduced motion. When the first element is due, the same
   `scrollToContent` without animation puts the view where the move ends and
   cancels the rest of it (React commits each step of the move in a later
   task, so on a busy page a frame can show no step while it still goes on),
   and the sketch starts once the view holds still. It stays put while the
   person draws a shape or line or edits text, and for 3 s after they last
-  pressed, scrolled or typed on the canvas.
+  pressed, scrolled or typed on the canvas. The first elements on a canvas
+  that was blank show whole instead, as a drawing does when it opens.
 - **Decision: writes take draw's short form.** A drawing written whole is
   mostly what `draw` works out: a 15-shape flow with its labels and arrows
   is about 13,100 characters as full elements, which a model takes about a
@@ -1689,8 +1865,8 @@ The production server's tools are unchanged.
   heading and its paragraphs). It only adds, so it is not destructive: the
   note's trailing whitespace is trimmed, then come one blank line, the text
   without blank lines before it, and one line break at the end. A save that
-  conflicts is read again and added once more, since an addition at the end
-  goes on top of any other change; with `base_version`, a note changed since
+  conflicts is added to the note as it is then, up to five times in all, since
+  an addition at the end goes on top of any other change; with `base_version`, a note changed since
   is a conflict. A `mutation_id` that already saved this text gets that save
   back (its version in `file_versions`), so a retry never adds it twice. A
   drawing, diagram or other file is refused with the tool that changes it. In
@@ -1729,6 +1905,16 @@ The production server's tools are unchanged.
   sets the selections back; the frame maps its selection whenever a render
   replaces its document without placing the caret. A note with unsaved edits
   says it changed elsewhere, as before, and writes nothing in.
+- **Decision: passages of a note are changed where they stand (`edit_note`).**
+  `edit_note` (`tools/liveNotes.ts`) takes exact passages that each occur once
+  and what replaces them, so an agent need not send a whole note back or lose
+  what someone changed elsewhere in it. In a live note the `live-notes` function
+  finds them in the text of that moment. While live editing is off they are
+  changed in the saved file, with `save_files`' version check, and looked for
+  again when someone saved in between. The whole-file tools keep what people
+  typed in a live note since the version the agent read, and name the note under
+  `merged` (`tools/saveMerging.ts`). [Live notes](live-notes.md) lists what each
+  tool does.
 - **Decision: a change the person watches is shown as it is written.**
   `update_and_show` (titled Change and show) changes a note, drawing or
   diagram that exists, with the version the agent read, and returns
@@ -2089,9 +2275,15 @@ for a window post as part of the click, but not its handler for a port
 message, so Safari blocked the new tab the app opened. The app takes those
 posts only from the frame's window and with the editor's session, which only
 the frame's first document was sent. Document actions and Save additionally
-require the current source revision and active user activation; port messages
-cannot authorize them. The frame is given nothing a component
-in it could not already see. A frame that loads a second time has navigated
+require active user activation; port messages cannot authorize them. Save, and
+a press that names what it is about (a link's address, the code to copy, a
+file, an embedded document, a comment thread), counts whatever the note's
+revision is by then: it often comes right after typing in a code block, while
+the version with that code is on its way to the frame. A file or embedded
+document must still be one the current source refers to. Save's key also goes
+over the port, and the app saves once both have arrived: the two ways have no
+common order, and only the port's comes after everything typed before it. The
+frame is given nothing a component in it could not already see. A frame that loads a second time has navigated
 itself (a note's code, or a link): the app closes its port and puts a new
 frame in its place, or stops the preview, with a notice, when it happens
 again within seconds.
@@ -2157,7 +2349,7 @@ Shiki's HTML or adds a streaming caret. Success is announced as "Copied";
 a refused clipboard write keeps the button available to retry and offers
 manual selection instead. Copy does not change document source or save it.
 The app and chat card perform clipboard writes on a person's activated
-click, checking the current frame/session/revision or preview run. Opaque
+click, checking the current frame and session or preview run. Opaque
 document frames send a bounded request and receive only success/failure;
 their sandbox and network policy stay unchanged. The outer MCP card declares
 the standard write-only [`clipboardWrite` permission](https://apps.extensions.modelcontextprotocol.io/api/interfaces/app.McpUiResourcePermissions.html),
@@ -2275,14 +2467,66 @@ popovers close on the right-button release that opens the menu in Chromium
 and Firefox. The menu waits for typed edits to reach the source before using
 its boundary map. Read-only notes offer neither control. The Insert block
 dialog lists the note's positions only while it is open, since they change
-with every keystroke.
+with every keystroke. Paragraph opens a line at the chosen place (next
+decision) and leaves the note as it is until text is typed. The other blocks
+add only the line breaks that are missing around them.
+
+**Decision: a line can be open on screen before the note has it.** A click on
+blank space must give a place to type, a click must not change a note, and
+Markdown has no empty paragraph in most of those places. So the frame shows
+the empty line and sends nothing. The line and its first text go to the app as
+one step (`HeldLine`, `src/preview/fluidEditor.ts`). Leaving the line without
+text takes it out again, and nothing was dirty or saved. Undo on a line a
+click opened takes back the edit before it, since a click is no edit. A newer
+version of the note keeps the line open under the same block, whatever changed
+around it, also while that version is prepared, and the keys pressed then are
+typed on it.
+Positions the frame reports to the app leave the line out.
+
+A click beside or between blocks (`src/preview/blankClick.ts`) goes to:
+
+- the nearest place in the text beside it, or the empty line there;
+- a new line, below the last block, and between two blocks where the nearer
+  one holds no caret (a drawing, a table, a divider, a component, a picture
+  alone);
+- that object itself, selected, when the click is beside it. Text typed with an
+  object selected goes on a new line after it and never replaces it;
+- the words of a table's cell or a component's text, when the click is in the
+  cell or on their line.
+
+It does nothing in a read-only note, for a drag, with a modifier key, for a
+click that ended a selection or closed the frame's menu, or on a control. A tap
+is taken when the finger lifts, and only over the text column, so holding the
+phone does not open its keyboard. A note with nothing in it
+shows "Write something…" where the text goes.
+
+**Decision: a typed `<` lists the components a note can hold.** At the start
+of a top-level paragraph in an editable MDX note, `<` opens the list, letters
+narrow it, and Tab, Enter or a click inserts one. A component that shows a
+file (Drawing, Diagram, Document) lists the project's own files next, so its
+path is always one that exists. The frame draws the list, as only it knows
+where the caret is, and asks the parent for the component by the paragraph's
+position. The parent finds the paragraph in its own projection, takes the
+component and the path only from its own lists, and replaces the paragraph's
+source as one undo step, so undo returns the typed text. Escape, or a click in
+the text, closes the list until the line no longer starts with `<`. The list
+reads the line instead of tracking keys, so input methods and other people's
+edits need nothing of their own, and while it is closed a keystroke costs one
+look at the line's first character. Only the person's typing opens it: not a
+paste, a ticked task, undo or a newer version. Until the project's first
+download has every file, the list says so and takes in the files as they come.
+The text may not be editable for a moment while the component is made; the keys
+pressed then are kept and typed after it. The same goes for a typed code fence,
+whose block's editor takes them as it opens. Plain Markdown has no components, so
+the list never opens there.
 
 **Decision: the rendered view's editor takes the browser's caret before it acts
 on a key.** The frame edits prose with ProseMirror. In Chromium, a caret moved
 by a native key (an arrow, Home, End) reaches ProseMirror through a
 `selectionchange` event that can arrive after the next key. So a key command,
 such as Enter's split, could act where the caret was before. And ProseMirror's
-check 20 ms after the editor gains focus could put that old caret back.
+check 20 ms after the editor gains focus could put that old caret back, also
+over the click that gave the focus, whose report can be late too.
 `src/preview/fluidEditor.ts` reads the DOM caret into ProseMirror on every
 keydown, through its public `handleKeyDown` and `posAtDOM`. It also does this
 at the start of that focus check, by wrapping the one timer the check sets.
@@ -2302,16 +2546,30 @@ document wins, so an edit Markdown can hold is written as it always was. When
 none does, a way whose document equals the proposal after one small
 normalization, applied to both, is taken (`markdownForm`,
 `src/features/rendered/nearestForm.ts`): spaces and tabs at the start of a
-paragraph or heading are dropped, and spaces and tabs at the start or end of
-bold, italics or strikethrough move just outside them. Everything else must
-match: every other character, including a space between words or at the end
-of a paragraph and a line break, the formatting on it, a link's text, and
-every block. So a lost letter or word is still refused, with the plain
-"Edit not applied" notice. A step that only adds such whitespace, such as a
+paragraph, a heading or a line in one are dropped, spaces and tabs at the start or end of
+bold, italics or strikethrough move just outside them, a line break has no
+formatting, and one in a heading or in code, which are on one line, is a space.
+Everything else must match: every other character, including a space between
+words or at the end of a paragraph and any other line break, the formatting on
+it, a link's text, and every block. So a lost letter or word is still refused,
+with the plain "Edit not applied" notice. A step that only adds such whitespace, such as a
 space typed at the start of a paragraph, changes nothing. Enter right before
 a space writes the new paragraph without it (`One.\n\nTwo.`), and a delete
 or a format change that leaves italics or bold ending in a space before a
 letter writes the space just outside them (`*a* b`).
+
+Some text has no plain form but an exact one with a character reference. Where
+bold or italics end in punctuation right against a letter, the letter is one
+(`**bold?**&#104;ere`), and the formatted text around the edit is written again
+(`formattedPatch`). A space at the end of a line the source wraps is `&#32;`,
+and a line break with no text left before it `&#10;`; both are plain again as
+soon as text is typed beside them. Ways to write an edit like these come after
+the plain ones, so they change nothing that could already be written.
+
+Format changes on the same text, or on text next to each other, are written as
+one: Code on a web address takes its link off first, and an address that is no
+link has no Markdown form. A line an edit writes starts as its block's own lines
+do, with the list's indentation or the quote's markers.
 
 The editor then takes the document the source makes in place of its own. The
 app's acknowledgement of that edit carries the document and `nearest`; the
@@ -2322,7 +2580,87 @@ prosemirror-collab rebases steps not yet confirmed). The reset a refusal uses
 would drop those keys. Ignoring whitespace altogether would accept a lost
 space between words; and only the app can say what the source holds (a space
 kept as `&#32;` reads back exactly), so the frame does not normalize its own
-document.
+document. Where a delete takes a line's first word, the space after it is one the
+note drops. The frame remembers it (`Dropped` in `src/preview/fluidEditor.ts`)
+until something else is edited, and what is typed there next gets it back, so
+the words do not run together.
+
+**Decision: text typed in the rendered note is written without escapes where
+Markdown reads it as text.** So the source holds "well-known", "R&D" and
+"snake_case!" as typed, which is what search, agents and other Markdown tools
+see. The app already reads every edit back before it takes it, so each way of
+writing an edit is tried with punctuation as it is first, and escaped only when
+that does not read back exactly (`Writing` in `fluidProjection.ts`). When neither
+does, text the source already had is escaped again too, as when a paragraph that
+starts with "[ ]" becomes a list item. `\`, `` ` ``, `<` and, in MDX, `{` and `}`
+always have their escapes, since what they start can end far away.
+
+**Decision: a web or email address in the rendered note is a link wherever
+Markdown makes one, and only there.** GFM makes a link of an address by
+itself, and reads no escapes in it: a backslash written there becomes part of
+the address. So an address is written with its characters as they are
+(`encodeProseText`, `src/features/document/index.ts`), and an edit in or
+beside one writes its whole word again. Where characters around it would be
+read as its own, such as bold text right after it, its own mark is escaped
+instead (`https:/\/example.com`): the word is then text with escapes, of which
+Markdown still makes a link. Between the brackets of a link or an image,
+Markdown makes no link of an address and reads escapes, so there it has them.
+The links GFM makes come and go as an address is typed, so they are no part
+of what an edit must match. When only they differ, the document the source
+makes is taken as a nearest form is, with mark steps (`changeTo`), which move
+no position, so the caret stays where the person is typing. A link with its
+own brackets keeps where it goes, whatever its text says. remark-gfm gives
+the links it makes from plain text no place in the source;
+`addressPlacesPlugin` gives them one, so a paragraph with an address in square
+brackets can be edited like any other.
+
+**Decision: a click on a link in editable text puts the caret there and offers
+Open link and Edit link.** Opening at once made a link's words impossible to
+click into. Command-click (Ctrl-click off Apple platforms) opens it at once. So
+does any click where the note's text cannot be edited, and any click on a link
+in a table, a component or another object, as before: its words already take the
+caret, and those texts are edited another way. A link that names its address
+elsewhere in the note (`[words][name]`) is such an object, whose words take no
+caret. A press by assistive technology, which has no pointer, opens any link at
+once too: until the actions have a key and are announced, nothing would tell
+the person that they appeared.
+
+- The actions (`src/preview/linkActions.ts`) leave the caret and the keyboard in
+  the text. They sit in the margin right of the text, or where that is too
+  narrow in the nearest blank space at the right that covers no words, or a
+  line away from the link: never on the link, beside it or on the end of a line,
+  and there on a side that covers no other link where there is one. They follow
+  the link as the note scrolls or changes, and leave on any key, on a press
+  elsewhere, and with the link.
+- Open link on a heading of the same note (`#deep-part`) scrolls to it, by the
+  name GitHub gives a heading (`headingFor`), and the caret stays in the link.
+  Where the note has no such heading, the app says so, as for a missing file,
+  also when the link is in an embedded document.
+- Edit link takes the keyboard from the text before it opens and gives it back
+  itself as it closes. Left to the browser, the text gets the keyboard before
+  the dialog's `close` event, in Firefox with the caret at the note's start,
+  where the next letters went. In an embedded document it opens under the link:
+  the document's frame grows to hold it, and the page scrolls to show it whole.
+  That frame is as tall as its text, so the actions ask the browser which part of
+  it is on screen (`whenSeen`) and stay in that part.
+- Edit link changes only the destination in the source. The words, their
+  formatting and the title stay as written (`linkDestinationPatch` in
+  `fluidProjection.ts`). An agent's edit made meanwhile moves the link, and the
+  change still goes to it.
+- A link whose text is its address, as one Markdown makes by itself, gets the
+  new address as its text too, and the dialog says so. It stays a bare address
+  where Markdown links all of the new one, and gets brackets where it does not,
+  such as for a file's path (`linkAddressPatch`).
+- An email address typed there is one whatever the link was before, with or
+  without `mailto:`, also as mail apps copy it (`Name <address>`), with a subject
+  or with another address after a comma (`typedDestination`). A file whose name
+  looks like one is written `./name`; `logo@2x.png` and other names with a file's
+  ending are files as they are. A destination left as it was changes nothing.
+- A web address typed there needs no `https://`: `example.com/page` gets it. A
+  name with a file's ending, such as `plan.md`, is a file, and one that looks like
+  a site's otherwise is written `./name`.
+- A link with inline code or a line break in its words offers only Open link: the
+  editor holds such a link in parts.
 
 **Decision: list keys run ProseMirror's own commands, and the app makes their
 results writable.** Enter, Tab, Shift+Tab, Backspace and Delete in a list do
@@ -2343,7 +2681,13 @@ rule keeps each item's number. Two lists of one kind side by side, which
 Markdown would read as one, are written with different bullets (`-` then `*`)
 or delimiters (`.` then `)`): Enter on an empty middle item of a top-level
 list splits it that way around an empty paragraph, and joining the two again
-writes one list with the first one's marker. A nested list whose first item
+writes one list with the first one's marker. In a nested list that item moves
+out a level instead. Enter at the start of an item's later paragraph makes it
+the next item. In a quote, Enter at the start of a paragraph or heading puts
+the empty line outside the quote, and Enter on an empty line at its end leaves
+it. Where Markdown has no place for the line, as in a quote in a quote, Enter
+there does nothing. A list typed in an item right under one of its kind goes on
+in that one, as does a numbered list typed between two others. A nested list whose first item
 is empty is written after a blank line, since Markdown would read a bare
 marker under the parent's text as a heading underline or as more text; the
 blank line goes once the item has text.
@@ -2355,6 +2699,12 @@ makes one extra Enter in Source visible in Rendered, where that paragraph
 can be typed into, removed and undone. Ordinary prose keeps its existing
 four-newline convention. Rendered edits keep their existing canonical
 source spacing, and the object's exact source and identity stay unchanged.
+Enter on an empty line shows one more, held until text is typed on it, and
+Backspace or Delete takes an empty line out. A change among empty lines writes
+again only the white space between the two blocks around them
+(`blankLinesPatch`), whatever the number of line breaks there; one that adds
+blocks only inserts (`insertedBlocksPatch`). A divider at the start of a note
+is `***`, since `---` there would open frontmatter.
 
 **Decision: an island moves with the blocks around it, unchanged.** Enter,
 Tab, Shift+Tab and joins may move islands, and the serializer writes each from
@@ -2364,11 +2714,57 @@ hashes that copy, so the island keeps its id wherever it moves, and any change
 to what it holds changes the id. A step that moves blocks must keep every
 island, in the same order and with the same formatting, and no source change
 may cover part of an island's source; anything else is refused ("Selection
-crosses a protected object"). A multi-line island in a quote, or in an item
+crosses a protected object"). There are two exceptions. A step that deletes or
+replaces a range takes out the islands that are in it whole
+(`takesIslands`); the editor sends one only when each island it loses was in
+the selection (`keepsObjects`), so a change the browser makes by itself loses
+none.
+Formatting goes around islands: bold, italics, strikethrough or a link over text
+with an image or another inline island in it goes around both, and code, which
+can hold none, goes on the text beside it. A multi-line island in a quote, or in an item
 indented with a tab, has no such copy: the list around it may change while it
 stays, but an edit that moves it is refused. Text typed or deleted beside an
 inline island at a line's edge, such as an image, is written at the island's
-source edge, inside its formatting.
+source edge, inside its formatting. Backspace or Delete in text right beside a
+block island selects it, and pressed again deletes it (`removeIsland`), with
+undo, leaving the caret on an empty line in its place, in a list or a quote
+too; a key held down stops at the selected island. Pasted and dictated text
+goes on a line after a selected island or divider, as typed text does. Up on a
+selected first block, or Down on a selected last one, opens a line above or
+below it.
+
+**Decision: the page reads a paste into the note, and a copy carries its
+Markdown.** The frame sends what was pasted (`fluid-paste`: the text, the HTML
+and a code editor's language) with the range it goes to, and keeps the keys
+typed meanwhile. The page reads it (`src/features/rendered/paste.ts`): as
+Markdown when the text says all that the HTML beside it does, otherwise the
+HTML's headings, lists, tables, code, links and formatting (`pasteHtml.ts`),
+and other text as its lines. With Shift held, or in inline code, only the text
+goes in. The note must read back as it was with the blocks of the paste in it
+(`pasteMarkdown.ts`). The paste is one undo step, and the frame gets the new
+note with the caret after it. When a newer version of the note comes first, the
+frame sends the paste again for that one. Pasted links are http, https or
+mailto, and a web page's pictures become links, since a note shows only
+pictures of its project.
+
+The text of a copy is Markdown (`copyMarkdown.ts`), or from inside one
+paragraph the words on screen. In its HTML each drawing, table, component or
+code block is what it shows, for other apps, with its source in `data-markdown`,
+for a note. Any page can write that, so what would run, such as a component,
+comes from it only when this tab has shown the same in a note the person can
+edit (`rememberCode`). Otherwise the paste has what the component showed, or its
+source as code. A copy names its note by its frame's session, not its path,
+which other apps could read. From a note in another folder, the paths of its
+pictures are written again as when a note moves.
+
+What is dragged goes the same way: the drop is a paste where the line under the
+pointer shows (`prosemirror-dropcursor`), with the range it was dragged from
+(`cut`), so a drawing leaves one place and comes to the other as one change and
+one undo step, and nothing between the two is written again. A drawing,
+component or picture is dragged once a click has selected it. Dropped on an
+object, even on the text in it, it goes beside that object. A word dragged
+inside a table's cell or a component's text is that field's own, and dragged out
+of it, a copy goes in. Cut and paste is the way without a pointer.
 
 **Decision: Tab and Shift+Tab keep the keyboard in the text.** While the
 rendered text has focus they move a list item in or out a level where they
@@ -2376,7 +2772,8 @@ can, and otherwise do nothing, so the keys typed next are never lost. Escape,
 then Tab or Shift+Tab within two seconds, moves focus on as the browser would
 (CodeMirror's convention), so the text is not a keyboard trap; a pointer
 press ends that window, and from a control inside an island, such as a
-table's scroll region, Tab moves on at once. Mod-Enter in a task item ticks or
+table's scroll region, Tab moves on at once. While the list a typed `<` opens
+is showing, Tab chooses from it and Escape only closes it. Mod-Enter in a task item ticks or
 unticks its box with the edit a click on the box makes, as Notion's shortcut
 does.
 
@@ -2389,9 +2786,12 @@ heading the key does nothing. A break at the end of a paragraph has no
 Markdown form, so the frame shows it but sends nothing until text is typed
 after it, then sends the break and the text as one step. Backspace, undo, a
 key that moves the caret or splits, a click elsewhere or leaving the editor
-takes it out again, locally. An edit that leaves a sent break at the end of
+takes it out again, locally. An edit that leaves a break at the end of
 its paragraph, such as deleting the text after it, goes without the break,
-which the frame keeps showing while the caret is just after it.
+which the frame keeps showing while the caret is just after it. That holds for
+a line break the source wraps its text with too. Enter right before either
+kind of break, or right after it, takes it out and makes two paragraphs of the
+two lines (`lineBreakEnter`).
 
 **Decision: Backspace, Delete and Shift+Tab join and lift list items, and a
 lift goes as one step.** Delete at the end of an item's text joins the text
@@ -2402,24 +2802,31 @@ empty first line that Enter leaves at the end of an item with a nested list or
 code block joins it back into the item above when that item ends in a
 paragraph, and otherwise lifts it out of the list. Every key the base keymap
 binds to Backspace or Delete (with Shift or Mod, and Ctrl+H or Ctrl+D on
-macOS) does the same. A lifted item's nested list joins the items after it,
+macOS) does the same. Backspace in an empty heading, or at the start of a
+heading that is the first block, makes it a paragraph. A lifted item's nested list joins the items after it,
 which would otherwise be two lists of one kind side by side. The app checks
 each step of an edit on its own, and a lift's first steps can pass through
 documents it cannot write, so a lift of more than one step goes as one step
 from the document before to the one after (`changeTo` in `nearestForm.ts`).
 
+**Decision: two lists of one kind that an edit leaves side by side become one.**
+Markdown reads them as one list, so there is no source for two. A delete, a key
+typed over a selection or Enter that would leave them so joins them in the same
+step (`listsJoined` in `src/features/rendered/fluidCommands.ts`), and undo brings
+both back.
+
 **Decision: keys typed while an edit is being checked wait as one edit.** The
 frame sends one edit at a time. It merges the last waiting edit with the next
-when `ReplaceStep.merge` makes one step of them, in the same undo group and
-with no syntax hint, so a burst of typing costs the app one projection. An
-edit already sent never changes, and one that inserts or removes a `#` is
-never merged, since the app escapes `#` only at the start of what an edit
-inserts. A rendered edit is an undo step of its own when it inserts no text
-and changes the block tree (the kinds of blocks and how they nest,
-`blockShape` in `src/features/source/renderedHistory.ts`), or has a step that
-is not a replace, so list Enter, joins and lifts undo on their own. Undo and
-redo asked from Rendered put the code editor's caret where the rendered edit
-recorded it was before its group, or after it for redo.
+when `ReplaceStep.merge` makes one step of them, in the same undo group and with
+no syntax hint, so a burst of typing costs the app one projection. An edit
+already sent never changes. A rendered edit is an undo step of its own when it
+inserts no text and changes the block tree (the kinds of blocks and how they
+nest, `blockShape` in `src/features/source/renderedHistory.ts`), or has a step
+that is not a replace, so list Enter, joins and lifts undo on their own. Undo
+and redo asked from Rendered put the code editor's caret where the rendered edit
+recorded it was before its group, or after it for redo. Each press counts, also
+one made before the note the last one made has rendered: they step through the
+note's own history, so the revision the frame shows does not matter.
 
 **Decision: the rendered view parses a note once per projection.**
 `compileProjection` (`src/features/rendered/instrumentation.ts`) runs one
@@ -2497,11 +2904,76 @@ stay in the flow.
 **Decision: a table cell is one line of the note.** Enter and Shift+Enter in
 a cell (an island's text that is not a component's) send what was typed and
 keep the caret there: it goes back into the cell when the table is made again
-for the new text. The app refuses a line break in text that is one line of
+for the new text. Pasted text goes in as one line: its line breaks become
+spaces, and one at its end, as a spreadsheet copies after a cell, goes. The app
+refuses a line break in text that is one line of
 the source, so a cell edit can never add rows. When an edit a text sent
 itself changes nothing or is refused, the app answers with `edit-settled`,
 naming its revision and its range or block, so the text can send again; a
-refused one shows the note's own text again unless more was typed.
+refused one shows the note's own text again unless more was typed. An empty
+cell takes text like any other: it has an empty place where Format would start
+its text (`openCells` in `src/features/rendered/instrumentation.ts`), and
+typing there changes nothing else in the row. A cell that ends in formatted
+text has such a place after it. Spaces at a cell's ends stay on screen while the
+keyboard is in it and are never written, so a pause after a space changes
+nothing. Formatting typed in a cell makes several texts of one: the caret then
+goes where it was, counted from the cell's end, with what was typed since. Undo
+and redo with nothing unsaved in the cell are the note's.
+
+**Decision: text inside an island and the text around it take turns.** Both
+kinds of edit change the note, by different ways. While one made in a cell, a
+component or a code block is on its way, the frame holds the edits of the note's
+own text (`busy` in `src/preview/fluidEditor.ts`), and maps them onto the note
+that comes back. After an edit in a field, a note that holds code prepares its
+components again, and the page takes no edit until it has. One sent just then is
+left unanswered, and the frame sends it again if the note is still the same
+(`again` in `protocol.ts`); a task ticked then is ticked after. A save alone
+prepares nothing. A component's text on more than one line is written only as the
+note still parses, with the tags on their own lines when it takes that, and a
+line break left at its end is dropped.
+
+**Decision: a code block's editor opens at the first key and has a way out.** A
+letter or paste after a click in the code shown opens the editor at the click;
+the code can still be selected and copied. Escape selects the block, Down on
+the last line goes to the text under it and Mod-Enter to a new line there. Each
+keeps the code: undo takes it back.
+
+**Decision: text being typed in a field is part of the note.** Code goes to the
+note at each pause in its typing, and a component's text, title, strings and
+numbers when their field is left. Save, a change of view and the comment keys
+first send what the field with the keyboard holds, which until then counts as
+unsaved (`src/preview/sourceDrafts.ts`). The version of the note made with that
+text never takes the field away: while the change is text typed in one of the
+note's objects, each object on screen is the one that was in its place, whatever
+its source now is (`src/preview/islandKeys.ts`), and a note that is read-only
+only until its next version is ready keeps its fields open (`preparing`). What
+is typed meanwhile goes on in the new version. All the code typed in one stay in
+a block is one step to undo from outside it. When the version was made by
+another change and the object is made anew, the keyboard goes back to the same
+place in it. Save pressed while a save is on its way saves again after it, in a
+drawing and a diagram too.
+
+**Decision: undo goes to what it changed.** The caret goes back to where the
+edit was made. When that was a drawing, a table or another block that holds no
+caret, or a line beside one that is gone again, the block is selected, and
+typing goes on after it. With nothing left to undo, the caret stays.
+
+**Decision: a field takes back its own typing, then the note goes on.** The
+browser has one undo history for the whole frame and does not say whose step is
+next, so past a field's own typing its undo would change text elsewhere, unseen
+by the note. In a cell, a component's text or property, or a code block's editor,
+undo is the browser's while that field has typing to take back, and the note's
+once its text is one it began with or sent. What was typed in the field and taken
+back there then goes into the note's history as a step already undone
+(`src/features/rendered/takenText.ts`), so redo brings it back too. On a
+button or shown code both are always the note's (`src/preview/fieldHistory.ts`).
+What the app puts in a field for the person, such as Tab in code or a paste,
+goes in as typing does, so undo takes it back.
+
+**Decision: an underscore inside a word is a letter of it.** `MY_ENV_VAR` and
+addresses are typed as they are, by the same rule in the note's text and in a
+cell (`src/features/document/formattingMarks.ts`): formatting typed as marks
+opens only where Markdown would open it, and never inside a web address.
 
 **Decision: typing in a note renders and stores only that note's session.**
 Each change the file store reports says what it touched (`fileStore.ts`):
@@ -2784,7 +3256,8 @@ purpose in the editor app (`maximum-scale=1`, `touch-action: manipulation`,
 16px text controls on touch screens and iOS pinch gestures cancelled, in the
 app and the preview frame), so the browser specs turn off axe's
 `meta-viewport` rule; the drawing and diagram canvases keep their own pinch
-zoom, and text size is adjustable in Settings > Reading.
+zoom, and text size is adjustable in Settings > Reading, and in Display on a
+shared file's page.
 
 ## Offline start
 
@@ -2835,7 +3308,10 @@ contention on every network. Its inventory and offline guarantee are unchanged.
   installs in the background and `src/features/updates/UpdateReady.tsx` shows
   "Update ready". The tab where it is chosen reloads into the new version;
   other tabs keep running until it is chosen there too, so the app never
-  reloads by itself. Workbox removes the old version's files from the cache
+  reloads by itself. While a page stays open it looks for a new version about
+  once an hour, when it is in front and online
+  (`src/features/updates/watchForUpdates.ts`), since the browser looks by itself
+  only as a page loads. Workbox removes the old version's files from the cache
   only once the new worker activates. The first version takes over the page
   that installed it (`clientsClaim`), so lazy chunks come from the cache if the
   connection drops later in that visit.
@@ -2859,10 +3335,6 @@ For concurrent worktrees, `ELABORATING_BROWSER_TEST_PORT_OFFSET=100 npx
 playwright test` uses 4273, 4274 and 4275 for the app, harness and sandbox.
 The default remains 4173 through 4175. A nonzero offset starts its own strict
 servers instead of reusing another checkout's preview build.
-
-**Not yet:** icons in the web manifest (browsers will not offer to install the
-app without them), and update checks while a page stays open (a new version is
-found when a page loads).
 
 ## Manual steps
 
@@ -2928,8 +3400,9 @@ are called through a real MCP client, so input validation is tested too.
 `supabase/tests/`. They set the role and JWT claims to act as different users,
 and prove grants, isolation between users, the save protocol and the agent
 rules. They run on a throwaway local stack built from the migrations:
-`supabase db start`, then `supabase test db`. Until CI runs them, whoever
-changes the schema runs them before the change lands.
+`supabase db start`, then `supabase test db`. CI runs them on every pull request
+against a database upgraded from each shipped migration history
+(`scripts/check-migration-upgrade.sh`).
 
 **Decision:** browser tests use Playwright with axe, in Chromium and Firefox,
 against production builds: the app, and a test-only harness page

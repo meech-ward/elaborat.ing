@@ -258,6 +258,14 @@ export class DocumentEmbedSessions {
     this.changed();
   }
 
+  /** Its saved copy was moved or deleted elsewhere: its session goes on as a file not saved yet. */
+  becomeUnsaved(path: string): void {
+    const file = this.files.get(path);
+    if (!file) return;
+    this.files.set(path, { ...file, revision: null, savedContent: null });
+    this.changed();
+  }
+
   /** Clean sessions whose files moved or disappeared stop serving stale bytes. */
   reconcilePaths(paths: readonly string[]): void {
     const available = new Set(paths);

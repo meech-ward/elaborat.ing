@@ -50,6 +50,7 @@ select set_config('test.capacity_revision', (select revision::text from public.p
   where id='aaaaaaaa-0000-4000-8000-000000000001'), true);
 select lives_ok($$select public.set_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001',true) from generate_series(1,59)$$,'The link change limit permits 60 changes in its minute');
 select throws_ok($$select public.set_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001',true)$$,'PT429',null,'The 61st link operation is refused at the database boundary');
+select throws_ok($$select public.set_file_share_view('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001','{}')$$,'PT429',null,'Changing how a link opens counts toward the same limit');
 reset role;
 select is((select revision from public.projects where id='aaaaaaaa-0000-4000-8000-000000000001'),
   current_setting('test.capacity_revision')::bigint,'Idempotent link operations and capacity refusals do not change revisions');

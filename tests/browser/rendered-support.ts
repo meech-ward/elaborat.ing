@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test"
+import { expect, type Locator, type Page } from "@playwright/test"
 import { HARNESS_URL } from "./urls.ts"
 
 // Helpers for journeys on the rendered-note harness page. They observe the
@@ -14,8 +14,8 @@ export type Revision = { session: string; revision: number }
 declare global {
   interface Window {
     frameMessages: FrameMessage[]
-    /** When enabled, the frame's edit transactions are held back from the editor. */
-    transactionGate: { enabled: boolean; held: { port: MessagePort; data: unknown }[] }
+    /** When enabled, the frame's edit transactions (with `everything`, all it sends on its port) are held back from the editor. */
+    transactionGate: { enabled: boolean; everything?: boolean; held: { port: MessagePort; data: unknown }[] }
     /** In the frame: the port the page gave it, to hear what the page sends. */
     pagePort?: MessagePort
   }
@@ -51,7 +51,8 @@ export async function recordFrameMessages(page: Page) {
         const port = this.port1
         port.addEventListener("message", (event) => {
           const data = event.data
-          if (window.transactionGate.enabled && data?.kind === "fluid-transaction") {
+          // Only what a frame says: React's scheduler has a channel of its own.
+          if (window.transactionGate.enabled && (data?.kind === "fluid-transaction" || (window.transactionGate.everything && typeof data?.kind === "string"))) {
             event.stopImmediatePropagation()
             window.transactionGate.held.push({ port, data })
             return
@@ -91,6 +92,55 @@ export async function revision(page: Page): Promise<Revision> {
   return page.evaluate(() => window.frameMessages.filter((message) => message.kind === "rendered").at(-1) as Revision)
 }
 
+/** Paste what a page or an app puts on the clipboard, by type, where the keyboard is in an element of the frame. */
+export const paste = (target: Locator, clip: Record<string, string>) =>
+  target.evaluate((element, clip) => {
+    const clipboard = new DataTransfer()
+    for (const [type, data] of Object.entries(clip)) clipboard.setData(type, data)
+    const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: clipboard })
+    // Firefox leaves the data out of an event a page makes.
+    Object.defineProperty(event, "clipboardData", { value: clipboard })
+    element.dispatchEvent(event)
+  }, clip)
+
+/** Copy or cut what is selected in an element of the frame: what goes on the clipboard, by type, to `paste`. The computer's own clipboard stays as it is. */
+export const take = (target: Locator, kind: "copy" | "cut"): Promise<Record<string, string>> =>
+  target.evaluate((element, kind) => {
+    const clipboard = new DataTransfer()
+    const event = new ClipboardEvent(kind, { bubbles: true, cancelable: true, clipboardData: clipboard })
+    Object.defineProperty(event, "clipboardData", { value: clipboard })
+    element.dispatchEvent(event)
+    return Object.fromEntries(["text/plain", "text/html"].map((type) => [type, clipboard.getData(type)]))
+  }, kind)
+
+/** Paste plain text where the keyboard is in an element of the frame. */
+export const pasteText = (target: Locator, text: string) => paste(target, { "text/plain": text })
+
+/**
+ * Hold back what tells the editor in the frame that the selection changed, as
+ * Chromium can until after the next keys, until the function it gives is called.
+ */
+export async function holdSelection(page: Page): Promise<() => Promise<void>> {
+  const body = frameOf(page).locator("body")
+  await body.evaluate(() => {
+    const held = { on: true, any: false }
+    window.addEventListener(
+      "selectionchange",
+      (event) => {
+        if (!held.on) return
+        held.any = true
+        event.stopPropagation()
+      },
+      true,
+    )
+    ;(window as unknown as { releaseSelection: () => void }).releaseSelection = () => {
+      held.on = false
+      if (held.any) document.dispatchEvent(new Event("selectionchange"))
+    }
+  })
+  return () => body.evaluate(() => (window as unknown as { releaseSelection: () => void }).releaseSelection())
+}
+
 /** Wait for the frame to acknowledge a revision newer than `mark` in the same session. */
 export async function accepted(page: Page, mark: Revision) {
   await page.waitForFunction(
@@ -107,7 +157,11 @@ export async function settled(page: Page) {
 
 /** Page coordinates of a visible character in a frame paragraph (measured, never set). */
 export async function point(page: Page, text: string, offset: number, selector = FRAME) {
-  const target = page.frameLocator(selector).locator("p").filter({ hasText: text }).first()
+  return pointIn(page, page.frameLocator(selector).locator("p").filter({ hasText: text }).first(), offset, selector)
+}
+
+/** Where the letter at `offset` in `target`'s text is on the page. */
+export async function pointIn(page: Page, target: Locator, offset: number, selector = FRAME) {
   await target.scrollIntoViewIfNeeded()
   const local = await target.evaluate((element, offset) => {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
@@ -126,7 +180,7 @@ export async function point(page: Page, text: string, offset: number, selector =
       }
       remaining -= length
     }
-    throw new Error("That character is not in the paragraph")
+    throw new Error("That character is not in the text")
   }, offset)
   const frame = await page.locator(selector).boundingBox()
   return { x: frame!.x + local.x, y: frame!.y + local.y }
@@ -183,4 +237,28 @@ export async function releaseTransactions(page: Page) {
 
 export function expectNoErrors(errors: string[]) {
   expect(errors).toEqual([])
+}
+
+/** In the app: hold the note's newer versions on their way to the frame, until `release`. Before the page opens. */
+export async function holdNote(page: Page) {
+  await page.addInitScript(() => {
+    if (window !== window.top) return
+    const gate = { closed: false, held: [] as Array<() => void> }
+    Object.assign(window, { gate })
+    const send = MessagePort.prototype.postMessage as (this: MessagePort, ...args: unknown[]) => void
+    MessagePort.prototype.postMessage = function (this: MessagePort, ...args: unknown[]) {
+      if (gate.closed && ["render", "render-ack"].includes(String((args[0] as { kind?: unknown } | null)?.kind))) gate.held.push(() => send.apply(this, args))
+      else send.apply(this, args)
+    }
+  })
+  type Gated = Window & { gate: { closed: boolean; held: Array<() => void> } }
+  return {
+    close: () => page.evaluate(() => { (window as unknown as Gated).gate.closed = true }),
+    waiting: () => expect.poll(() => page.evaluate(() => (window as unknown as Gated).gate.held.length)).toBeGreaterThan(0),
+    release: () => page.evaluate(() => {
+      const { gate } = window as unknown as Gated
+      gate.closed = false
+      for (const go of gate.held.splice(0)) go()
+    }),
+  }
 }

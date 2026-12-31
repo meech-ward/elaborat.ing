@@ -5,7 +5,7 @@ import { withSupabase } from 'npm:@supabase/server@1.6.0'
 import { z } from 'npm:zod@4.4.3'
 
 import { lazyEmbedder, type ModelSession } from '../_shared/embedder.ts'
-import { JobSchema, processBatch } from './jobs.ts'
+import { JobSchema, newWorker, processBatch } from './jobs.ts'
 import { postgresStore } from './store.ts'
 
 // Called by the database, not a person: pg_cron sends batches of queued files
@@ -22,6 +22,7 @@ const store = postgresStore(sql)
 // Loaded on the first job, so a failed load fails that batch's jobs (they
 // return to the queue) instead of stopping the worker.
 const embed = lazyEmbedder(() => new Supabase.ai.Session('gte-small'))
+const worker = newWorker()
 
 export default {
   // 'secret:*' accepts any of the project's secret keys, so the database can
@@ -35,9 +36,12 @@ export default {
     // the reason: "cpu" when the request has used most of its CPU time.
     const stopping = new AbortController()
     addEventListener('beforeunload', (event) => stopping.abort((event as CustomEvent).detail?.reason ?? 'worker stopped'))
-    const outcome = await processBatch(jobs.data, store, embed, stopping.signal)
+    const outcome = await processBatch(jobs.data, store, embed, stopping.signal, worker)
 
-    console.log('finished processing jobs:', { completed: outcome.completed.length, failed: outcome.failed.length })
+    console.log('finished processing jobs:', {
+      completed: outcome.completed.length,
+      failed: outcome.failed.map(({ fileId, error }) => `${fileId}: ${error}`),
+    })
     return Response.json(outcome, {
       headers: {
         'x-completed-jobs': String(outcome.completed.length),

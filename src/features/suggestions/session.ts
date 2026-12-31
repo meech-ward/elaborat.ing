@@ -20,7 +20,10 @@ export type LocalReviewSnapshot = {
   loading: boolean;
   completedReview: SharedReviewRecord | null;
   sharedReview: SharedReviewRecord | null;
+  /** Suggestions whose text changed under them while people edited the note live. They can only be rejected. */
+  displaced: NonNullable<SharedReviewRecord["displaced"]>;
 };
+const NONE: LocalReviewSnapshot["displaced"] = [];
 
 type Persistence = {
   load: typeof loadReviewDraft;
@@ -115,7 +118,7 @@ export class LocalReviewSession {
       kept: this.ready && this.generation === this.keptGeneration, error: this.error?.message ?? null,
       readUnavailable: this.error?.readUnavailable ?? false,
       durability: this.remote ? "server" : "browser", ready: this.ready, loading: this.loading,
-      completedReview: this.completedReview, sharedReview: this.sharedRecord };
+      completedReview: this.completedReview, sharedReview: this.sharedRecord, displaced: this.sharedRecord?.displaced ?? NONE };
   }
 
   private publish(): void {
@@ -357,7 +360,8 @@ export class LocalReviewSession {
     const remote = this.remote;
     const review = this.editable();
     if (!remote) throw new Error("This note does not use shared reviews.");
-    if (!review.suggestions.length || !this.baseRevision) return;
+    const pending = review.suggestions.length + (decision === "reject" ? this.current.displaced.length : 0);
+    if (!pending || !this.baseRevision) return;
     this.busy = true;
     this.publish();
     try {
@@ -388,7 +392,7 @@ export class LocalReviewSession {
   }
 
   async stop(): Promise<void> {
-    if (this.editable().suggestions.length) throw new Error("Accept or reject the remaining suggestions first.");
+    if (this.editable().suggestions.length || this.current.displaced.length) throw new Error("Accept or reject the remaining suggestions first.");
     this.busy = true;
     this.publish();
     try {

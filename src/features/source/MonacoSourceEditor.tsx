@@ -224,6 +224,7 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
             language: model.getLanguageId(),
             workspacePaths: live.current.workspacePaths,
             componentCatalog: live.current.componentCatalog,
+            offersNext: true,
           });
           return {
             suggestions: suggestions.map((item) => ({
@@ -259,6 +260,13 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
                 model.getPositionAt(item.from),
                 model.getPositionAt(item.to),
               ),
+              // Accepting a component that embeds a file lists the project's
+              // files at once, and choosing one moves on past its quotes.
+              command: item.choosesFile
+                ? { id: "editor.action.triggerSuggest", title: "Choose a file" }
+                : item.kind === "file"
+                  ? { id: "jumpToNextSnippetPlaceholder", title: "Continue" }
+                  : undefined,
             })),
           };
         },
@@ -311,6 +319,8 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
     const onHeadingKey = editor.createContextKey<boolean>("elaboratingOnHeading", false);
     const attachingKey = editor.createContextKey<boolean>("elaboratingAttaching", false);
     const headingAt = (lineNumber: number) => {
+      // Undo can take the last lines away before the cursor leaves them.
+      if (lineNumber > model.getLineCount()) return false;
       // Only a line that looks like a heading, or sits over an underline, is checked in full.
       const line = model.getLineContent(lineNumber);
       const next = lineNumber < model.getLineCount() ? model.getLineContent(lineNumber + 1) : "";
@@ -560,10 +570,15 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
         });
         // The edit undone is the one that ended at this version; the one
         // redone ends at the version redo returns to.
-        const from = model.getAlternativeVersionId();
+        let from = model.getAlternativeVersionId();
         try {
-          if (!editor.getOption(monaco.editor.EditorOption.readOnly))
+          // A step that ended where it started (code typed and taken back in
+          // its block) shows nothing: the one before it goes, as in the buffer.
+          while (changes.length === 0 && !editor.getOption(monaco.editor.EditorOption.readOnly) && (direction === "undo" ? model.canUndo() : model.canRedo())) {
+            from = model.getAlternativeVersionId();
             void (direction === "undo" ? model.undo() : model.redo());
+            if (model.getAlternativeVersionId() === from) break;
+          }
         } finally {
           heard.dispose();
         }

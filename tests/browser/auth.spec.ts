@@ -154,6 +154,16 @@ test("a provider Auth has on gets a button that starts its sign-in, returning to
   expect(authorize.searchParams.get("redirect_to")).toBe(new URL(consentNext, APP_URL).href)
 })
 
+test("back from a provider that refused, the page says sign-in did not finish and drops the provider's words", async ({ page, appErrors }) => {
+  await fakeSupabase(page, { providers: { github: true } })
+  appErrors.expect("Sign-in didn’t finish. Try again or choose another method.")
+  await page.goto(new URL("sign-in?next=%2Fsearch#error=access_denied&error_description=Words+from+elsewhere", APP_URL).href)
+  await expect(page.getByRole("alert")).toHaveText("Sign-in didn’t finish. Try again or choose another method.")
+  await expect(page.getByRole("button", { name: "Continue with GitHub" })).toBeVisible()
+  await expect(page.getByText("Words from elsewhere")).toHaveCount(0)
+  await expect(page).toHaveURL(new URL("sign-in?next=%2Fsearch", APP_URL).href)
+})
+
 test("with GitHub and Google off, no provider buttons show", async ({ page }) => {
   await fakeAuth(page)
   const settings = page.waitForResponse((response) => response.url().endsWith("/auth/v1/settings"))
@@ -205,7 +215,9 @@ test("the home page shows who is signed in, and signing out forgets the account 
   await page.getByRole("menuitem", { name: "Sign out" }).click()
   await expect(page.getByRole("banner").getByRole("link", { name: "Sign in" })).toBeVisible()
   expect(await remembered()).toBeNull()
-  expect(seen.some((request) => new URL(request.url()).pathname.endsWith("/logout"))).toBe(true)
+  // Only this device is signed out: the person's other ones stay signed in.
+  const signedOut = seen.map((request) => new URL(request.url())).filter((url) => url.pathname.endsWith("/logout"))
+  expect(signedOut.map((url) => url.searchParams.get("scope"))).toEqual(["local"])
 })
 
 test("the signed-out home offers Sign in, Start writing and sign up, and Sign in leads to the sign-in page", async ({ page }) => {

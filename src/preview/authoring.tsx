@@ -11,9 +11,11 @@ import { COMPONENT_CATALOG } from "../features/document/componentCatalog";
 import { blockFiles, ordinary } from "../features/rendered/blockOptions";
 import type { ParentMessage, RenderMessage } from "../features/rendered/protocol";
 import { EditableCodeFence } from '../features/rendered/codeFence';
-import { captureSourceDraft, getSourceDraft, queueRangeEdit, restoreSourceDraft, startSourceDraft } from './sourceDrafts';
+import { hasFormatting } from '../features/document/formattingMarks';
+import { addCodeRegion, captureSourceDraft, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, placeIn, queueRangeEdit, restoreSourceDraft, selectionOf, sendField, sendOpenField, startSourceDraft, writtenText } from './sourceDrafts';
 import { useReadOnly } from './readOnly';
 import { postToParent as post } from './parentPort';
+import { FieldSteps, formattingKey, historyKey, typeLineBreak, typeText } from './fieldHistory';
 import { imageFilePayloads } from '../features/images/transport';
 
 let context: {
@@ -22,6 +24,7 @@ let context: {
   metadata: RenderMessage["authoring"];
 } = { session: "", revision: 0, metadata: undefined };
 let resourcePaths: readonly string[] = [];
+let pathsLoading = false;
 let pendingDraft: {
   element: HTMLElement;
   value: string;
@@ -35,16 +38,31 @@ const subscribe = (listener: () => void) => {
     listeners.delete(listener);
   };
 };
-const getPaths = () => resourcePaths;
+export const getPaths = () => resourcePaths;
+/** Whether more of the project's files are still to come. */
+export const arePathsLoading = () => pathsLoading;
 const getAuthoringContext = () => context;
+export const noteFormat = () => context.metadata?.format ?? "md";
+/** The components this note can hold, as Insert block lists them: none in plain Markdown. */
+export const insertableComponents = () =>
+  context.metadata?.format === "mdx" ? (context.metadata.components ?? COMPONENT_CATALOG) : [];
 /**
- * What the rendered editor gives a code block made from a typed fence: the
- * text typed while it was being made, and undo in the note's history.
+ * What the rendered editor gives the texts inside its objects: `typed`, the
+ * text typed while a code block was made from a typed fence; undo and redo in
+ * the note's history, asked for from `field`, whose own steps to take back
+ * are `steps` (fieldHistory.ts); and a way out of the object, with it
+ * selected, or below it (`FluidEditor.leaveObject`).
  */
-let codeBlockHooks = { typed: () => "", undo: () => {} };
-export function setCodeBlockHooks(hooks: typeof codeBlockHooks) {
-  codeBlockHooks = hooks;
+let objectHooks: {
+  typed: () => string;
+  history: (direction: "undo" | "redo", field: HTMLElement, steps: FieldSteps) => void;
+  leave: (element: Element, where: "object" | "below" | "next") => void;
+} = { typed: () => "", history: () => {}, leave: () => {} };
+export function setObjectHooks(hooks: typeof objectHooks) {
+  objectHooks = hooks;
 }
+/** Undo or redo an edit of the note, asked for from a field with no typing of its own to take back (`steps`). */
+export const historyInNote = (direction: "undo" | "redo", field: HTMLElement, steps: FieldSteps) => objectHooks.history(direction, field, steps);
 /** The page's answer to an edit a text sent itself (not through the draft store) that changed nothing or was refused. */
 type DirectEditSettled = Extract<ParentMessage, { kind: "edit-settled" }>;
 type DirectEditTarget = DirectEditSettled["target"];
@@ -55,8 +73,9 @@ export function settleDirectEdit(settled: DirectEditSettled) {
 }
 const sameTarget = (a: DirectEditTarget, b: DirectEditTarget) =>
   "block" in a ? "block" in b && a.block === b.block : "from" in b && a.from === b.from && a.to === b.to;
-export function setAuthoringPaths(paths: readonly string[]) {
+export function setAuthoringPaths(paths: readonly string[], loading = false) {
   resourcePaths = paths;
+  pathsLoading = loading;
   for (const listener of listeners) listener();
 }
 export function setAuthoringContext(
@@ -164,25 +183,82 @@ export function SourceLeaf(props: {
     />
   );
 }
+/** How long a pause in the typing of code is before the note gets it. */
+const CODE_PAUSE_MS = 350;
+/** How many times a code block's editor was opened. */
+let stays = 0;
 /** Compiler-only component: source ownership is revalidated in the parent. */
 export function SourceCode(props: { from: number; to: number; expected: string; value: string; language: string }): ReactNode {
   const { session, revision, metadata } = useSyncExternalStore(subscribe, getAuthoringContext);
   const readOnly = useReadOnly();
   // An empty code block the parent put the caret in was just made from a
-  // typed fence: it opens for typing, with anything typed meanwhile, and
-  // Ctrl+Z before anything else undoes making it.
+  // typed fence: it opens for typing, with anything typed meanwhile
+  // (`openMade`), and Ctrl+Z before anything else undoes making it.
   const [made] = useState(() => {
     const focus = metadata?.focus;
     if (props.value !== '' || focus == null || focus <= props.from || focus >= props.to) return false;
-    startSourceDraft(props, codeBlockHooks.typed(), props.value);
+    startSourceDraft(props, "", props.value);
     return true;
   });
-  return <EditableCodeFence value={props.value} language={props.language} sourceRegion={props} readOnly={readOnly}
-    onUndo={made ? codeBlockHooks.undo : undefined}
-    draft={getSourceDraft(props)} onEditorInput={captureSourceDraft} onEditorMount={restoreSourceDraft} onCommit={value => {
-    if (value === props.value) return;
-    queueRangeEdit({ kind: 'prose-edit', session, revision, from: props.from, to: props.to, expected: props.expected, value });
-  }} />;
+  const { from, to, expected, value } = props;
+  useLayoutEffect(() => addCodeRegion({ from, to, expected, baseline: value }), [from, to, expected, value]);
+  // The code's editor while it is open. It outlives the versions of the note
+  // made with what is typed in it, which are one step to undo: its `stay`.
+  const editor = useRef<{ element: HTMLTextAreaElement; stay: number; composing: boolean } | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  /** The code goes to the note as it is now, unless it is there or on its way. */
+  const send = () => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    const open = editor.current;
+    if (!open || open.composing) return;
+    const typed = open.element.value;
+    if (typed === (goingSourceDraft({ from, to, expected }) ?? value)) return;
+    queueRangeEdit({ kind: "prose-edit", session, revision, from, to, expected, value: typed, stay: open.stay });
+  };
+  const sendSoon = (element: HTMLTextAreaElement) => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => sendField(element), CODE_PAUSE_MS);
+  };
+  const typedIn = (element: HTMLTextAreaElement, composing = false) => {
+    captureSourceDraft(element);
+    if (editor.current) editor.current.composing = composing;
+    if (composing) window.clearTimeout(timer.current);
+    else sendSoon(element);
+  };
+  const opened = (element: HTMLTextAreaElement) => {
+    editor.current = { element, stay: ++stays, composing: false };
+    onSendField(element, send);
+    restoreSourceDraft(element);
+    const typed = made ? objectHooks.typed() : "";
+    if (typed) element.setRangeText(typed, element.selectionStart, element.selectionEnd, "end");
+    if (element.value !== value) typedIn(element);
+  };
+  useLayoutEffect(() => {
+    if (editor.current) onSendField(editor.current.element, send);
+  });
+  // A new version of the note, by this editor's edit or another: what the
+  // editor holds and the note has not goes next.
+  useLayoutEffect(() => {
+    const open = editor.current;
+    if (open && !open.composing && open.element.value !== value && timer.current === undefined) sendSoon(open.element);
+  }, [revision, value]);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const draft = getSourceDraft(props, value);
+  return <EditableCodeFence value={value} language={props.language} sourceRegion={props} readOnly={readOnly}
+    onHistory={(direction, element, steps) => {
+      sendOpenField();
+      objectHooks.history(direction, element, steps);
+    }}
+    onLeave={(element, where) => objectHooks.leave(element, where)}
+    draft={draft?.focused ? draft : undefined} onEditorInput={typedIn} onEditorMount={opened}
+    onCommit={element => {
+      if (drawingSourceDrafts()) return;
+      captureSourceDraft(element);
+      if (editor.current) editor.current.composing = false;
+      send();
+      editor.current = null;
+    }} />;
 }
 function EditableText(props: {
   value: string;
@@ -193,7 +269,12 @@ function EditableText(props: {
 }): ReactNode {
   const ref = useRef<HTMLSpanElement>(null);
   const cell = !!props.leaf && !props.literal;
+  /** A component's text, which the drafts send (sourceDrafts.ts). */
+  const literal = props.leaf && props.literal ? { from: props.from, to: props.leaf.to, expected: props.leaf.expected } : null;
   const composing = useRef(false);
+  /** The text was asked for while a word was being composed: it goes once the word is done. */
+  const asked = useRef(false);
+  const [steps] = useState(() => new FieldSteps(props.value));
   // While an edit this text sent waits for the page's answer, it sends no
   // other. The answer is a new revision, or (for an edit that changed
   // nothing or was refused) a message naming the edit.
@@ -238,9 +319,11 @@ function EditableText(props: {
     const element = ref.current;
     if (!element || composing.current || waiting.current) return false;
     const value = element.textContent ?? "";
-    if (action === "commit" && value === props.value) return false;
+    const written = cell ? writtenText(element) : value;
+    if (action === "commit" && written === props.value) return false;
     const caret = caretOffset(element);
     waiting.current = true;
+    steps.sent();
     sent.current = { revision, target: props.block ? { block: props.block } : { from: props.from, to: props.leaf?.to ?? props.from }, value };
     pendingDraft = { element, value, revision };
     if (props.block)
@@ -260,20 +343,71 @@ function EditableText(props: {
         from: props.from,
         to: props.leaf.to,
         expected: props.leaf.expected,
-        value,
+        value: written,
         shortcut: action === "shortcut",
         caret,
       };
-      if (cell || (props.literal && action === 'commit')) queueRangeEdit({ kind: 'prose-edit', ...message });
-      else post({ kind: 'prose-edit', ...message });
+      queueRangeEdit({ kind: 'prose-edit', ...message }, value, true);
     }
     return true;
   };
+  /** A component's text goes to the note as it is now, unless it is there or on its way: with Save's key, and when it is left. */
+  const sendLiteral = () => {
+    const element = ref.current;
+    asked.current = composing.current;
+    if (!element || !literal || composing.current) return;
+    const value = element.textContent ?? "", written = writtenText(element), going = goingSourceDraft(literal);
+    if (going === undefined ? written === props.value : value === going) return;
+    captureSourceDraft(element);
+    steps.sent();
+    queueRangeEdit({ kind: "prose-edit", session, revision, ...literal, value: written, caret: caretOffset(element) }, value);
+  };
+  /** A cell's text is sent as typed, with its formatting when the person typed the marks of some. */
+  const submitCell = () => submit(cell && hasFormatting(ref.current?.textContent ?? "") && !hasFormatting(props.value) ? "shortcut" : "commit");
+  useLayoutEffect(() => {
+    if (ref.current && (props.literal || cell)) onSendField(ref.current, props.literal ? sendLiteral : submitCell);
+  });
+  /**
+   * Bold (`**`) or italics (`*`) from a key or the browser's menu, which
+   * would be on screen only. In a cell the selected words get their marks, as
+   * if typed. A component's text is plain, and has none.
+   */
+  const format = useEffectEvent((mark: string | undefined) => {
+    const element = ref.current;
+    if (!element || !cell || !mark || element.closest("strong,em,del,code,a")) return;
+    const text = element.textContent ?? "", { start, end } = selectionOf(element);
+    const from = Math.min(start, end), selected = text.slice(from, Math.max(start, end)), words = selected.trim();
+    if (!words) return;
+    const at = from + selected.indexOf(words);
+    document.getSelection()?.setBaseAndExtent(...placeIn(element, at), ...placeIn(element, at + words.length));
+    typeText(`${mark}${words}${mark}`);
+  });
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const formats = (event: Event) => {
+      const mark = event instanceof KeyboardEvent ? formattingKey(event)
+        : { formatBold: "**", formatItalic: "*" }[(event as InputEvent).inputType] ?? ((event as InputEvent).inputType.startsWith("format") ? "" : null);
+      if (mark === null) return;
+      event.preventDefault();
+      format(mark);
+    };
+    element.addEventListener("beforeinput", formats);
+    element.addEventListener("keydown", formats);
+    return () => {
+      element.removeEventListener("beforeinput", formats);
+      element.removeEventListener("keydown", formats);
+    };
+  }, [readOnly]);
   const scheduleCell = () => {
     clear();
-    if (!composing.current) timer.current = setTimeout(() => submit('commit'), 350);
+    if (!composing.current) timer.current = setTimeout(submitCell, 350);
   };
-  const resumeCell = useEffectEvent(scheduleCell);
+  const resumeCell = useEffectEvent(() => {
+    // Newer text in a cell the person has left goes at once.
+    if (document.activeElement === ref.current) scheduleCell();
+    else if (!timer.current) timer.current = setTimeout(submitCell);
+  });
   // Acknowledged edits remount islands. Resume newer input against its fresh
   // compiled range, including text typed while a different cell was saving.
   useLayoutEffect(() => {
@@ -282,11 +416,36 @@ function EditableText(props: {
     if (cell && newerText) resumeCell();
     if (cell && newerText === undefined && ref.current.textContent !== props.value)
       ref.current.textContent = props.value;
-  }, [revision, props.from, props.leaf?.expected, props.literal, props.value, cell]);
+    steps.shows(ref.current.textContent ?? "");
+  }, [revision, props.from, props.leaf?.expected, props.literal, props.value, cell, steps]);
+  /** What is pasted or dropped goes in as text alone. A cell is one line of the note: several join with a space, and the line break a spreadsheet puts after a copied cell goes. */
+  const putText = (given = "") => {
+    const lines = given.replace(/\r\n?/g, "\n");
+    const text = cell ? lines.replace(/^\n+|\n+$/g, "").replace(/[ \t]*\n+[ \t]*/g, " ") : lines;
+    if (text) typeText(text);
+  };
+  const drop = useEffectEvent((event: InputEvent) => {
+    const at = event.getTargetRanges()[0];
+    if (event.inputType !== "insertFromDrop" || !at) return;
+    event.preventDefault();
+    document.getSelection()?.collapse(at.startContainer, at.startOffset);
+    putText(event.dataTransfer?.getData("text/plain"));
+  });
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const heard = (event: InputEvent) => drop(event);
+    element.addEventListener("beforeinput", heard);
+    return () => element.removeEventListener("beforeinput", heard);
+  }, [readOnly]);
+  // A link can be dragged, and in one Firefox puts the caret at the start of
+  // its text wherever the click is, and selects nothing.
+  useLayoutEffect(() => { ref.current?.closest('a')?.setAttribute('draggable', 'false'); });
   if (readOnly)
-    return <span data-source-text={`${props.from}:${props.leaf?.to ?? props.from + props.value.length}`}>{props.value}</span>;
+    return <span key="shown" data-source-text={`${props.from}:${props.leaf?.to ?? props.from + props.value.length}`}>{props.value}</span>;
   return (
     <span
+      key="edited"
       ref={ref}
       data-source-text={`${props.from}:${props.leaf?.to ?? props.from + props.value.length}`}
       data-authoring-from={props.from}
@@ -306,8 +465,8 @@ function EditableText(props: {
         // Firefox can place a selection in a sandboxed editable without
         // activating it. Focus first, then let the native pointer default
         // place the caret; do not preventDefault or replace the selection.
-        // A touch down may become a scroll. Let the browser place the
-        // caret on a completed tap, just as it does in the prose editor.
+        // A touch may become a scroll: a completed tap places the caret and
+        // opens the keyboard by itself, as it does in the note's prose.
         if (event.pointerType !== 'touch') event.currentTarget.focus();
       }}
       onCompositionStart={() => {
@@ -316,16 +475,28 @@ function EditableText(props: {
       }}
       onCompositionEnd={event => {
         composing.current = false;
-        if (cell) { captureSourceDraft(event.currentTarget); scheduleCell(); }
+        if (cell || props.literal) captureSourceDraft(event.currentTarget);
+        if (cell) scheduleCell();
+        else if (asked.current) sendLiteral();
       }}
       onBlur={event => {
         // Replacing this island can blur the old DOM during the new render.
         // Its text was already captured and rebased before replacement.
-        if (session !== context.session || revision !== context.revision) return;
+        if (drawingSourceDrafts() || session !== context.session || revision !== context.revision) return;
+        // Spaces around a cell's words, and line breaks at the ends of a
+        // component's text, are not in the note.
+        const text = event.currentTarget.textContent ?? '';
+        const kept = writtenText(event.currentTarget);
+        if (kept !== text && (props.literal || kept === props.value)) {
+          event.currentTarget.textContent = kept;
+          steps.shows(kept);
+        }
         if (props.literal || cell) captureSourceDraft(event.currentTarget);
-        submit('commit');
+        if (props.literal) sendLiteral();
+        else submitCell();
       }}
       onInput={(event) => {
+        steps.heard(event.nativeEvent, event.currentTarget.textContent ?? "");
         if (props.literal || cell) captureSourceDraft(event.currentTarget);
         if (composing.current) return;
         clear();
@@ -335,61 +506,54 @@ function EditableText(props: {
         const text = event.currentTarget.textContent ?? "";
         if (
           (props.block && /^(#{1,6} |[-+*] |1\. |> )/.test(text)) ||
-          /(?:\*\*.+\*\*|__.+__|~~.+~~|`.+`|\*[^*]+\*|_[^_]+_)/.test(text)
+          (hasFormatting(text) && !hasFormatting(props.value))
         )
           timer.current = setTimeout(() => submit("shortcut"), 250);
         else if (cell) scheduleCell();
       }}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || composing.current) return;
+        // Select All is for this text: a browser would select the whole note around it.
+        if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "a") {
+          event.preventDefault();
+          document.getSelection()?.selectAllChildren(event.currentTarget);
+          return;
+        }
+        const step = props.block ? null : historyKey(event), whose = step && steps.next(step);
+        if (step && whose !== "browser") {
+          event.preventDefault();
+          if (whose === "send" && props.literal) sendLiteral();
+          else if (whose === "send") submitCell();
+          else clear();
+          objectHooks.history(step, event.currentTarget, steps);
+          return;
+        }
         if (event.key === "Enter" && (!event.shiftKey || !props.block)) {
           event.preventDefault();
-          if (props.literal) {
-            const selection = window.getSelection();
-            if (selection?.rangeCount) {
-              const range = selection.getRangeAt(0);
-              const newline = document.createTextNode('\n');
-              range.deleteContents();
-              range.insertNode(newline);
-              range.setStartAfter(newline);
-              range.collapse(true);
-              selection.removeAllRanges();
-              selection.addRange(range);
-              captureSourceDraft(event.currentTarget);
-            }
-          } else if (props.block) submit("enter");
+          // A line break at the very end shows no line of its own to write on:
+          // with one more after it, which the browser adds, it does. Both go
+          // when nothing is written there.
+          if (props.literal) typeLineBreak();
+          else if (props.block) submit("enter");
           // A leaf of an island, such as a table's cell, is one line of the
           // note, with no line of its own to make and no line break to hold:
           // Enter and Shift+Enter send what was typed in it, and the caret
           // stays in it.
-          else submit("commit");
+          else submitCell();
         }
         if (event.key === "Escape") {
           event.preventDefault();
           clear();
-          if (ref.current) {
-            ref.current.textContent = props.value;
-            if (props.literal || cell) captureSourceDraft(ref.current);
-          }
+          // A cell and a component's text keep what was typed: undo takes it back.
+          if (ref.current && props.block) ref.current.textContent = props.value;
           ref.current?.blur();
+          // The keyboard goes to the note, with the table or component selected.
+          objectHooks.leave(event.currentTarget, "object");
         }
       }}
       onPaste={(event) => {
         event.preventDefault();
-        clear();
-        const selection = window.getSelection();
-        if (!selection?.rangeCount) return;
-        const text = event.clipboardData.getData("text/plain");
-        const node = document.createTextNode(text);
-        const range = selection.getRangeAt(0);
-        range.deleteContents();
-        range.insertNode(node);
-        range.setStartAfter(node);
-        range.collapse(true);
-        selection.removeAllRanges();
-        selection.addRange(range);
-        if (props.literal || cell) captureSourceDraft(event.currentTarget);
-        if (cell) scheduleCell();
+        putText(event.clipboardData.getData("text/plain"));
       }}
       style={{
         cursor: "text",
@@ -408,11 +572,16 @@ function EditableText(props: {
   );
 }
 
-export function BlockPicker({ blockPositionAt, insertionPosition }: {
+/** Whether HTML has words of its own, not only a picture. */
+const hasText = (html = '') => !!new DOMParser().parseFromString(html,'text/html').body.textContent.trim();
+
+export function BlockPicker({ blockPositionAt, insertionPosition, openLine }: {
   /** The clicked top-level editor block, or -1 for space before the note. */
   blockPositionAt?: (event: MouseEvent | ClipboardEvent | DragEvent) => number | null;
   /** Selection when editing, otherwise the block in the middle of the viewport. */
   insertionPosition?: (native: boolean) => number | null;
+  /** Put the caret on an empty line after the block at `position`, or above the note for -1. False when it cannot. */
+  openLine?: (position: number) => boolean;
 }): ReactNode {
   const dialog = useRef<HTMLDialogElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -445,6 +614,8 @@ export function BlockPicker({ blockPositionAt, insertionPosition }: {
     const ingest = (event: ClipboardEvent | DragEvent) => {
       const files = [...(event instanceof ClipboardEvent ? event.clipboardData?.files ?? [] : event.dataTransfer?.files ?? [])];
       if (!files.length || !files.some(file => file.type.startsWith('image/'))) return;
+      // A spreadsheet or Word copies a picture beside its text: the text is what to paste.
+      if (event instanceof ClipboardEvent && hasText(event.clipboardData?.getData('text/html'))) return;
       event.preventDefault();
       event.stopPropagation();
       if (readOnly || !blockPositionAt || !metadata) return;
@@ -538,14 +709,22 @@ export function BlockPicker({ blockPositionAt, insertionPosition }: {
   const files = blockFiles(element, paths);
   const resource = files !== undefined;
   const choices = files ?? [];
-  const insert = (name: string, at: string, resourcePath?: string) => name === 'Image' ? post({kind:'insert-image',session,revision,boundary:at}) : post({
-    kind: "insert-block",
-    session,
-    revision,
-    boundary: at,
-    element: name,
-    ...(resourcePath !== undefined ? { path: resourcePath } : {}),
-  });
+  const insert = (name: string, at: string, resourcePath?: string) => {
+    // A paragraph is a line to type in: the note has it once text is typed there.
+    if (name === "Paragraph" && openLine) {
+      const after = at === "start" ? -1 : metadata?.blockBoundaries?.find(entry => entry.boundary === at)?.position;
+      if (after !== undefined && openLine(after)) return;
+    }
+    if (name === 'Image') post({kind:'insert-image',session,revision,boundary:at});
+    else post({
+      kind: "insert-block",
+      session,
+      revision,
+      boundary: at,
+      element: name,
+      ...(resourcePath !== undefined ? { path: resourcePath } : {}),
+    });
+  };
   return (
     <div className="authoring-insert">
       <div
@@ -708,8 +887,10 @@ export function BlockPicker({ blockPositionAt, insertionPosition }: {
                 // Forms are intentionally forbidden by the preview sandbox.
                 // A native button still supports Enter/Space activation without
                 // requiring a browser submission or expanding iframe authority.
-                insert(element, selectedBoundary, resource ? path : undefined);
+                // The new line has the caret: closing must not take it back.
+                if (element === "Paragraph") returnFocus.current = null;
                 dialog.current?.close();
+                insert(element, selectedBoundary, resource ? path : undefined);
               }}
             >
               Insert

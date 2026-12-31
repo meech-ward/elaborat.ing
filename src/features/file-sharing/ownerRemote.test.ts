@@ -27,7 +27,8 @@ function fakeClient() {
 describe("owner file sharing boundary", () => {
   test("reads existing metadata and maps enable, rotation and revocation to the scoped RPC", async () => {
     const { state, client } = fakeClient(), remote = new OwnerFileSharingRemote(client, USER)
-    expect(await remote.get(PROJECT, FILE)).toEqual(row())
+    // A database from before links had a view says nothing about it.
+    expect(await remote.get(PROJECT, FILE)).toEqual({ ...row(), view: null })
     await remote.set(PROJECT, FILE, true)
     await remote.set(PROJECT, FILE, true, true)
     state.result = null
@@ -37,6 +38,21 @@ describe("owner file sharing boundary", () => {
       { name: "set_file_share", args: { project_id: PROJECT, file_id: FILE, enabled: true, replace_link: false } },
       { name: "set_file_share", args: { project_id: PROJECT, file_id: FILE, enabled: true, replace_link: true } },
       { name: "set_file_share", args: { project_id: PROJECT, file_id: FILE, enabled: false, replace_link: false } },
+    ])
+  })
+
+  test("sends a new link's view, changes it apart from the link, and reads back only what it knows", async () => {
+    const { state, client } = fakeClient(), remote = new OwnerFileSharingRemote(client, USER)
+    const view = { width: "wide", textSize: "large", wideMedia: false, wideTables: true, wideCode: false, fullHeightDrawings: true } as const
+    state.result = { ...row(), view: { ...view, textSize: "enormous", owner: USER } }
+    expect((await remote.set(PROJECT, FILE, true, false, view))?.view).toEqual({ width: "wide", wideMedia: false, wideTables: true, wideCode: false, fullHeightDrawings: true })
+    state.result = { ...row(), view: {} }
+    expect((await remote.setView(PROJECT, FILE, view))?.view).toEqual({})
+    state.result = { ...row(), view: null }
+    expect((await remote.get(PROJECT, FILE))?.view).toBeNull()
+    expect(state.calls.slice(0, 2).map(call => ({ name: call.name, args: call.args }))).toEqual([
+      { name: "set_file_share", args: { project_id: PROJECT, file_id: FILE, enabled: true, replace_link: false, view } },
+      { name: "set_file_share_view", args: { project_id: PROJECT, file_id: FILE, view } },
     ])
   })
 

@@ -1,4 +1,5 @@
 import { FileStatusContext } from "./fileStatus";
+import { documentConflict, nowAtWords, NO_ROOM, TYPING_STOPPED } from "./conflictWords";
 import {
   useCallback,
   useEffect,
@@ -40,10 +41,8 @@ import { fileSharingProblem, supportsFileSharing } from "@/features/file-sharing
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { accountName, personName, signOut, useAuth } from "@/features/auth";
 import { LocalConflictError } from "@/features/project-storage/fileStore";
-import { companionPaths, isValidProjectPath } from "@/features/project-storage/model";
+import { companionPaths } from "@/features/project-storage/model";
 import type { ConflictChoice, ConflictResolution } from "@/features/project-storage/sync";
-import { parseDrawingFile } from "@/features/drawings/parse";
-import { readChosenFile } from "@/lib/fileAdapter";
 import { kindForPath } from "./session";
 import { documentTopInset } from "./mobileGeometry";
 import { prepareFileVisit, useMobileFiles } from "./mobileFiles";
@@ -68,6 +67,7 @@ import { AgentChangesEntry, AgentChangesSurface, type AgentFollow, type AgentSav
 import { AssistantToggle, AssistantUiProvider, LazyAssistant, type AssistantHost } from "@/features/assistant";
 import { makeAssistantHost, type AssistantHostState } from "./assistantHost";
 import { NewEntryField } from "./NewEntryField";
+import { NewFileCards } from "./NewFileCards";
 import { duplicatePath, nameStemLength, newEntryNoun, newFilePath, newFolderError, proposedName, type NewEntryKind } from "./newEntries";
 import { nativePathFor, readDiagramCompanion } from "./diagramFiles";
 import { RenameDialog } from "./RenameDialog";
@@ -91,14 +91,16 @@ import {
   writeFolderPreferences,
   type FolderPreferences,
 } from "./folderPreferences";
-import { type TabFile } from "./tabs";
+import { fileToOpen, type TabFile } from "./tabs";
 import { LazyMoveDialog } from "./LazyMoveDialog";
 import { DeleteDialog } from "./DeleteDialog";
 import { LazyDiagramView as DiagramView, LazyDrawingView as DrawingView } from "./LazyCanvasViews";
 import { FLOW_D2_EXAMPLE } from "@/features/structured/examples";
 import { useFileMoves } from "./useFileMoves";
+import { useFollowedFiles } from "./useFollowedFiles";
 import { useFileDeletes } from "./useFileDeletes";
 import { emptyNavigationTabs, navigationTabTransition } from "./navigationTabs";
+import { moveProjectView } from "./projectViews";
 import { useFileLocation } from "../navigation/useFileLocation";
 import { parseProjectLocation } from "../navigation/location";
 import {
@@ -109,8 +111,8 @@ import {
   writePersistedTabs,
   type PersistedTabs,
 } from "./tabPersistence";
-import "./workbench.css";
 import { FileHistoryProvider } from "../file-history/context";
+import "./workbench.css";
 
 /** How long after the person last used a chat's panel (a key, a press, the wheel) it does not follow the agent to another file. */
 const FOLLOW_QUIET_MS = 3_000;
@@ -154,6 +156,7 @@ export function WorkspaceWorkbench({
   searchFiles = null,
   onResolveConflict,
   readOnly = null,
+  filesLoading = false,
   local = false,
   follow = null,
 }: {
@@ -185,6 +188,8 @@ export function WorkspaceWorkbench({
    * create, import, rename, move or delete them; the project header says why.
    */
   readOnly?: string | null;
+  /** More of the project's files are still to come, on its first download. */
+  filesLoading?: boolean;
   /** The local project of someone without an account: what needs one is shown locked, linking to sign-up. */
   local?: boolean;
   /** In a chat's panel: the agent's saves to follow (see the effect that follows them). */
@@ -210,7 +215,7 @@ export function WorkspaceWorkbench({
   const leaveSessions = useRef(new Map<string, OperationSession>());
   const savedSessions = useRef(new Set<string>());
   const documentEmbeds = useMemo(() => new DocumentEmbedSessions(
-    path => client.read(path),
+    async path => fileToOpen(path, await client.read(path)),
   ), [client]);
   const embedSnapshot = useSyncExternalStore(documentEmbeds.subscribe, documentEmbeds.snapshot);
   const preferenceStorage = useMemo(() => ({
@@ -245,7 +250,8 @@ export function WorkspaceWorkbench({
   const [listError, setListError] = useState<string | null>(null);
   const [deletedHistory, setDeletedHistory] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [retainedPaths, setRetainedPaths] = useState<string[]>([]);
+  // The version a conflict choice did not take: where its copy is.
+  const [conflictCopy, setConflictCopy] = useState<{ path: string | null; text: string } | null>(null);
   const narrow = useCompactWorkbench();
   // Remembered tabs can be restored in the background. Entering a project
   // on a phone must still land on its file list, even after a previous visit.
@@ -366,7 +372,7 @@ export function WorkspaceWorkbench({
   // A visible banner already clears the bar. Do not reserve that space
   // a second time between the banner and the first line of the file.
   const showAccessNotice = narrow && !focus && Boolean(sync?.accessNotice);
-  const hasBanner = narrow && !focus && Boolean(showAccessNotice || notice || retainedPaths.length
+  const hasBanner = narrow && !focus && Boolean(showAccessNotice || notice || conflictCopy
     || (onResolveConflict && files.some(file => file.path === state.active && file.conflict)));
   const presentation = useMemo(() => ({ focus, exitFocus, folds,
     textScale: Math.max(0.5, Math.min(4, geometry?.textScale ?? 1)),
@@ -430,13 +436,20 @@ export function WorkspaceWorkbench({
   // actual file change, never reopening a folder the user just collapsed.
   const revealedFor = useRef<string | null>(null);
   const [listed, setListed] = useState(false);
+  // Whether the files listed so far are only some of the project's: those
+  // that came last are listed a moment after the project says it has them.
+  const stillLoading = useRef(filesLoading);
+  useLayoutEffect(() => { stillLoading.current = filesLoading; });
+  const [partlyListed, setPartlyListed] = useState(filesLoading);
   const [persistReady, setPersistReady] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const shell = useRef<HTMLDivElement>(null);
   const refreshList = useCallback(async () => {
     try {
+      const partly = stillLoading.current;
       const entries = await client.listEntries();
       setFiles(entries.files);
+      setPartlyListed(partly);
       documentEmbeds.reconcilePaths(entries.files.map(file => file.path));
       setDirectories(entries.directories);
       setListed(true);
@@ -464,6 +477,7 @@ export function WorkspaceWorkbench({
   // Saves on this device and changes sync brings in both refresh the list.
   // Typing into a file that already has a draft changes nothing it shows.
   useEffect(() => client.subscribe((change) => { if (change !== "drafts") void refreshList(); }), [client, refreshList]);
+  useEffect(() => { if (partlyListed && !filesLoading) queueMicrotask(() => void refreshList()); }, [filesLoading, partlyListed, refreshList]);
   useEffect(() => {
     try {
       if (typeof window === "undefined") return;
@@ -511,7 +525,11 @@ export function WorkspaceWorkbench({
   const followFolder = useCallback((from: string, to: string) => {
     setFolderPrefs((prev) => followFolderMove(prev, from, to));
   }, []);
-  const moves = useFileMoves({ client, tabs: tabsRef, sessions: leaveSessions, dispatch, notify: setNotice, onFolderMove: followFolder });
+  // One move, delete or following pass at a time. `settling` is part of the
+  // same renders as the tabs: false again only once they show what it did.
+  const fileOperation = useRef(false);
+  const [settling, setSettling] = useState(false);
+  const moves = useFileMoves({ client, tabs: tabsRef, sessions: leaveSessions, busyRef: fileOperation, onBusy: setSettling, dispatch, notify: setNotice, onFolderMove: followFolder });
   // Tabs of deleted files close, as a close does; their edits were settled before the delete.
   const closeDeleted = useCallback((paths: string[], preserveLocation: boolean) => {
     const gone = new Set(paths);
@@ -524,9 +542,12 @@ export function WorkspaceWorkbench({
     for (const tab of open) dispatch({ type: "close", path: tab.path, discard: true, preserveLocation });
     if (restoreDone.current) setPersistReady(true);
   }, [documentEmbeds]);
-  const deletes = useFileDeletes({ client, tabs: tabsRef, sessions: leaveSessions, notify: setNotice, onDeleted: closeDeleted });
+  const deletes = useFileDeletes({ client, tabs: tabsRef, sessions: leaveSessions, busyRef: fileOperation, onBusy: setSettling, notify: setNotice, onDeleted: closeDeleted });
+  const isActive = useCallback((path: string) => stateRef.current.active === path, []);
+  const sessionSettled = useFollowedFiles({ client, files, open: state.tabs, tabsRef, isActive, sessionsRef: leaveSessions, savedRef: savedSessions, embeds: documentEmbeds, busyRef: fileOperation, settling, dispatch, notify: setNotice });
   const registerSession = useCallback((path: string, session: OperationSession | null) => {
     if (session) leaveSessions.current.set(path, session); else leaveSessions.current.delete(path);
+    if (session) sessionSettled(session);
     if (session?.state().reconciled) {
       savedSessions.current.add(path);
       const location = locationRef.current;
@@ -539,19 +560,7 @@ export function WorkspaceWorkbench({
         void location.navigate(projectId, path, true);
       }
     } else savedSessions.current.delete(path);
-  }, [projectId]);
-  const resolveConflict = async (path: string, choice: ConflictChoice) => {
-    const session = leaveSessions.current.get(path);
-    session?.freeze();
-    try {
-      await session?.whenEditFinished?.();
-      await session?.persistDraft?.();
-      await client.flushLocalDrafts();
-      const resolution = await onResolveConflict?.(path, choice);
-      setRetainedPaths(resolution?.retainedPaths ?? []);
-      await refreshFiles();
-    } finally { session?.release(); }
-  };
+  }, [projectId, sessionSettled]);
   // Drafts on this device are durable, so leaving keeps them rather than refusing.
   useLayoutEffect(() => {
     onLeaveGuard?.(() => prepareProjectLeave(leaveSessions.current, true, () => client.flushLocalDrafts()));
@@ -598,10 +607,7 @@ export function WorkspaceWorkbench({
           fromLocation,
           push,
           file: {
-            path,
-            content: read.content,
-            revision: read.revision,
-            savedContent: read.savedContent,
+            ...fileToOpen(path, read),
             ...(arriving && read.revision !== null && read.content === read.savedContent ? { arriving } : {}),
           },
         });
@@ -629,6 +635,47 @@ export function WorkspaceWorkbench({
     },
     [client, selectFolder],
   );
+  // A choice can give a file another name, as when the one it was given here is taken. It is opened again under that.
+  const renamedTo = useRef(new Map<string, string>());
+  const closeSettled = async (path: string) => {
+    const now = renamedTo.current.get(path);
+    renamedTo.current.delete(path);
+    // Opened first: closing the last tab changes the location, which stops a file being opened.
+    if (now) await openPath(now);
+    closeDeleted([path], false);
+  };
+  const onDevice = async (path: string) => (await client.listEntries()).files.some((file) => file.path === path);
+  const resolveConflict = async (path: string, choice: ConflictChoice, typingStopped = false) => {
+    // The editor has finished and stored its edits (settleChoice), and goes on taking new ones.
+    await client.flushLocalDrafts();
+    const resolution = await onResolveConflict?.(path, choice);
+    const copy = resolution?.retainedPaths[0];
+    const words = [
+      copy ? `${choice === "mine" ? "The other" : "Your"} version is in ${copy}.` : resolution?.inHistory ? NO_ROOM : resolution?.nowAt ? nowAtWords(resolution.nowAt) : "",
+      typingStopped ? TYPING_STOPPED : "",
+    ].filter(Boolean).join(" ");
+    setConflictCopy(words ? { path: copy ?? null, text: words } : null);
+    renamedTo.current.delete(path);
+    if (resolution?.nowAt) {
+      renamedTo.current.set(path, resolution.nowAt);
+      // "Renamed a.md to b.md." is no longer so.
+      setNotice(null);
+    }
+    // The choice is made, whatever becomes of the list.
+    await refreshFiles().catch(() => {});
+    // What was left of a diagram whose code went meanwhile is settled, so its tab has nothing to show: its canvas opens as the drawing it is now.
+    if (choice === "mine" && !(await onDevice(path))) {
+      const canvas = companionPaths(path)[0];
+      if (canvas && (await onDevice(canvas))) renamedTo.current.set(path, canvas);
+      await closeSettled(path);
+    }
+    return resolution;
+  };
+  const resolveImageConflict = async (path: string, choice: ConflictChoice) => {
+    const resolution = await resolveConflict(path, choice);
+    if (!(await onDevice(path))) await closeSettled(path);
+    return resolution;
+  };
   useLayoutEffect(() => { documentEmbeds.setOpen(path => { void openPath(path); }); }, [documentEmbeds, openPath]);
   const componentId = componentRoot?.hash === componentHash ? componentRoot.id : undefined;
   const canonicalComponentPath = componentId && files.find(file => file.server?.id === componentId)?.path;
@@ -702,7 +749,7 @@ export function WorkspaceWorkbench({
       const paths = stored?.openPaths ?? (initialTarget.kind === "workspace" && initialTarget.path === null
         ? defaultFile ? [defaultFile.path] : [] : []);
       const results = await Promise.all(paths.map(async path => {
-        try { const read = await client.read(path); return { ...read, path, ok: true as const }; }
+        try { return { ...fileToOpen(path, await client.read(path)), ok: true as const }; }
         catch (error) { return { path, ok: false as const, error }; }
       }));
       if (cancelled) return;
@@ -864,6 +911,7 @@ export function WorkspaceWorkbench({
         await client.flushLocalDrafts();
         await client.renameDraft(path, to);
         const renamed = await client.read(to);
+        moveProjectView(client.persistenceKey, path, to);
         dispatch({ type: "draft-renamed", from: path, to, content: renamed.content, preserveLocation: !interactive });
         await refreshList();
         if (interactive) setNotice(`Renamed ${path} to ${to}. It is not saved yet.`);
@@ -912,15 +960,9 @@ export function WorkspaceWorkbench({
   const importFile = useCallback(
     async (file: File) => {
       try {
-        const opened = await readChosenFile(file);
-        if (!isValidProjectPath(opened.name))
-          throw new Error("That file name cannot be used in a project.");
-        if (state.tabs.some((tab) => tab.path === opened.name))
-          throw new Error(
-            "That file is already open. Close its tab before importing another copy.",
-          );
+        const { readProjectFile } = await import("./projectImport");
+        const opened = await readProjectFile(file, state.tabs);
         const kind = kindForPath(opened.name);
-        if (kind === "drawing") parseDrawingFile(opened.text, opened.name);
         if (kind === "drawing" || kind === "diagram") {
           const saved = await client.write(opened.name, {
             content: opened.text,
@@ -1239,14 +1281,15 @@ export function WorkspaceWorkbench({
       organize: async request => { await moves.organize(request); await refreshList(); },
       review: deletes.review,
       importText: async (path, content) => {
-        if (!isValidProjectPath(path)) throw new Error("That file name cannot be used in a project.");
-        if (kindForPath(path) === "drawing") parseDrawingFile(content, path);
+        const { validateProjectImport } = await import("./projectImport");
+        validateProjectImport(path, content);
         const saved = await client.write(path, { content, expectedRevision: null });
         await refreshList();
         addDraft({ path, content, revision: saved.revision });
       },
     } : undefined,
   });
+  const unsaved = new Set(files.filter((file) => file.draft).map((file) => file.path));
   const treeIsEmpty =
     tree.folders.length === 0 && tree.rootFiles.length === 0;
   const requestShareFile = async (path: string) => {
@@ -1292,6 +1335,7 @@ export function WorkspaceWorkbench({
           onFeedback={setNotice}
           onRenameFile={readOnly ? undefined : (path, name) => (neverSaved(path) ? renameNewFile(path, name) : moves.rename(path, name))}
           isNeverSaved={neverSaved}
+          isUnsaved={(path) => unsaved.has(path)}
           onMoveFile={readOnly ? undefined : moves.open}
           onDropFile={readOnly ? undefined : (path, folder) => {
             void moves.moveFile(path, folder).then((moved) => {
@@ -1325,7 +1369,11 @@ export function WorkspaceWorkbench({
         />
       )}
       {listed && !listError && treeIsEmpty && (
-        <PanelMessage size={narrow ? "touch" : "default"} className="px-2 py-1.5">{readOnly ? "No files yet." : "No files yet. Create a note to start."}</PanelMessage>
+        <PanelMessage size={narrow ? "touch" : "default"} className="px-2 py-1.5">{readOnly ? "No files yet." : "No files yet. Create one to start."}</PanelMessage>
+      )}
+      {/* On a computer the same cards are where a file opens. */}
+      {listed && !listError && treeIsEmpty && narrow && !readOnly && (
+        <NewFileCards onChoose={startCreate} className="px-1 pt-1" />
       )}
     </>
   );
@@ -1619,12 +1667,13 @@ export function WorkspaceWorkbench({
               </EditorHeader>
               {showAccessNotice && <Banner className="wb-notice">{sync?.accessNotice}</Banner>}
               {notice && <Banner tone="info" className="wb-notice">{notice}</Banner>}
-              {retainedPaths.length > 0 && <Banner tone="info" className="wb-notice" role="status" action={<span className="wb-retained-actions">
-                <BannerAction onClick={async () => {
-                  if (await openPath(retainedPaths[0])) setRetainedPaths(current => current === retainedPaths ? current.slice(1) : current);
-                }}>Open retained copy</BannerAction>
-                <BannerAction onClick={() => setRetainedPaths([])}>Dismiss</BannerAction>
-              </span>}>Kept {retainedPaths[0]}. Saved copies sync with the project. Unsaved edits stay on this device.</Banner>}
+              {/* A copy that found no room in the project, or was moved or deleted since, is not there to open. */}
+              {conflictCopy && (!conflictCopy.path || workspacePaths.includes(conflictCopy.path)) && <Banner tone="info" className="wb-notice" role="status" action={<span className="wb-retained-actions inline-flex flex-wrap gap-x-3">
+                {conflictCopy.path && <BannerAction onClick={async () => {
+                  if (conflictCopy.path && await openPath(conflictCopy.path)) setConflictCopy(null);
+                }}>{narrow ? "Open retained copy" : "Open the copy"}</BannerAction>}
+                <BannerAction onClick={() => setConflictCopy(null)}>Dismiss</BannerAction>
+              </span>}>{conflictCopy.text}</Banner>}
               {(linkProblem || awaitingTarget) && (
                 <Banner
                   tone={linkProblem ? "warn" : "info"}
@@ -1674,8 +1723,9 @@ export function WorkspaceWorkbench({
                             onState={onState}
                             onOperationSession={registerSession}
                             savedRevision={files.find((file) => file.path === tab.path)?.revision}
-                            conflicted={files.find((file) => file.path === tab.path)?.conflict ?? false}
+                            syncConflict={documentConflict(files, tab.path)}
                             onResolveConflict={onResolveConflict ? (choice) => resolveConflict(tab.path, choice) : undefined}
+                            onDeletedElsewhere={() => void closeSettled(tab.path)}
                             onDuplicate={readOnly ? undefined : () => void duplicateFile(tab.path)}
                             readOnly={readOnly}
                           />
@@ -1688,8 +1738,9 @@ export function WorkspaceWorkbench({
                             onState={onState}
                             onOperationSession={registerSession}
                             savedRevision={files.find((file) => file.path === tab.path)?.revision}
-                            conflicted={files.find((file) => file.path === tab.path)?.conflict ?? false}
+                            syncConflict={documentConflict(files, tab.path)}
                             onResolveConflict={onResolveConflict ? (choice) => resolveConflict(tab.path, choice) : undefined}
+                            onDeletedElsewhere={() => void closeSettled(tab.path)}
                             onDuplicate={readOnly ? undefined : () => void duplicateFile(tab.path)}
                             readOnly={readOnly}
                           />
@@ -1697,7 +1748,7 @@ export function WorkspaceWorkbench({
                           <LazyWorkspaceImageSession path={tab.path} file={files.find(file => file.path === tab.path)} client={client}
                             active={!hideSessions && state.active === tab.path} navigation={!navigationOutsideSession && state.active === tab.path ? navigation : null}
                             readOnly={readOnly} onState={onState} refreshList={refreshFiles}
-                            onResolveConflict={onResolveConflict ? (choice) => resolveConflict(tab.path, choice) : undefined} />
+                            onResolveConflict={onResolveConflict ? (choice) => resolveImageConflict(tab.path, choice) : undefined} />
                         ) : (
                           <LazyWorkspaceSession
                             componentHash={componentHash && target.kind === "workspace" && target.path === tab.path && state.active === tab.path && !conflictingIdentity ? componentHash : undefined}
@@ -1707,16 +1758,19 @@ export function WorkspaceWorkbench({
                             initial={embedSnapshot.files.find(file => file.path === tab.path) ?? tab}
                             replacementEpoch={documentEmbeds.replacementEpoch(tab.path)}
                             workspacePaths={workspacePaths}
+                            filesLoading={partlyListed}
                             active={!hideSessions && state.active === tab.path}
                             hasOpenFile={path => stateRef.current.tabs.some(tab => tab.path === path)}
                             onOpen={path => void openPath(path, false, false, true)}
                             refreshList={refreshFiles}
                             onState={onState}
+                            onNotice={setNotice}
                             onOperationSession={registerSession}
                             savedRevision={files.find((file) => file.path === tab.path)?.revision}
                             server={files.find((file) => file.path === tab.path)?.server ?? null}
-                            conflicted={files.find((file) => file.path === tab.path)?.conflict ?? false}
-                            onResolveConflict={onResolveConflict ? (choice) => resolveConflict(tab.path, choice) : undefined}
+                            syncConflict={documentConflict(files, tab.path)}
+                            onResolveConflict={onResolveConflict ? (choice, typingStopped) => resolveConflict(tab.path, choice, typingStopped) : undefined}
+                            onDeletedElsewhere={() => void closeSettled(tab.path)}
                             onDuplicate={readOnly ? undefined : () => void duplicateFile(tab.path)}
                             readOnly={readOnly}
                             onActivity={follow ? markUsed : undefined}
@@ -1728,16 +1782,15 @@ export function WorkspaceWorkbench({
                     ))}
                     {!state.tabs.length && !hideSessions && (
                       <EmptyState
+                        // Zoomed in, or over the bottom panel, it is taller than its space and scrolls from its top.
+                        className="min-h-0 justify-center-safe overflow-y-auto"
                         icon={<Diamond />}
                         title="A place for connected ideas."
-                        description={readOnly ? "Open a file to read it." : "Open a file or create a note to begin."}
-                        actions={(!sidebar || !readOnly) && (
-                          <>
-                            {!sidebar && <Button variant="secondary" onClick={() => setSidebar(true)}>Open explorer</Button>}
-                            {!readOnly && <Button onClick={() => startCreate("mdx")}>New note</Button>}
-                          </>
-                        )}
-                      />
+                        description={readOnly ? "Open a file to read it." : treeIsEmpty ? "Create a note, a drawing or a diagram to begin." : "Open a file, or create one to begin."}
+                        actions={!sidebar && <Button variant="secondary" onClick={() => setSidebar(true)}>Open explorer</Button>}
+                      >
+                        {!readOnly && <NewFileCards onChoose={startCreate} />}
+                      </EmptyState>
                     )}
                   </div>
                 </ResizablePanel>

@@ -33,7 +33,8 @@ for (const format of ['md','mdx'] as const) {
 test('captions reject raw HTML, executable MDX, images and multiple paragraphs while literal braces remain text',() => {
   for (const caption of ['<img src="https://tracking.test/x.png" />','![another](a.png)','First\n\nSecond','# Heading'])
     expect(() => captionMarkdown(caption,'mdx')).toThrow();
-  expect(captionMarkdown('{fetch("https://tracking.test")}', 'mdx')).toBe('\\{fetch("https://tracking.test")\\}');
+  // The address keeps no backslash of its own: Markdown reads no escapes in one.
+  expect(captionMarkdown('{fetch("https://tracking.test")}', 'mdx')).toBe('\\{fetch("https:/\\/tracking.test")\\}');
 });
 
 test('per-reference edits retain captions and removing a captioned image removes its own figure only',async () => {
@@ -49,4 +50,8 @@ test('per-reference edits retain captions and removing a captioned image removes
   expect(source.slice(0,caption.from)+caption.insert+source.slice(caption.to)).toContain('<figcaption>\n\nA *new* caption.\n\n</figcaption>');
   const removal = imageReferencePatch(source,reference,'note.mdx',null,'mdx');
   expect(source.slice(0,removal.from)+removal.insert+source.slice(removal.to)).toBe('Before exact.\n\n\n\nAfter exact.');
+});
+test('an address in a caption keeps its characters, and escapes them only between brackets',() => {
+  expect(captionMarkdown('From https://example.com/a_b, *see www.example.com/c_d*', 'mdx')).toBe('From https://example.com/a_b, *see www.example.com/c_d*');
+  expect(captionMarkdown('[https://example.com/a_b](https://example.com)', 'mdx')).toBe('[https://example.com/a\\_b](https://example.com)');
 });

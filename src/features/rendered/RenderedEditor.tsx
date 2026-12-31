@@ -59,10 +59,13 @@ import { SANDBOX_ORIGIN, sandboxFrameUrl } from "./sandboxFrame";
 import { handleCodeCopyRequest } from '../../preview/codeClipboard';
 import {
   codeFenceFromParagraph,
+  componentFromParagraph,
   prepareFluidTransaction,
   fluidBlockPositionFrom,
   fluidPositionForSourceOffset,
-  fluidSourceOffsetForPosition,
+  fluidSelectionForSourceOffset,
+  fluidSourceSelection,
+  islandSources,
   type FluidProjection,
 } from "./fluidProjection";
 import type {
@@ -71,6 +74,7 @@ import type {
   SourceHistoryResult,
 } from "../source/renderedHistory";
 import { acceptSourceTransaction } from "./sourceTransaction";
+import { pasteClip, rememberCode } from "./paste";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Banner, CommentActionButton, CommentMarker, LoadingLine, isApplePlatform, type Shortcut } from "@/features/design-system";
 import type { CommentMark, NoteCommentRequest } from "@/features/comments";
@@ -78,6 +82,7 @@ import { fluidRangeForSource, sourceRangeForFluid } from "./commentMarks";
 import {
   blockBoundariesFor,
   checkChildMessage,
+  comesAgain,
   childMessageSchema,
   checkEditResource,
   checkPropEdit,
@@ -93,6 +98,7 @@ import {
   type FrameRect,
   type RenderAckMessage,
   type RenderMessage,
+  type TakenText,
   type ResourcesMessage,
   type ImagesMessage,
 } from "./protocol";
@@ -105,11 +111,12 @@ import {
   encodeInlineInput,
   splitRichLeaf,
 } from "../document/structural";
-import { insertBlock, insertImages } from "./insertBlock";
+import { componentMarkup, insertBlock, insertImages } from "./insertBlock";
 import { imageFilesFromPayloads, type ImagePreview } from '../images/transport';
 import { MAX_IMAGE_PIXELS } from '../images/types';
 import type { ComponentEnvironment } from '../document/componentModules';
 import { encodeTextLeaf } from './instrumentation';
+import { onOwnLines, takenPatch } from './takenText';
 import { componentValuePatch } from './componentValueEdit';
 import { applySourcePatches } from '../document';
 import { appendedFrom, type WriteIn } from '../document/writeIn';
@@ -186,6 +193,8 @@ export type RenderedEditorProps = {
   availableResourcePaths?: readonly string[];
   editDiagram?: (path: string) => Promise<DiagramEdit>;
   onDiagramPending?: (pending: boolean) => void;
+  /** More of the project's files are still to come. */
+  resourcePathsLoading?: boolean;
   onEditResource?: (path: string) => void;
   /** A link in the note was clicked (its href as written), while the click is still active. */
   onOpenLink?: (href: string) => void;
@@ -208,8 +217,8 @@ export type RenderedEditorProps = {
   writeIn?: WriteIn | null;
   /** Called each time the frame has shown the note as it stands. */
   onShown?: () => void;
-  /** The person used the frame: a key, a press or the wheel there, which the page around it cannot see. */
-  onActivity?: () => void;
+  /** The person used the frame: a key, a press (`press`: a click or a tap) or the wheel there, which the page around it cannot see. */
+  onActivity?: (press?: boolean) => void;
   /**
    * Where the person was in Source when the view switched here: shown once
    * the note shows its current text (selected, in view and with the
@@ -251,10 +260,24 @@ export type RenderedEditorApi = {
    * the top. Null when the frame cannot say in time.
    */
   place(): Promise<NotePlace | null>;
+  /**
+   * Has the frame send what is typed in an open code block, table cell or
+   * component text. Resolves once those edits are here, or announced as
+   * pending (`onPendingChange`), with whether that closed a text someone was
+   * typing in.
+   */
+  finishEdits(): Promise<boolean>;
 };
+
+/** What may run in the notes the person has edited in this tab, for a paste of it (`rememberCode`). */
+const ownCode = new Set<string>();
+/** Where the notes shown in this tab are, by session, for the pictures in a copy from one of them (`Place`). */
+const notePaths = new Map<string, string>();
 
 /** How long `place` waits for the frame's answer. */
 const PLACE_WAIT_MS = 250;
+/** How long `finishEdits` waits: long, since without an answer the text may lack an edit. */
+const FINISH_WAIT_MS = 2000;
 
 /** The frame's answer to a place request, in document positions. */
 type FramePlace = { selection: { anchor: number; head: number } | null; top: number | null };
@@ -280,7 +303,7 @@ function fluidSelectionFor(projection: FluidProjection, { anchor, head }: { anch
 }
 
 /** A comment action floating over the frame, at a place in the editor's box. */
-type CommentAction = { top: number; left: number; request: NoteCommentRequest; source: string };
+type CommentAction = { top: number; left: number; width?: number; compact: boolean; request: NoteCommentRequest; source: string };
 
 /**
  * The plain notice shown after "Edit not applied:" for an edit refused for
@@ -345,6 +368,10 @@ type Exposed = FluidProjection & {
   selection?: { anchor: number; head: number };
   /** The frame's edit in flight was accepted in the nearest form Markdown can store: this document, which it takes. */
   nearest?: boolean;
+  /** This is in answer to the frame's paste. */
+  answersPaste?: boolean;
+  /** The note as the frame has it, with its components prepared again: an edit left unanswered meanwhile comes again. */
+  again?: boolean;
   editAck?: NonNullable<RenderMessage['authoring']>['editAck'];
 };
 
@@ -379,6 +406,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     onInsertImage,
     allowedResourcePaths,
     availableResourcePaths: availableResourcePathsProp,
+    resourcePathsLoading = false,
     onEditResource,
     editDiagram,
     onOpenLink,
@@ -519,12 +547,17 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // current projection is ready.
   const displayReadOnly = Boolean(readOnly || componentPending || componentFailure || exposed?.provisional || retainedSavedBuiltinPresentation ||
     exactCurrentPresentation && !currentProjectionReady || exposed && exposed.components.key !== (approvedEnvironmentKey ?? ''));
+  // Read-only just until the next projection: the note's fields stay open.
+  const preparing = displayReadOnly && !readOnly && !componentFailure;
   const currentPresentationRevision = exactCurrentPresentation && exposed !== null &&
     (exposed.provisional || !componentFailure && (document.format === 'md' || componentEnvironment !== undefined)) ? exposed.revision : undefined;
   const [editNotice, setEditNotice] = useState<string | null>(null);
   // An edit was lost to a change of the note whose projection is still on its
   // way: when that lands, the notice saying so stays.
   const keepNotice = useRef(false);
+  // An edit came while the note's components were prepared again: the frame
+  // sends it again then, unless the note has changed by that time.
+  const leftUnanswered = useRef(false);
   const [readyTick, setReadyTick] = useState(0);
   // Frame modules sent to the frame since it last said ready: it asks for
   // each once, and again only after a failed load.
@@ -532,8 +565,6 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // What the frame was last told (Exposed above).
   const authority = useRef<Exposed | null>(null);
   const epoch = useRef(0);
-  // A frame edit reaches the source store before React publishes that snapshot.
-  const acceptedFrameEdit = useRef<{ base: DocumentSnapshot; projection: Exposed; port: MessagePort } | null>(null);
   const snapshotAlive = useRef(true);
   const snapshotPreparing = useRef(false);
   const [snapshotRequested,setSnapshotRequested] = useState(false);
@@ -589,48 +620,62 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     onOpenLink?.(checked.message.href);
   });
   const copyCode = useEffectEvent((event: MessageEvent, frame: Window) => {
-    const current = authority.current;
-    const snapshot = latestDocument.current;
     const port = portRef.current;
-    if (!port || !current || current.text !== snapshot.text || current.revision !== snapshot.revision) return;
+    if (!port) return;
     handleCodeCopyRequest({
       data: event.data,
       source: event.source,
       expectedSource: frame,
       session,
-      revision: current.revision,
       port,
       currentPort: () => portRef.current,
       activation: (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation,
       writeText: text => navigator.clipboard.writeText(text),
     });
   });
+  // Save's key comes twice, in either order: as a window post, which alone
+  // may save, and on the port, after everything typed before it. Saving at
+  // the post alone could leave out the last letters typed. The app then saves
+  // the note's source, as for the key pressed outside the frame: once the
+  // edits on their way to it are in (`onPendingChange`).
+  const saveKey = useRef<{ reached: number; waiting: { press: number; meta: boolean; ctrl: boolean } | null }>({ reached: 0, waiting: null });
+  const save = useEffectEvent(({ meta, ctrl }: { meta: boolean; ctrl: boolean }) => {
+    if (!active) return;
+    if (externalFrame) onSave?.();
+    else frameRef.current?.dispatchEvent(new KeyboardEvent('keydown', {
+      key:'s',code:'KeyS',metaKey:meta,ctrlKey:ctrl,
+      bubbles:true,cancelable:true,
+    }));
+  });
+  const saveKeyReached = useEffectEvent((press: unknown) => {
+    const key = saveKey.current;
+    if (typeof press !== 'number' || press <= key.reached) return;
+    key.reached = press;
+    const { waiting } = key;
+    if (!waiting || waiting.press > press) return;
+    key.waiting = null;
+    save(waiting);
+  });
+  // A press still waiting is for the document it was made in.
+  useLayoutEffect(() => () => { saveKey.current.waiting = null; }, [documentId, documentPath]);
+  const pendingLocalEdit = useRef<{
+    identity?: number; revision: number; text: string;
+    ack: NonNullable<NonNullable<RenderMessage['authoring']>['editAck']>;
+  } | null>(null);
   const activatedDocumentAction = useEffectEvent((event: MessageEvent, frame: Window) => {
-    const current = authority.current;
-    const snapshot = latestDocument.current;
-    if (!current) return;
-    const checked = checkChildMessage({data:event.data,source:event.source,expectedSource:frame,session,revision:current.revision});
+    const checked = checkChildMessage({data:event.data,source:event.source,expectedSource:frame,session,revision:authority.current?.revision ?? -1});
     if (!checked.ok) return;
     const message = checked.message;
     const activation = (navigator as Navigator & {userActivation?:{isActive:boolean}}).userActivation;
     if (activation?.isActive !== true) return;
-    const matchesSnapshot = current.text === snapshot.text && current.revision === snapshot.revision;
     if (message.kind === 'document-embed-action') {
-      if (matchesSnapshot) embedController.current?.handle(message, true);
+      embedController.current?.handle(message, true);
       return;
     }
     if (message.kind !== 'shortcut' || message.key !== 's' || (!message.meta && !message.ctrl) || message.alt) return;
-    if (!active || current.identity !== documentId || current.path !== documentPath || current.format !== snapshot.format) return;
-    if (!matchesSnapshot) {
-      const accepted = acceptedFrameEdit.current;
-      if (accepted?.projection !== current || accepted.base !== snapshot ||
-        accepted.port !== portRef.current || current.epoch !== epoch.current) return;
-    }
-    if (externalFrame) onSave?.();
-    else frameRef.current?.dispatchEvent(new KeyboardEvent('keydown', {
-      key:'s',code:'KeyS',metaKey:message.meta,ctrlKey:message.ctrl,
-      bubbles:true,cancelable:true,
-    }));
+    const press = message.press ?? 0;
+    if (saveKey.current.reached >= press) save(message);
+    else saveKey.current.waiting = { press, meta: message.meta, ctrl: message.ctrl };
   });
   // The handshake (docs/architecture.md, Component isolation): the frame's
   // first `ready`, a window post, is answered with one port of a new channel,
@@ -650,6 +695,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       const channel = new MessageChannel();
       channel.port1.onmessage = (portEvent) => onPortMessage.current?.(portEvent);
       portRef.current = channel.port1;
+      saveKey.current = { reached: 0, waiting: null };
       // First on the port, before a render can go on it: the port is made
       // here, outside React, and a render committed earlier can post on it
       // before the next commit's effects run.
@@ -727,9 +773,12 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     [session],
   );
   const errorId = useId();
-  const pendingFocus = useRef<{ revision: number; offset: number } | null>(
+  /** Where the caret goes in the note's next revision; `undone`: undo or redo made that, and a drawing or table there can be selected instead. */
+  const pendingFocus = useRef<{ revision: number; offset: number; undone?: boolean } | null>(
     null,
   );
+  // The note the last undo or redo from the frame made, until the app renders it.
+  const stepped = useRef<{ revision: number; text: string } | null>(null);
   const hasExposed = exposed !== null;
   const imageTarget = useRef({documentId,documentPath,active,onPatch});
   const imageReadInFlight = useRef<{key:string;preview?:ImagePreview;identity?:number;path:string;text:string;revision:number;format:DocumentSnapshot['format'];port:MessagePort;reader:NonNullable<RenderedEditorProps['onReadImage']>} | null>(null);
@@ -745,10 +794,6 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   useLayoutEffect(() => {
     arrival.current = writeIn;
   }, [writeIn]);
-  const pendingLocalEdit = useRef<{
-    identity?: number; revision: number; text: string;
-    ack: NonNullable<NonNullable<RenderMessage['authoring']>['editAck']>;
-  } | null>(null);
   const rejectPendingDraft = useCallback((reason: string) => {
     const draftId = pendingLocalEdit.current?.ack.draftId;
     if (draftId !== undefined)
@@ -768,7 +813,6 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   }, []);
   useLayoutEffect(() => {
     latestDocument.current = document;
-    if (acceptedFrameEdit.current?.base !== document) acceptedFrameEdit.current = null;
   }, [document]);
   useLayoutEffect(() => {
     if (componentPending || componentFailure) {
@@ -831,14 +875,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         if (cancelled) return;
         try {
           if (generation !== epoch.current) return;
-          const focus =
-            pendingFocus.current?.revision === document.revision
-              ? pendingFocus.current.offset
-              : undefined;
-          const position =
-            focus === undefined
-              ? null
-              : fluidPositionForSourceOffset(projection, focus);
+          const place = pendingFocus.current?.revision === document.revision ? pendingFocus.current : null;
+          const focus = place?.offset;
+          const position = !place || place.undone ? null : fluidPositionForSourceOffset(projection, place.offset);
           const next: Exposed = {
             ...projection,
             provisional,
@@ -848,9 +887,11 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             epoch: generation,
             operation: 0,
             reset: true,
+            again: !provisional && exposed !== null && !exposed.provisional && matchesPresentationScope(exposed, presentationScope) || undefined,
             focus,
-            selection:
-              position == null
+            selection: place?.undone
+              ? fluidSelectionForSourceOffset(projection, place.offset) ?? undefined
+              : position == null
                 ? undefined
                 : { anchor: position, head: position },
             editAck: pendingLocalEdit.current?.identity === documentId &&
@@ -871,7 +912,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           authority.current = provisional ? null : next;
           setExposed(next);
           setCompileError(null);
-          if (!keepNotice.current) setEditNotice(null);
+          if (leftUnanswered.current && !provisional && !next.again) setEditNotice(REFUSAL.stale);
+          else if (!keepNotice.current) setEditNotice(null);
+          if (!provisional) leftUnanswered.current = false;
           keepNotice.current = false;
           // A module failure is local to static islands, not a fatal
           // document error that would hide an embedded readable document.
@@ -898,7 +941,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     return () => {
       cancelled = true;
     };
-  }, [document.text, document.revision, document.format, documentId, documentPath, componentEnvironment, componentFailure, componentPending, exposed, renderingNeeded, onError, onPendingChange, rejectPendingDraft, retainedSavedBuiltinPresentation]);
+  }, [document.text, document.revision, document.format, documentId, documentPath, componentEnvironment, componentFailure, componentPending, exposed, renderingNeeded, onError, onPendingChange, rejectPendingDraft, retainedSavedBuiltinPresentation, presentationScope]);
 
   // Presentation updates do not re-evaluate MDX or replace in-progress edits.
   // Each goes to a frame as soon as it has its port, and again only when it
@@ -944,6 +987,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // port. While that render's epoch, code and components hold, the answer to
   // an edit goes as a `render-ack`, without what the frame keeps from it.
   const frameHas = useRef<{ port: MessagePort; readyTick: number; epoch: number; runtimeKey: string; components: Exposed["components"]; exposed: Exposed } | null>(null);
+  /** The code of the note that was last kept for a copy of it (`rememberCode`). */
+  const rememberedCode = useRef<string | null>(null);
   const preparationFocus = useRef<(PresentationScope & {port:MessagePort;id:number;kind:'saved' | 'module'}) | null>(null);
   const preparationFocusSequence = useRef(0);
   // The frame asked for the whole render again (`render-request`).
@@ -991,6 +1036,11 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       focus: exposed.focus,
       editAck: exposed.editAck,
     };
+    // What this tab showed in a note the person can edit comes back from a copy of it.
+    if (!readOnly && rememberedCode.current !== exposed.runtimeKey) {
+      rememberCode(ownCode, exposed);
+      rememberedCode.current = exposed.runtimeKey;
+    }
     const has = frameHas.current;
     if (
       (has?.exposed === exposed || (!exposed.reset && !exposed.nearest)) &&
@@ -1003,6 +1053,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         revision: exposed.revision,
         slots,
         readOnly: displayReadOnly || undefined,
+        preparing: preparing || undefined,
         ...(focusHandoff ? {focusHandoff} : {}),
         fluid: { epoch: exposed.epoch, operation: exposed.operation, runtimeKey: exposed.runtimeKey, islands },
         authoring,
@@ -1010,6 +1061,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       port.postMessage(ack);
       return;
     }
+    const sources = islandSources(exposed);
+    notePaths.set(session, exposed.path);
     const message: RenderMessage = {
       kind: "render",
       session,
@@ -1025,10 +1078,13 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         doc: exposed.doc.toJSON(),
         selection: exposed.selection,
         nearest: !exposed.reset && exposed.nearest ? true : undefined,
-        islands,
+        answersPaste: exposed.answersPaste,
+        again: exposed.again,
+        islands: islands.map((island) => ({ ...island, source: sources.get(island.id) })),
         writeIn: writingIn.current?.exposed === exposed ? writingIn.current.position : undefined,
       },
       readOnly: displayReadOnly || undefined,
+      preparing: preparing || undefined,
       ...(focusHandoff ? {focusHandoff} : {}),
       slots,
       authoring: {
@@ -1047,7 +1103,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         ? [{ key, width: image.width, height: image.height }] : []).slice(0, 1024);
     port.postMessage(imageSizes.length ? { ...message, imageSizes } : message);
     frameHas.current = { port, readyTick, epoch: exposed.epoch, runtimeKey: exposed.runtimeKey, components: exposed.components, exposed };
-  }, [exposed, readOnly, componentPending, componentFailure, approvedEnvironmentKey, readyTick, renderRequests, session, retainedSavedBuiltinPresentation, presentationScope, approvedPreparingPresentation, currentProjectionReady, displayReadOnly]);
+  }, [exposed, readOnly, componentPending, componentFailure, approvedEnvironmentKey, readyTick, renderRequests, session, retainedSavedBuiltinPresentation, presentationScope, approvedPreparingPresentation, currentProjectionReady, displayReadOnly, preparing]);
 
   // The paths the note may embed, once the frame has a render (it takes
   // them only after one), and again only when they change.
@@ -1057,8 +1113,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         kind: "authoring-paths",
         session,
         paths: availableResourcePaths ?? [],
+        loading: resourcePathsLoading || undefined,
       });
-  }, [availableResourcePaths, hasExposed, readyTick, session]);
+  }, [availableResourcePaths, resourcePathsLoading, hasExposed, readyTick, session]);
 
   // Resources follow the render (and every repost): the child keeps the
   // latest pixels for the current session/revision. The parent passes a
@@ -1237,6 +1294,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   }, [componentFileId, externalFrame, readyTick, session, active]);
   // The frame's answer to the place request being waited for.
   const placeAnswer = useRef<((found: FramePlace | null) => void) | null>(null);
+  const finishAnswers = useRef<Array<(closed?: boolean) => void>>([]);
   useEffect(() => {
     if (!apiRef) return;
     apiRef.current = {
@@ -1327,6 +1385,20 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           port.postMessage({ kind: "place-request", session });
         });
       },
+      finishEdits() {
+        const port = portRef.current;
+        if (!port || !authority.current) return Promise.resolve(false);
+        return new Promise((resolve) => {
+          const answer = (closed = false) => {
+            window.clearTimeout(timer);
+            finishAnswers.current = finishAnswers.current.filter((waiting) => waiting !== answer);
+            resolve(closed);
+          };
+          const timer = window.setTimeout(() => answer(), FINISH_WAIT_MS);
+          finishAnswers.current.push(answer);
+          port.postMessage({ kind: "finish-edits", session });
+        });
+      },
     };
     return () => {
       apiRef.current = null;
@@ -1354,15 +1426,53 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         onActivity, onContentHeight, onEditResource, onError, onHistory, onInsertImage, onPatch, onPendingChange,
         onPendingChangeProp, onReadImage, onShown, rejectPendingDraft, currentPresentationRevision, resources,
       } = latest.current;
-      const commitLocalEdit = (revision: number, patches: SourcePatch[], draftId?: number) => {
+      // Undo and redo step through Source's own history, not a place in the
+      // frame's document, so each one counts: also while the note the last
+      // one made is still being projected (a held Ctrl+Z asks faster than a
+      // long note projects), and while the note does not compile.
+      const stepHistory = (direction: 'undo' | 'redo', taken?: TakenText) => {
+        try {
+          if (!onHistory) throw new Error('Source history is unavailable.');
+          const known = stepped.current && stepped.current.revision > latestDocument.current.revision ? stepped.current : latestDocument.current;
+          let { revision } = known;
+          // Typed in a field and taken back there: a step already undone.
+          const patch = taken && exposed && known.text === exposed.text && known.revision === exposed.revision
+            ? takenPatch(exposed.text, exposed.format, exposed.instrumentation.leaves, exposed.slots, taken) : null;
+          if (patch && onPatch(revision, [patch]) !== false) {
+            onHistory('undo');
+            revision += 2;
+          }
+          const result = onHistory(direction);
+          setEditNotice(null);
+          const before = authority.current;
+          if (result.text !== known.text) {
+            stepped.current = { revision: revision + 1, text: result.text };
+            ++epoch.current;
+            pendingFocus.current = { revision: revision + 1, offset: result.selection.head, undone: true };
+          } else if (before && before.epoch === epoch.current && before.text === result.text) {
+            // Nothing left to undo or redo: the caret stays where it is.
+            const reset = { ...before, epoch: ++epoch.current, operation: 0, reset: true, selection: undefined };
+            authority.current = reset;
+            setExposed(reset);
+          }
+        } catch (error) {
+          onError?.(error instanceof Error ? error.message : String(error));
+          const current = authority.current;
+          if (!current) return;
+          // The frame keeps what is typed until it hears back.
+          authority.current = { ...current, epoch: ++epoch.current, operation: 0, reset: true, selection: undefined };
+          setExposed(authority.current);
+        }
+      };
+      const commitLocalEdit = (revision: number, patches: SourcePatch[], draftId?: number, options?: RenderedPatchOptions, around?: [number, number]) => {
         // Keep a rebase lease only for the exact source result of this local
         // rendered edit. External Source/Undo/Reload receives no such lease.
         const next = applySourcePatches(document, revision, patches);
         pendingLocalEdit.current = {
           identity: documentId, revision: next.revision, text: next.text,
-          ack: { fromRevision: revision, draftId, patches: patches.map(({ from, to, insert }) => ({ from, to, insertLength: insert.length })) },
+          ack: { fromRevision: revision, draftId, patches: patches.map(({ from, to, insert }) => ({ from, to, insertLength: insert.length, around })) },
         };
-        if (onPatch(revision, patches) === false) {
+        if (onPatch(revision, patches, options) === false) {
           pendingLocalEdit.current = null;
           throw new Error('Source rejected the rendered edit.');
         }
@@ -1376,7 +1486,18 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       // post. The port cannot grant authority to persist or open a document.
       if ((event.data as { kind?: unknown } | null)?.kind === 'copy-code') return;
       if ((event.data as {kind?:unknown}|null)?.kind === 'document-embed-action') return;
-      if ((event.data as {kind?:unknown;key?:unknown}|null)?.kind === 'shortcut' && (event.data as {key?:unknown}).key === 's') return;
+      if ((event.data as {kind?:unknown;key?:unknown}|null)?.kind === 'shortcut' && (event.data as {key?:unknown}).key === 's') {
+        saveKeyReached((event.data as {press?:unknown}).press);
+        return;
+      }
+      // Comment on section stays a while once the pointer leaves its heading,
+      // to be reached from the heading's far end: in the margin it is in nobody's way.
+      const leaveHeading = () => {
+        window.clearTimeout(headingHold.current.timer);
+        headingHold.current.timer = window.setTimeout(() => {
+          if (!headingHold.current.hovered) setHeadingAction(null);
+        }, HEADING_HOLD);
+      };
       // The answer to an edit that changed nothing or was refused: a draft
       // hears of it by its id, and a text that sent its edit itself (a leaf
       // or a block of the note) by the range or block the edit named, so it
@@ -1407,11 +1528,12 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         }
         const parsed = childMessageSchema.safeParse(event.data);
         const stale = checked.error.startsWith("Rejected stale frame message");
+        if (stale && parsed.success && parsed.data.session === session && comesAgain(parsed.data)) return;
         // A rejected rendered transaction resets the frame to the current document.
-        const resetFrame = () => {
+        const resetFrame = (answersPaste?: boolean) => {
           const current = authority.current;
           if (!current) return;
-          const reset = { ...current, epoch: ++epoch.current, operation: 0, reset: true };
+          const reset = { ...current, epoch: ++epoch.current, operation: 0, reset: true, answersPaste };
           authority.current = reset;
           setExposed(reset);
           onPendingChange?.(false);
@@ -1436,13 +1558,23 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           const message = parsed.data;
           // Where the person is in an older revision says nothing about this one.
           if (message.kind === "place") placeAnswer.current?.(null);
+          // But nothing selected or pointed at holds in any, and the frame says it once.
+          if (message.kind === "comment-selection" && !message.range) setSelectionAction(null);
+          if (message.kind === "comment-heading" && message.pos === null) leaveHeading();
           const outcome = staleChildMessage(message.kind);
           if (outcome === "status" && message.kind === "fluid-pending") onPendingChange?.(message.pending);
           if (outcome === "refusal" && message.kind === "edit-rejected") setEditNotice(message.message);
+          if (outcome === "history" && message.kind === "fluid-history") stepHistory(message.direction);
+          if (["fluid-transaction", "fluid-code-fence", "fluid-component"].includes(message.kind) && !authority.current &&
+            currentPresentationRevision === ("revision" in message ? message.revision : undefined)) {
+            leftUnanswered.current = true;
+            return;
+          }
           if (outcome === "lost-edit") {
             // Source invalidates authority before its replacement projection
             // arrives. That projection must not erase this rejected edit's
             // notice merely because there was no old tree left to reset.
+            if (message.kind === "fluid-paste") return resetFrame(); // It pastes again.
             if (!authority.current) keepNotice.current = true;
             setEditNotice(REFUSAL.stale);
             if (message.kind === "fluid-transaction") resetFrame();
@@ -1452,9 +1584,10 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         }
         // An edit that fails the check (such as one with more steps than a
         // message may carry) is refused in plain words, as every edit is.
-        if ((event.data as { kind?: unknown } | null)?.kind === "fluid-transaction") {
+        const refused = (event.data as { kind?: unknown } | null)?.kind;
+        if (refused === "fluid-transaction" || refused === "fluid-paste") {
           setEditNotice(notApplied(checked.error));
-          resetFrame();
+          resetFrame(refused === "fluid-paste");
           return;
         }
         onError?.(checked.error);
@@ -1512,13 +1645,17 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         return;
       }
       if (message.kind === "activity") {
-        onActivity?.();
+        onActivity?.(message.press);
         if (!externalFrame && frameRef.current && !frameRef.current.closest("[hidden], [inert]"))
           window.dispatchEvent(new CustomEvent("elaborating:document-interaction:v1", { detail: message }));
         return;
       }
       if (message.kind === "place") {
         placeAnswer.current?.(message);
+        return;
+      }
+      if (message.kind === "edits-finished") {
+        finishAnswers.current[0]?.(message.closed);
         return;
       }
       if (message.kind === "shortcut") {
@@ -1583,21 +1720,16 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         }
         if (message.kind === "comment-selection") {
           const range = current && (commenting?.canComment || commenting?.offline) && message.range ? sourceRangeForFluid(current, message.range.from, message.range.to) : null;
-          const place = range && range.from < range.to && frame && message.rect ? actionPlace(frame, message.rect, "selection") : null;
+          const place = range && range.from < range.to && frame && message.rect ? actionPlace(frame, message.rect, message.edge, "selection") : null;
           setSelectionAction(current && range && place ? { ...place, request: { kind: "text", from: range.from, to: range.to }, source: current.text } : null);
           return;
         }
         window.clearTimeout(headingHold.current.timer);
         const caret = current && (commenting?.canComment || commenting?.offline) && message.pos !== null ? sourceRangeForFluid(current, message.pos, message.pos) : null;
-        const place = caret && frame && message.rect ? actionPlace(frame, message.rect, "heading") : null;
+        const place = caret && frame && message.rect ? actionPlace(frame, message.rect, message.edge, "heading") : null;
         if (current && caret && place) {
           setHeadingAction({ ...place, request: { kind: "section", offset: caret.from }, source: current.text });
-        } else {
-          // Leave it a moment, so the pointer can reach it from the heading.
-          headingHold.current.timer = window.setTimeout(() => {
-            if (!headingHold.current.hovered) setHeadingAction(null);
-          }, 400);
-        }
+        } else leaveHeading();
         return;
       }
       if (message.kind === 'source-draft-pending') {
@@ -1647,22 +1779,6 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
               latestDocument.current.revision !== snapshot.revision
             )
               return;
-            const sourceSelection = (
-              projection: FluidProjection,
-              selection: { anchor: number; head: number },
-            ) => {
-              const anchor = fluidSourceOffsetForPosition(
-                projection,
-                selection.anchor,
-              );
-              const head = fluidSourceOffsetForPosition(
-                projection,
-                selection.head,
-              );
-              return anchor == null || head == null
-                ? undefined
-                : { anchor, head };
-            };
             const next: Exposed = {
               ...result.projection,
               identity: before.identity,
@@ -1672,23 +1788,26 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
               operation: message.operation,
               reset: false,
               nearest: result.nearest !== null,
+              // What is being typed in a table or a component at the same time keeps its place.
+              editAck: result.text === before.text ? undefined : {
+                fromRevision: before.revision,
+                patches: result.patches.map(({ from, to, insert }) => ({ from, to, insertLength: insert.length })),
+              },
             };
             // The caret after the edit, in the document the source makes.
             const place = result.nearest;
             const after = place ? { anchor: place(message.after.anchor), head: place(message.after.head) } : message.after;
-            const base = latestDocument.current;
             authority.current = next;
             if (
               onPatch(before.revision, result.patches, {
                 group: `${session}:${message.group}`,
-                before: sourceSelection(before, message.before),
-                after: sourceSelection(result.projection, after),
+                before: fluidSourceSelection(before, message.before) ?? undefined,
+                after: fluidSourceSelection(result.projection, after) ?? undefined,
               }) === false
             ) {
               authority.current = before;
               throw new Error("Source rejected the rendered transaction.");
             }
-            acceptedFrameEdit.current = latestDocument.current === base ? { base, projection: next, port } : null;
             setExposed(next);
             setEditNotice(null);
             onError?.(null);
@@ -1708,50 +1827,52 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         });
         return;
       }
-      if (message.kind === "fluid-history") {
+      if (message.kind === "fluid-paste") {
         const before = authority.current;
-        if (
-          !before ||
-          before.epoch !== message.epoch ||
-          before.epoch !== epoch.current
-        )
-          return;
-        try {
-          if (!onHistory) throw new Error("Source history is unavailable.");
-          const result = onHistory(message.direction);
-          setEditNotice(null);
-          if (result.text === before.text) {
-            const anchor =
-              fluidPositionForSourceOffset(before, result.selection.anchor) ??
-              1;
-            const head =
-              fluidPositionForSourceOffset(before, result.selection.head) ??
-              anchor;
-            const reset = {
-              ...before,
-              epoch: ++epoch.current,
-              operation: 0,
-              reset: true,
-              selection: { anchor, head },
-            };
-            authority.current = reset;
-            setExposed(reset);
-          } else {
-            ++epoch.current;
-            pendingFocus.current = {
-              revision: before.revision + 1,
-              offset: result.selection.head,
-            };
-          }
-        } catch (error) {
-          const reset = { ...before, epoch: ++epoch.current, operation: 0, reset: true };
-          authority.current = reset;
-          setExposed(reset);
-          onError?.(error instanceof Error ? error.message : String(error));
-        }
+        const snapshot = latestDocument.current;
+        // A newer note is on its way to the frame, which then pastes again.
+        if (!before || message.epoch !== before.epoch || message.epoch !== epoch.current || snapshot.text !== before.text || snapshot.revision !== before.revision) return;
+        const answer = (note: FluidProjection, revision: number, selection: Exposed["selection"]) =>
+          (authority.current = { ...note, identity: before.identity, path: before.path, revision, epoch: ++epoch.current, operation: 0, reset: true, selection, answersPaste: true });
+        const refuse = () => setExposed(answer(before, before.revision, message.before));
+        void acceptSourceTransaction({
+          snapshot,
+          epoch: before.epoch,
+          current: () => ({ snapshot: latestDocument.current, epoch: epoch.current }),
+          prepare: () => pasteClip(snapshot, before, message, message, ownCode, projectForEditor, { path: before.path, noteOf: (copied) => notePaths.get(copied) }),
+          commit: (made) => {
+            if (!made) return refuse();
+            const { patches, text, projection, selection } = made;
+            const next = answer(projection, before.revision + (text === before.text ? 0 : 1), selection);
+            // An undo step of its own, with the caret after what was pasted.
+            if (onPatch(before.revision, patches, { before: fluidSourceSelection(before, message.before) ?? undefined, after: fluidSourceSelection(projection, selection) ?? undefined }) === false) {
+              authority.current = before;
+              throw new Error("Source rejected the rendered transaction.");
+            }
+            setExposed(next);
+            setEditNotice(null);
+            onError?.(null);
+          },
+        }).then(
+          (outcome) => {
+            // A new frame has nothing to paste.
+            if (outcome === "accepted" || portRef.current === port) return;
+            if (!authority.current) keepNotice.current = true;
+            setEditNotice(REFUSAL.stalePaste);
+          },
+          (error: unknown) => {
+            if (authority.current !== before) return;
+            refuse();
+            setEditNotice(notApplied(error instanceof Error ? error.message : String(error)));
+          },
+        );
         return;
       }
-      if (message.kind === "fluid-code-fence") {
+      if (message.kind === "fluid-history") {
+        stepHistory(message.direction, message.taken);
+        return;
+      }
+      if (message.kind === "fluid-code-fence" || message.kind === "fluid-component") {
         const before = authority.current;
         const snapshot = latestDocument.current;
         if (
@@ -1762,13 +1883,22 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           snapshot.revision !== before.revision
         )
           return;
-        const made = codeFenceFromParagraph(before, message.pos);
+        let made: (NonNullable<ReturnType<typeof codeFenceFromParagraph>> & { typed?: number }) | null = null;
+        try {
+          made = message.kind === "fluid-code-fence"
+            ? codeFenceFromParagraph(before, message.pos)
+            : componentFromParagraph(before, message.pos,
+                componentMarkup(snapshot.format, message, availableResourcePaths ?? [], before.components.catalog));
+        } catch (error) {
+          setEditNotice(notApplied(error instanceof Error ? error.message : String(error)));
+        }
         if (made) {
-          // The caret goes inside the new block. The source's own caret stays
-          // after the fence, so undo brings the typed opening back with the
-          // caret after it.
+          // The caret goes inside a new code block, or on the line after a
+          // new component. The source's own caret stays after what was typed,
+          // so undo brings that back with the caret after it.
           pendingFocus.current = { revision: snapshot.revision + 1, offset: made.focus };
-          const typed = { anchor: made.patch.to, head: made.patch.to };
+          const end = made.typed ?? made.patch.to;
+          const typed = { anchor: end, head: end };
           if (onPatch(snapshot.revision, [made.patch], { before: typed }) !== false) return;
           pendingFocus.current = null;
         }
@@ -1835,15 +1965,11 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       }
       if (message.kind === "view-resource") {
         // Reading-only inspection: same sender/session checks as edits
-        // (via checkChildMessage above) plus an explicit current-revision
-        // check, the source-parsed allowlist, and the parent-owned pixels.
+        // (via checkChildMessage above) plus the allowlist parsed from the
+        // current source, and the parent-owned pixels.
         // The parent never fetches a path on a frame's word and never
         // inserts resource SVG as executable parent DOM.
         if (!viewerActive.current) return;
-        if (message.revision !== document.revision) {
-          onError?.("Rejected stale view request; source has changed.");
-          return;
-        }
         if (
           !checkViewResource(allowedResourcePaths ?? [], resources, message.path)
         ) {
@@ -1864,6 +1990,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       }
       // An edit refused here says why in plain words, as every refusal does.
       const refuse = (reason: string) => {
+        if (reason.startsWith("Rejected stale rendered edit") && comesAgain(message)) return;
         const notice = notApplied(reason);
         setEditNotice(notice);
         settle(message, "rejected", notice);
@@ -2080,19 +2207,40 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           ? encodeInlineInput(message.value, document.format)
           : encodeTextLeaf(leaf, message.value, document.format);
         if (insert === leaf.expected) { settle(message, 'noop'); return; }
-        if (message.shortcut)
-          pendingFocus.current = {
-            revision: document.revision + 1,
-            offset: message.from + insert.length,
+        const { from, to, expected } = message;
+        // The lines a component's first text takes are the note's, not the text's.
+        const around: [number, number] | undefined = leaf.around && message.value ? [leaf.around[0].length, leaf.around[1].length] : undefined;
+        if (leaf.literal && /[\r\n]/.test(insert)) {
+          // A component's text on several lines: only as the note still reads.
+          // With an empty line in it, the component's tags need their own lines.
+          const own = around?.some(Boolean) ? null : onOwnLines(document.text, exposed.slots, message, insert);
+          const commitLines = async () => {
+            let failure: unknown;
+            for (const lines of [{ text: insert, around }, ...(own && own.text !== insert ? [own] : [])]) {
+              const patch = { from, to, insert: lines.text, expected };
+              try {
+                await projectForEditor(applySourcePatches(document, message.revision, [patch]).text, document.format, exposed.components);
+              } catch (error) {
+                failure = error;
+                continue;
+              }
+              if (portRef.current !== port || authority.current !== exposed || latestDocument.current.text !== document.text || latestDocument.current.revision !== document.revision)
+                throw new Error('Rejected stale rendered edit; source has changed.');
+              commitLocalEdit(message.revision, [patch], message.draftId, undefined, lines.around);
+              setEditNotice(null);
+              return;
+            }
+            throw failure;
           };
-        commitLocalEdit(message.revision, [
-          {
-            from: message.from,
-            to: message.to,
-            insert,
-            expected: message.expected,
-          },
-        ], message.draftId);
+          void commitLines().catch((error: unknown) => {
+            if (portRef.current === port) refuse(error instanceof Error ? error.message : String(error));
+          });
+          return;
+        }
+        // The caret stays in the text (sourceDrafts.ts). Code typed in one
+        // stay in its block is one step to undo.
+        commitLocalEdit(message.revision, [{ from, to, insert, expected }], message.draftId,
+          message.stay === undefined ? undefined : { group: `code:${message.stay}`, unshown: true }, around);
         setEditNotice(null);
         } catch (error) {
           const notice = notApplied(error instanceof Error ? error.message : String(error));
@@ -2234,18 +2382,23 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       {active && offlineAction && (
         <CommentActionButton
           disabled
-          className="absolute z-10 pointer-coarse:h-10 pointer-coarse:px-3.5 disabled:text-dim disabled:opacity-100"
-          style={{ top: offlineAction.top, left: offlineAction.left }}
+          // It says why there is no button: clicks go through it to the note, and its end stays in view.
+          className="pointer-events-none absolute z-10 -translate-y-1/2 pointer-coarse:h-10 pointer-coarse:px-3.5 disabled:text-dim disabled:opacity-100"
+          style={{ top: offlineAction.top, left: `min(${offlineAction.left}px, 100% - 230px)` }}
         >
           Comments need a connection
         </CommentActionButton>
       )}
       {active && comments?.canComment && selectionAction && (
         <CommentActionButton
-          shortcut={comments.shortcut}
           attach={comments.attaching}
-          className="absolute z-10 pointer-coarse:h-10 pointer-coarse:px-3.5"
-          style={{ top: selectionAction.top, left: selectionAction.left }}
+          compact={selectionAction.compact}
+          // Beside the word there is no room for the key: the tooltip has it.
+          {...(selectionAction.compact
+            ? { shortcut: comments.shortcut }
+            : { title: comments.shortcut?.label, "aria-keyshortcuts": comments.shortcut?.aria })}
+          className="absolute z-10 -translate-y-1/2 pointer-coarse:h-10 pointer-coarse:px-3.5"
+          style={{ top: selectionAction.top, left: selectionAction.left, width: selectionAction.width }}
           onMouseDown={event => event.preventDefault()}
           onClick={() => {
             setSelectionAction(null);
@@ -2257,23 +2410,23 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       {active && comments?.canComment && headingAction && (
         <CommentActionButton
           attach={comments.attaching}
-          className="absolute z-10 pointer-coarse:h-10 pointer-coarse:px-3.5"
-          style={{ top: headingAction.top, left: headingAction.left }}
+          compact={headingAction.compact}
+          label="Comment on section"
+          className="absolute z-10 -translate-y-1/2 pointer-coarse:h-10 pointer-coarse:px-3.5"
+          style={{ top: headingAction.top, left: headingAction.left, width: headingAction.width }}
           onPointerEnter={() => {
             headingHold.current.hovered = true;
           }}
           onPointerLeave={() => {
             headingHold.current.hovered = false;
             window.clearTimeout(headingHold.current.timer);
-            headingHold.current.timer = window.setTimeout(() => setHeadingAction(null), 400);
+            headingHold.current.timer = window.setTimeout(() => setHeadingAction(null), HEADING_HOLD);
           }}
           onClick={() => {
             setHeadingAction(null);
             comments.onComment(headingAction.request, headingAction.source);
           }}
-        >
-          Comment on section
-        </CommentActionButton>
+        />
       )}
       <Dialog
         open={(active || diagramPending) && viewer !== null}
@@ -2295,30 +2448,32 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   );
 }
 
+/** How long Comment on section stays once the pointer leaves its heading. */
+const HEADING_HOLD = 1000;
+/** The room Comment's words need beside the text: with less, its icon alone. */
+const ACTION_ROOM = 124;
+
 /**
- * Where a comment action goes in the editor's box, beside something in the
- * frame at `rect` (frame pixels): under the end of a selection, or after a
- * heading's words. Null when that is out of the frame's view.
+ * Where a comment action goes in the editor's box: in the margin at the right
+ * of the note's text, which ends at `edge` (frame pixels), level with the
+ * selection's last line or the heading's first. There it covers no words, and
+ * a pointer on its way to a line of text never meets it: in a margin narrower
+ * than the icon's button, the button is as narrow as that. `top` is its middle.
+ * Null when the line is out of the frame's view.
  */
-function actionPlace(frame: HTMLIFrameElement, rect: FrameRect, by: "selection" | "heading"): { top: number; left: number } | null {
+function actionPlace(frame: HTMLIFrameElement, rect: FrameRect, edge: number | null, by: "selection" | "heading"): { top: number; left: number; width?: number; compact: boolean } | null {
   const width = frame.clientWidth;
   const height = frame.clientHeight;
   if (rect.bottom < 0 || rect.top > height) return null;
-  const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, Math.max(low, high)));
-  if (by === "selection") {
-    // Beside the selection (the box around its lines), on its last line,
-    // where that covers no words; else over it, so the lines after it stay
-    // in view; else under it, when it starts at the top of the note.
-    if (rect.right + 12 + 180 <= width) {
-      return { top: frame.offsetTop + clamp(rect.bottom - 12 - 16, 0, height - 40), left: frame.offsetLeft + rect.right + 12 };
-    }
-    const above = rect.top - 46;
-    return above >= 0
-      ? { top: frame.offsetTop + above, left: frame.offsetLeft + clamp(rect.left, 8, width - 200) }
-      : { top: frame.offsetTop + clamp(rect.bottom + 6, 0, height - 40), left: frame.offsetLeft + clamp(rect.right - 48, 8, width - 200) };
-  }
+  const right = edge ?? rect.right;
+  const middle = by === "selection" ? rect.bottom - 12 : (rect.top + rect.bottom) / 2;
+  const compact = width - right < ACTION_ROOM;
+  const icon = window.matchMedia("(pointer: coarse)").matches ? 40 : 32;
+  const fitted = Math.max(16, Math.min(icon, width - right - 2));
   return {
-    top: frame.offsetTop + clamp((rect.top + rect.bottom) / 2 - 16, 0, height - 40),
-    left: frame.offsetLeft + clamp(rect.right + 12, 8, width - 200),
+    top: frame.offsetTop + Math.max(icon / 2 + 2, Math.min(middle, height - icon / 2 - 8)),
+    left: frame.offsetLeft + (compact ? Math.min(right + 8, width - fitted - (fitted < icon ? 1 : 4)) : right + 8),
+    ...(compact ? { width: fitted } : {}),
+    compact,
   };
 }

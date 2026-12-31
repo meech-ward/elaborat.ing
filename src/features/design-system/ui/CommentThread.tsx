@@ -398,6 +398,7 @@ export type CommentThreadProps = Omit<ComponentProps<"article">, "children"> & {
   onReply?: (body: string) => void | Promise<unknown>
   /** The person explicitly discarded their reply, including any unconfirmed submission. */
   onCancelReply?: () => void
+  /** A reply begun earlier: its field opens with it, without taking the keyboard. */
   initialReply?: string
   onReplyChange?: (text: string) => void
   onEdit?: (commentId: string, body: string) => void | Promise<unknown>
@@ -660,7 +661,7 @@ export function CommentThread({
               closeReply()
             }}
             onCancel={() => { onCancelReply?.(); closeReply() }}
-            autoFocus={!defaultReplying}
+            autoFocus={!defaultReplying && !initialReply}
             start={askSwitch}
             size={size}
           />

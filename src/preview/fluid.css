@@ -17,13 +17,25 @@
   min-height: 5em;
   outline: none;
 }
-.ProseMirror p:empty::before {
+/* A note with nothing in it. No height of its own: the caret keeps the line's. */
+.ProseMirror[aria-placeholder] > p:first-child::before {
   content: "Write something…";
+  float: left;
+  height: 0;
   color: var(--muted);
   pointer-events: none;
 }
 .ProseMirror [data-fluid-object] {
   white-space: normal;
+}
+/* Where what is being dragged goes when it is dropped. */
+.document-drop-cursor {
+  background: var(--accent);
+}
+/* While the keyboard is in a block's own text or code, the block selected
+   before that no longer looks selected: Delete is for the text. */
+.ProseMirror:has([data-fluid-object] :focus) .ProseMirror-selectednode {
+  outline: none;
 }
 .ProseMirror > [data-fluid-object] > figure[data-resource] {
   margin-inline: 0;
@@ -75,7 +87,10 @@
 }
 :root[data-wide-tables="true"]
   .reading-document
-  > [data-fluid-object]:has(> .reading-table) {
+  > [data-fluid-object]:has(> .reading-table),
+:root[data-wide-code="true"]
+  .reading-document
+  > [data-fluid-object]:has(> .document-code) {
   grid-column: 1 / -1;
 }
 /* Source-backed custom component controls use semantic inputs inside the sandbox. */
@@ -94,11 +109,3 @@
 }
 .custom-component-controls input[type=checkbox] { width: 20px; height: 20px; }
 .custom-component-controls legend { font-size: .85em; color: var(--muted); }
-
-.document-link-actions { position: fixed; z-index: 120; display: flex; flex-wrap: wrap; max-width: calc(100vw - 16px); background: var(--panel); border: 1px solid var(--panel-border); border-radius: 12px; box-shadow: 0 3px 16px #0002; }
-.document-link-actions button, .document-link-editor button { min-height: 48px; padding: 8px 12px; background: transparent; color: inherit; border: 0; cursor: pointer; }
-/* A system tap highlight outlives the dismissed panel in a native Back swipe. */
-.document-link-actions button { -webkit-tap-highlight-color: transparent; border-radius: 10px; }
-.document-link-actions button:active { background: color-mix(in oklab, currentColor 12%, transparent); }
-.document-link-editor { color: var(--text); background: var(--panel); border: 1px solid var(--panel-border); border-radius: 16px; padding: 20px; max-width: min(440px, calc(100vw - 32px)); }
-.document-link-editor input { display: block; width: 100%; min-height: 48px; font: inherit; color: inherit; background: transparent; margin-top: 8px; }

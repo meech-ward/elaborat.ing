@@ -121,6 +121,8 @@ const MD_INLINE_ESCAPES = new Set(['\\', '`', '*', '_', '[', ']', '!', '<', '|',
 // and a line-leading ">" is neutralised by the BLOCK_MARKER pass below;
 // escaping it in both passes would produce a double backslash.
 const MDX_EXTRA_ESCAPES = new Set(['{', '}']);
+// Of these, what Markdown reads as itself in most places.
+const MOSTLY_PLAIN = new Set(['*', '_', '[', ']', '!', '|', '~']);
 
 // A line consisting only of hyphens (---) is a thematic break or setext
 // underline; all-equals (===) is a setext underline. Escape the first char.
@@ -128,7 +130,73 @@ const BREAK_RUN = /^(\s{0,3})([-=])[-=\s]*$/;
 // Block starters that survive inline escaping: quote, heading, bullet, ordered list.
 const BLOCK_MARKER = /^(\s{0,3})(>|#{1,6}|[-+]|\d{1,9}[.)])/;
 
-export function encodeProseText(value: string, format: DocumentFormat): string {
+/** Where `line` needs a backslash so that it starts no list, quote, heading or break, or null. */
+export function blockMarkerIn(line: string): number | null {
+  const marked = BREAK_RUN.exec(line) ?? BLOCK_MARKER.exec(line);
+  // Digits are not Markdown-escapable. Escape the list delimiter itself.
+  return marked && marked[1].length + (/^\d/.test(marked[2]) ? marked[2].length - 1 : 0);
+}
+
+/** Where the parser starts a web address, up to the next space. */
+const ADDRESS = /(?<![a-z])https?:\/\/\S*|(?<![^\s(*_[\]~])www\.\S*/giu;
+/** Punctuation the parser leaves out of the address it follows. */
+const ADDRESS_TAIL = /[!"'*),.:;>?\]_~]*$/;
+
+/**
+ * What stands around the text in the source as Markdown's own: the brackets of
+ * a link or an image, or the marks of bold, italic or struck text. `'tight'`:
+ * marks or brackets right against an address, which would run on into them.
+ */
+export type ProseWithin = 'brackets' | 'marks' | 'tight';
+
+/** What stands around the text inside `node`, a node of the Markdown parser's, given what stands around the node. */
+export function proseWithin(
+  node: { type?: string; position?: { start: { offset?: number } } },
+  source: string,
+  around?: ProseWithin,
+): ProseWithin | undefined {
+  // A link Markdown makes of an address by itself has no brackets.
+  if (node.type === 'link' || node.type === 'linkReference')
+    return source[node.position?.start.offset ?? -1] === '[' ? 'brackets' : around;
+  return around ?? (node.type === 'strong' || node.type === 'emphasis' || node.type === 'delete' ? 'marks' : undefined);
+}
+
+/**
+ * A web address, and what is written against it. Markdown makes a link of an
+ * address by itself and reads no escapes in it: a backslash there would become
+ * part of the address, so its characters are written as they are. The rules
+ * are the parser's (micromark-extension-gfm-autolink-literal). Gives the
+ * source, and how much of `value` it is of: another address can start in the rest.
+ */
+function encodeAddress(value: string, format: DocumentFormat, escape: (text: string) => string, within?: ProseWithin): [source: string, length: number] {
+  const start = /^https?:\/\//i.exec(value)?.[0] ?? '';
+  // Some characters mean something else first, even in an address, and some
+  // are read as its own that are not. With its mark escaped, all of it is
+  // plain text with escapes, which Markdown still makes a link of.
+  if (within === 'tight' || (within === 'marks' && /[*_~]/.test(ADDRESS_TAIL.exec(value)![0]))
+    || (format === 'mdx' ? /[<|{}]/ : /[<|]/).test(value) || /&[a-z]+;[^\p{L}\p{N}]*$/iu.test(value)) {
+    const mark = start ? start.length - 1 : 3;
+    return [`${value.slice(0, mark)}\\${value[mark]}`, mark + 1];
+  }
+  // The parser reads half characters, so an emoji is no symbol to it.
+  const domain = /^(?:[^\p{P}\p{S}]|[-._\u{10000}-\u{10ffff}])*/u.exec(value.slice(start.length).replace(ADDRESS_TAIL, ''))![0];
+  // Not an address after all, as long as its domain has no escapes either.
+  if (!/^[^-._]/.test(domain) || domain.split('.').slice(-2).some((part) => part.includes('_'))) {
+    const next = value.slice(1).search(/(?<![a-z])https?:\/\//i) + 1, length = start.length + domain.length;
+    const end = next && next < length ? next : length;
+    return [value.slice(0, end), end];
+  }
+  // Only as a character reference does ">" end one.
+  return [value.replace(ADDRESS_TAIL, (tail) => tail.replaceAll('>', '&gt;')), value.length];
+}
+
+/**
+ * `value` as Markdown source that reads back as exactly that text. With
+ * `plain`, punctuation that is only sometimes Markdown's stays as it is, as in
+ * "well-known", "R&D" and "snake_case!": for a caller that reads the result
+ * back, and writes it without `plain` where it reads as something else.
+ */
+export function encodeProseText(value: string, format: DocumentFormat, within?: ProseWithin, plain = false): string {
   if (typeof value !== 'string') {
     throw new Error(`invalid prose value: expected a string, got ${typeof value}`);
   }
@@ -137,27 +205,31 @@ export function encodeProseText(value: string, format: DocumentFormat): string {
   }
 
   const escapes = format === 'mdx' ? new Set([...MD_INLINE_ESCAPES, ...MDX_EXTRA_ESCAPES]) : MD_INLINE_ESCAPES;
+  const escape = (text: string) => [...text].map((ch) =>
+    plain && (ch === '&' || MOSTLY_PLAIN.has(ch)) ? ch : ch === '&' ? '&amp;' : escapes.has(ch) ? `\\${ch}` : ch).join('');
   return value
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n')
     .split('\n')
     .map((line) => {
-      const run = BREAK_RUN.exec(line);
-      const marked = run ?? BLOCK_MARKER.exec(line);
-      const escaped = [...line].map((ch) => ch === '&' ? '&amp;' : (escapes.has(ch) ? `\\${ch}` : ch)).join('');
+      const marker = plain ? null : blockMarkerIn(line);
+      let escaped = '', at = 0;
+      // Between brackets Markdown makes no address a link, and reads escapes.
+      const addresses = new RegExp(ADDRESS);
+      for (let found; within !== 'brackets' && (found = addresses.exec(line)); addresses.lastIndex = at) {
+        const [address, length] = encodeAddress(found[0], format, escape, within);
+        escaped += escape(line.slice(at, found.index)) + address;
+        at = found.index + length;
+      }
+      escaped += escape(line.slice(at));
       // A character reference keeps the visible whitespace without creating
       // an indented code block when this text leaf starts a paragraph.
       if (/^( {4}|\t)/.test(line)) {
         return (line[0] === '\t' ? '&#9;' : '&#32;') + escaped.slice(1);
       }
-      if (!marked) {
-        return escaped;
-      }
-      // The marker's leading whitespace is unaffected by escaping, so the
-      // insertion index survives verbatim.
-      // Digits are not Markdown-escapable. Escape the list delimiter itself.
-      const insertAt = marked[1].length + (/^\d/.test(marked[2]) ? marked[2].length - 1 : 0);
-      return `${escaped.slice(0, insertAt)}\\${escaped.slice(insertAt)}`;
+      // What comes before the marker is unaffected by escaping, so its place
+      // survives verbatim.
+      return marker === null ? escaped : `${escaped.slice(0, marker)}\\${escaped.slice(marker)}`;
     })
     .join('\n');
 }

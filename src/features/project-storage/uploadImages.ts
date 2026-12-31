@@ -12,6 +12,8 @@ export class ImageUploads {
       const change = pending.changes[index]
       if (change.op !== "asset" && !(change.op === "move" && change.asset_id)) continue
       const stored = await this.db.transaction(this.partition, "readonly", (tx) => tx.getAsset(projectId, change.asset_id!))
+      // A picture that never finished downloading here needs no upload: the server has it, and the next pull brings it.
+      if (!stored && (await this.remote.imageUploadStatus(projectId, change.asset_id!)).status === "available") continue
       if (!stored) throw new RemoteError("invalid", "The image bytes are missing from this device. Your note has not been saved to the server.")
       let local: LocalImageAsset = {
         ...stored,

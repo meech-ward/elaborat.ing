@@ -80,6 +80,7 @@ function YourName({ user, onDeleted }: { user: User; onDeleted: () => void }) {
       </form>
       {notice ? <Banner tone={notice.tone}>{notice.text}</Banner> : null}
       {user.email ? <PasswordForm email={user.email} /> : null}
+      <OtherDevices />
       {user.email ? (
         <div className="grid gap-2 border-t border-border pt-3">
           <h4 className="text-[13px] font-medium">Delete account</h4>
@@ -102,5 +103,30 @@ function YourName({ user, onDeleted }: { user: User; onDeleted: () => void }) {
         </div>
       ) : null}
     </section>
+  )
+}
+
+/** Signs the person out everywhere else, as for a lost phone or a shared computer. This device stays signed in. */
+function OtherDevices() {
+  const [signingOut, setSigningOut] = useState(false)
+  const [notice, setNotice] = useState<{ tone: "info" | "danger"; text: string } | null>(null)
+  const signOutOthers = async () => {
+    setSigningOut(true)
+    setNotice(null)
+    const { error } = await loadedClient().auth.signOut({ scope: "others" })
+    setSigningOut(false)
+    setNotice(error ? { tone: "danger", text: `Your other devices are still signed in: ${error.message}` } : { tone: "info", text: "Signed out on your other devices." })
+  }
+  return (
+    <div className="grid gap-2 border-t border-border pt-3">
+      <h4 className="text-[13px] font-medium">Other devices</h4>
+      <p className="text-xs text-muted-foreground">Signs you out everywhere except on this device. A page already open on another one can keep working for up to an hour.</p>
+      <div>
+        <Button variant="outline" size="sm" disabled={signingOut} onClick={() => void signOutOthers()}>
+          {signingOut ? "Signing out..." : "Sign out other devices"}
+        </Button>
+      </div>
+      {notice ? <Banner tone={notice.tone}>{notice.text}</Banner> : null}
+    </div>
   )
 }

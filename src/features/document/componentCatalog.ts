@@ -202,8 +202,9 @@ export const COMPONENT_CATALOG: readonly ComponentDefinition[] = [
       { name: 'title', type: 'string', defaultValue: 'Details', description: 'Optional heading for the embedded document' },
       { name: 'defaultCollapsed', type: 'boolean', defaultValue: false, description: 'Start with the document collapsed' },
     ],
-    snippet: '<Document src="${1:notes/details.mdx}" title="${2:Details}" defaultCollapsed />$0',
-    template: '<Document src="notes/details.mdx" title="Details" defaultCollapsed />',
+    // Without a title its header names the file, which a made-up one would not.
+    snippet: '<Document src="${1:notes/details.mdx}" defaultCollapsed />$0',
+    template: '<Document src="notes/details.mdx" defaultCollapsed />',
     editableProps: false,
   },
   {

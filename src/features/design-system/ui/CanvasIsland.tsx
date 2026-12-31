@@ -193,12 +193,15 @@ export function toolEntries(tools: readonly CanvasTool[], choose: (tool: string)
  * The zoom island: − and + as tool buttons around the zoom as a percentage
  * (52 wide, 13px mono). With `onReset`, the percentage is a button that sets
  * 100%. A missing onZoomOut or onZoomIn disables that button (at the limit).
+ * With `onFit`, a Fit button after them shows the whole drawing; Shift+1 is
+ * its key on the canvas.
  */
 export function ZoomControl({
   zoom,
   onZoomOut,
   onZoomIn,
   onReset,
+  onFit,
   size = "default",
   className,
 }: {
@@ -207,6 +210,7 @@ export function ZoomControl({
   onZoomOut?: () => void
   onZoomIn?: () => void
   onReset?: () => void
+  onFit?: () => void
   size?: IslandSize
   className?: string
 }) {
@@ -214,7 +218,13 @@ export function ZoomControl({
   const tool = toolButtonVariants({ size })
   // − and + are text, as C5 draws them; 16px gives the drawn glyphs' width.
   const glyph = "text-base"
-  const value = cn("w-[52px] text-center font-mono text-[13px] text-tool-ink", size === "touch" ? "h-10" : "h-[34px]")
+  const height = size === "touch" ? "h-10" : "h-[34px]"
+  const value = cn("w-[52px] text-center font-mono text-[13px] text-tool-ink", height)
+  const fit = onFit && (
+    <Button variant="ghost" aria-label="Fit drawing" aria-keyshortcuts="Shift+1" onClick={onFit} className={cn(tool, height, "w-auto px-2 text-[13px]")}>
+      Fit
+    </Button>
+  )
   return (
     <CanvasIsland size={size} role="group" aria-label="Zoom" className={className}>
       <Button variant="ghost" aria-label="Zoom out" disabled={!onZoomOut} onClick={onZoomOut} className={cn(tool, glyph)}>
@@ -237,6 +247,7 @@ export function ZoomControl({
       <Button variant="ghost" aria-label="Zoom in" disabled={!onZoomIn} onClick={onZoomIn} className={cn(tool, glyph)}>
         +
       </Button>
+      {fit && (size === "touch" ? fit : <Hint label="Fit drawing" shortcut="Shift+1" side="top">{fit}</Hint>)}
     </CanvasIsland>
   )
 }

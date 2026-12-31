@@ -4,6 +4,7 @@ import AxeBuilder from "./axe.ts"
 import { expect, test, type Page } from "./fixtures.ts"
 import { palettes } from "../../src/features/appearance/palettes.ts"
 import { fakeSupabase, person, signedIn, type FakeSupabase } from "./fake-supabase.ts"
+import { holdStorage } from "./held-storage.ts"
 import { APP_URL } from "./urls.ts"
 
 // Drawings in a project: the canvas opens without rewriting the file, edits
@@ -87,6 +88,29 @@ test("a drawing opens on the canvas without being rewritten, and a shape drawn o
   await expect(page.getByRole("tab", { name: "art/sketch.excalidraw, unsaved changes" })).toHaveCount(0)
   await expect.poll(() => elements(fake.server.content(id, "art/sketch.excalidraw")).length).toBe(2)
   expect(JSON.parse(fake.server.content(id, "art/sketch.excalidraw")!).elements[0]).toMatchObject({ id: "box-1", x: 0, y: 0, width: 160 })
+})
+
+test("Save on the canvas saves to the project, and offers no file of its own", async ({ page }) => {
+  // The drawing library has a Save too: a file dialog where the browser has one, otherwise a download.
+  const offered: string[] = []
+  page.on("download", (download) => offered.push(download.suggestedFilename()))
+  await page.exposeFunction("offer", (what: string) => { offered.push(what) })
+  await page.addInitScript(() => {
+    if (!("showSaveFilePicker" in window)) return
+    Object.assign(window, {
+      showSaveFilePicker: () => {
+        void (window as unknown as { offer: (what: string) => void }).offer("a file dialog")
+        return Promise.reject(new DOMException("Closed.", "AbortError"))
+      },
+    })
+  })
+  const { fake, id } = await openProject(page, { "sketch.excalidraw": SCENE }, "sketch.excalidraw")
+  await drawRectangle(page)
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect(status(page)).toContainText("Saved sketch.excalidraw.")
+  await expect.poll(() => elements(fake.server.content(id, "sketch.excalidraw")).length).toBe(2)
+  await page.waitForTimeout(500)
+  expect(offered).toEqual([])
 })
 
 test("unsaved canvas edits survive a reload and are not sent to the server", async ({ page }) => {
@@ -554,4 +578,19 @@ test.describe("on a phone", () => {
     expect(island.y + island.height).toBeGreaterThan(844 - 90)
     expect(Math.abs(island.x + island.width / 2 - 195)).toBeLessThan(40)
   })
+})
+
+test("Save pressed again while the first save is being stored saves what was drawn meanwhile", async ({ page }) => {
+  const { fake, id } = await openProject(page, { "sketch.excalidraw": SCENE }, "sketch.excalidraw")
+  await expect(canvas(page)).toBeVisible()
+  await drawRectangle(page)
+  const release = await holdStorage(page)
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect(status(page)).toContainText("Saving…")
+  await drawRectangle(page)
+  await expect(status(page)).toContainText("3 elements")
+  await page.keyboard.press("ControlOrMeta+s")
+  await release()
+  await expect(status(page)).not.toContainText("Unsaved changes")
+  await expect.poll(() => elements(fake.server.content(id, "sketch.excalidraw"))).toHaveLength(3)
 })

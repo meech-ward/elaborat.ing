@@ -5,7 +5,7 @@ const DOT = 22;
 
 /**
  * On a desktop, a drawing or diagram on its canvas fills the window behind
- * the panels (workbench.css, "Full-bleed canvases"). The stage paints the
+ * the panels (canvasOverrides.css, "Full-bleed canvases"). The stage paints the
  * dotted background, moves the dots with the scene, and tells Excalidraw's
  * own controls where the canvas area is: from the side panels' right edge to
  * the comments panel's left edge (or the window's). In Split the source

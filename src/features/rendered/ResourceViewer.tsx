@@ -15,12 +15,12 @@ import { DialogClose, DialogDescription, DialogTitle } from "@/components/ui/dia
 import { Button } from "@/components/ui/button";
 import { Pencil, Check, Maximize, Maximize2, Minimize2, MoreHorizontal, Minus, Plus, MoveHorizontal, X } from "lucide-react";
 import {
-  fitView,
   fitWidthView,
   stepViewScale,
   scaleViewAt,
+  viewFor,
   MAX_VIEW_SCALE,
-  type ResourceView,
+  type ViewChoice,
 } from "./resourceViewer.ts";
 import "./resourceViewer.css";
 
@@ -28,6 +28,12 @@ const DiagramSource = lazy(() => import("../source/DiagramSource"))
 
 function kindForPath(path: string): "Drawing" | "Diagram" {
   return path.endsWith(".d2") ? "Diagram" : "Drawing";
+}
+
+/** The middle of the picture's place, in the window: what its pan and zoom are measured from. */
+function pictureCentre(viewport: HTMLElement, image: HTMLElement) {
+  const box = viewport.getBoundingClientRect();
+  return { x: box.x + image.offsetLeft + image.offsetWidth / 2, y: box.y + image.offsetTop + image.offsetHeight / 2 };
 }
 
 export type DiagramEdit = { text: string; finish(content: string): Promise<string> }
@@ -82,13 +88,12 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
   useEffect(() => {
     window.dispatchEvent(new CustomEvent("elaborating:canvas-overlay:v1", { detail: { open: true, focused: focus } }));
   }, [focus]);
-  const [manualView, setManualView] = useState<ResourceView | null>(null);
+  const [choice, setChoice] = useState<ViewChoice>("fit");
   const [size, setSize] = useState({ width: 0, height: 0, aspect: 1 });
   const widthView = fitWidthView(size.width, size.height, size.aspect);
   // Bound zoom relative to reading width, not a tiny whole-drawing fit.
   const maximumScale = widthView.scale * MAX_VIEW_SCALE;
-  const opening = document.documentElement.dataset.nativeCanvas === "1" ? fitView() : widthView
-  const view = manualView ?? opening;
+  const view = viewFor(choice, widthView);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
@@ -98,9 +103,10 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
     const viewport = viewportRef.current;
     const image = imageRef.current;
     if (!viewport || !image) return;
+    // Its place in the viewport, whatever it is panned and zoomed to.
     const measure = () => setSize({
-      width: Math.max(0, viewport.clientWidth - 32),
-      height: Math.max(0, viewport.clientHeight - 32),
+      width: image.offsetWidth,
+      height: image.offsetHeight,
       aspect: image.naturalWidth / image.naturalHeight || 1,
     });
     const observer = new ResizeObserver(measure);
@@ -131,21 +137,22 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
 
   useEffect(() => {
     const viewport = viewportRef.current;
-    if (!viewport) return;
+    const image = imageRef.current;
+    if (!viewport || !image) return;
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       const deltaUnit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
       if (!event.ctrlKey && !event.metaKey) {
-        setManualView((current) => {
-          const base = current ?? opening;
+        setChoice((current) => {
+          const base = viewFor(current, widthView);
           return { ...base, x: base.x - event.deltaX * deltaUnit, y: base.y - event.deltaY * deltaUnit };
         });
         return;
       }
-      const box = viewport.getBoundingClientRect();
-      const anchor = { x: event.clientX - box.x - box.width / 2, y: event.clientY - box.y - box.height / 2 };
-      setManualView((current) => {
-        const base = current ?? opening;
+      const centre = pictureCentre(viewport, image);
+      const anchor = { x: event.clientX - centre.x, y: event.clientY - centre.y };
+      setChoice((current) => {
+        const base = viewFor(current, widthView);
         return scaleViewAt(base, base.scale * Math.exp(-event.deltaY * deltaUnit * 0.01), anchor, anchor, maximumScale);
       });
     };
@@ -153,17 +160,17 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
     // canvas panning and modifier-wheel zoom, not document scrolling/zoom.
     viewport.addEventListener("wheel", onWheel, { passive: false });
     return () => viewport.removeEventListener("wheel", onWheel);
-  }, [opening, maximumScale]);
+  }, [widthView, maximumScale]);
 
   const zoom = (direction: "in" | "out") =>
-    setManualView((current) => {
-      const base = current ?? opening;
+    setChoice((current) => {
+      const base = viewFor(current, widthView);
       return scaleViewAt(base, stepViewScale(base.scale, direction, maximumScale), { x: 0, y: 0 }, { x: 0, y: 0 }, maximumScale);
     });
   const fit = () => {
     pinch.current = null;
     pointers.current.clear();
-    setManualView(fitView());
+    setChoice("fit");
   };
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -192,13 +199,13 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       const before = pinch.current;
       pinch.current = { distance, ...mid };
-      if (before && before.distance > 0 && distance > 0) {
-        const box = event.currentTarget.getBoundingClientRect();
-        const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
-        const from = { x: before.x - cx, y: before.y - cy };
-        const to = { x: mid.x - cx, y: mid.y - cy };
-        setManualView((current) => {
-          const base = current ?? opening;
+      const image = imageRef.current;
+      if (image && before && before.distance > 0 && distance > 0) {
+        const centre = pictureCentre(event.currentTarget, image);
+        const from = { x: before.x - centre.x, y: before.y - centre.y };
+        const to = { x: mid.x - centre.x, y: mid.y - centre.y };
+        setChoice((current) => {
+          const base = viewFor(current, widthView);
           return scaleViewAt(base, base.scale * (distance / before.distance), from, to, maximumScale);
         });
       }
@@ -206,8 +213,8 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
     }
     pinch.current = null;
     // Single-pointer drag pans the zoomed image.
-    setManualView((current) => {
-      const base = current ?? opening;
+    setChoice((current) => {
+      const base = viewFor(current, widthView);
       return { ...base, x: base.x + next.x - prev.x, y: base.y + next.y - prev.y };
     });
   };
@@ -224,9 +231,9 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
     if (key === '+' || key === '=') zoom('in');
     else if (key === '-') zoom('out');
     else if (key === '0' || key === 'f') fit();
-    else if (key === 'w') setManualView(widthView);
-    else setManualView(current => {
-      const base = current ?? opening;
+    else if (key === 'w') setChoice("width");
+    else setChoice(current => {
+      const base = viewFor(current, widthView);
       return { ...base, x: base.x + (key === 'ArrowLeft' ? 80 : key === 'ArrowRight' ? -80 : 0), y: base.y + (key === 'ArrowUp' ? 80 : key === 'ArrowDown' ? -80 : 0) };
     });
   };
@@ -262,7 +269,7 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
       </DialogDescription>
       <ActionMenu open={menuOpen} onOpenChange={setMenuOpen}
         heading={<div>{path}<div className="font-normal">{editDiagram ? preview ? "Local draft" : "Diagram" : "Read only"}</div></div>}
-        entries={[{ label: "Fit entire drawing", onSelect: fit }, { label: "Fit width", onSelect: () => setManualView(widthView) }]}
+        entries={[{ label: "Fit entire drawing", onSelect: fit }, { label: "Fit width", onSelect: () => setChoice("width") }]}
         trigger={<RoundIconButton label="Viewer actions"><MoreHorizontal /></RoundIconButton>} />
       <DialogClose render={<Button variant="ghost" className="rv-control" size="icon" aria-label="Close" title="Close (Esc)" />}><X /></DialogClose>
       </header>
@@ -298,7 +305,7 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
           <Button variant="ghost" size="icon" className="rv-control" onClick={() => zoom('in')} aria-label="Zoom in" title="Zoom in (+)"><Plus /></Button>
           <span className="rv-divider" aria-hidden="true" />
           <Button variant="ghost" size="icon" className="rv-control" onClick={fit} aria-label="Fit" title="Fit entire drawing (0)"><Maximize /></Button>
-          <Button variant="ghost" size="icon" className="rv-control" onClick={() => setManualView(widthView)} aria-label="Fit width" title="Fit width (W)"><MoveHorizontal /></Button>
+          <Button variant="ghost" size="icon" className="rv-control" onClick={() => setChoice("width")} aria-label="Fit width" title="Fit width (W)"><MoveHorizontal /></Button>
         </div>
         <RoundIconButton className="rv-focus" label={focus ? "Exit full screen" : "Full screen"} onClick={() => setFocus(value => !value)}>
           {focus ? <Minimize2 /> : <Maximize2 />}

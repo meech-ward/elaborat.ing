@@ -86,10 +86,9 @@ export async function forgetAccountOnDevice(userId: string): Promise<void> {
   const { forgetProjectCategories } = await import("@/features/project-categories")
   forgetProjectCategories(userId)
   try {
-    for (let index = localStorage.length - 1; index >= 0; index--) {
-      const key = localStorage.key(index)
-      if (key?.includes(userId) && !(key === receipt && localStorage.getItem(key) === "1")) localStorage.removeItem(key)
-    }
+    // All the names first: taking one out may put the others in another order.
+    for (const key of Object.keys(localStorage))
+      if (key.includes(userId) && !(key === receipt && localStorage.getItem(key) === "1")) localStorage.removeItem(key)
   } catch {
     // Storage may be blocked; view settings hold no content.
   }

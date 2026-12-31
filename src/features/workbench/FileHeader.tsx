@@ -19,10 +19,10 @@ import {
 import { CommentsToggle } from "@/features/comments";
 import { AssistantToggle } from "@/features/assistant";
 import { TablineActions, useDesktopFrame, useFileActions } from "./tabline";
+import { useFileStatus } from "./fileStatus";
 import { useFileHistory } from "../file-history/context";
 import { useWorkbenchPresentation } from "./WorkbenchPresentation";
 import { supportsFileSharing } from "../file-sharing/ownerEligibility";
-import { useFileStatus } from "./fileStatus";
 
 export type FileHeaderView = {
   value: EditorView;
@@ -43,7 +43,9 @@ export type FileHeaderView = {
  * over the file, as C5 draws them: Back at the top left; the comments, "..."
  * and Save at the top right, with the views (Source and Rendered, or Code
  * and Canvas) as a choice at the top of "..." above the actions. Save shows
- * only while there is something to save.
+ * only while there is something to save. Between them are the file's name and
+ * where its latest version is, as nothing else on a phone says; not over a
+ * canvas or an image, which fill the screen.
  */
 export function FileHeader({
   path,
@@ -56,6 +58,7 @@ export function FileHeader({
   statusDetail,
   canInsert = false,
   loading = false,
+  fillsScreen = false,
 }: {
   path: string;
   active: boolean;
@@ -65,7 +68,10 @@ export function FileHeader({
   /** Save, while there are unsaved edits (null otherwise). */
   save: { disabled: boolean; onSave: () => void } | null;
   actions: readonly MenuEntry[];
+  /** What only the open editor knows, such as a save that failed; otherwise the project's own record is shown. */
   status?: string;
+  /** Whether the file runs under the phone's controls, leaving no room for its name. */
+  fillsScreen?: boolean;
   statusDetail?: string | null;
   canInsert?: boolean;
   /** The placeholder keeps Back available while the editor loads its actions. */
@@ -125,7 +131,7 @@ export function FileHeader({
     onValueChange: (next) => { viewChanged.current = true; view.onChange(next as EditorView); },
   };
   return (
-    <><PhoneHeader ref={headerElement} back={navigation} title={view?.names === "canvas" && view.value !== "source" ? undefined :
+    <><PhoneHeader ref={headerElement} back={navigation} title={fillsScreen ? undefined :
       <div className="min-w-0 flex-1 text-center leading-tight">
         <div className="truncate text-xs font-medium" title={path}>{path.split("/").at(-1)}</div>
         <div className="truncate text-[calc(10px*var(--native-text-scale,1))] text-muted-foreground" role="status">{status}</div>

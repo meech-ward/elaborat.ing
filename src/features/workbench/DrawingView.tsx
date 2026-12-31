@@ -20,13 +20,15 @@ import {
 } from "@/features/drawings/index.ts";
 import { useCanvasComments } from "@/features/comments";
 import { LocalConflictError } from "@/features/project-storage/fileStore";
-import type { ConflictChoice } from "@/features/project-storage/sync";
+import type { ConflictChoice, ConflictResolution } from "@/features/project-storage/sync";
 import { SourceEditor, type SourceEditorApi } from "@/features/source";
 import type { SourcePatch } from "@/features/document";
+import { finishCanvasText, settleChoice } from "./conflictChoice";
+import type { DocumentConflict } from "./conflictWords";
 import { ConflictBanner } from "./ConflictBanner";
 import { downloadBlob, downloadText } from "./download";
 import { buildNativeDownload } from "./nativeDownload";
-import type { OperationSession } from "./operationSession";
+import { EDITING_PAUSE_MS, type OperationSession } from "./operationSession";
 import { readProjectView, writeProjectView } from "./projectViews";
 import { ARRIVAL_WAIT_MS, ARRIVING_REVISION, type TabFile } from "./tabs";
 import { useCanvasPresentation, useCanvasTheme } from "./viewTheme";
@@ -96,8 +98,9 @@ export function DrawingView({
   blocked = false,
   navigation,
   savedRevision,
-  conflicted = false,
+  syncConflict = null,
   onResolveConflict,
+  onDeletedElsewhere,
   onDuplicate,
   readOnly = null,
 }: {
@@ -110,15 +113,18 @@ export function DrawingView({
   navigation?: ReactNode;
   /** The saved copy's revision in the latest file list; a change made elsewhere shows up here. */
   savedRevision?: string | null;
-  /** Sync found this file changed in two places. */
-  conflicted?: boolean;
-  onResolveConflict?: (choice: ConflictChoice) => Promise<void>;
+  /** What this file met on the server, when its sync stopped for a choice. */
+  syncConflict?: DocumentConflict | null;
+  onResolveConflict?: (choice: ConflictChoice) => Promise<ConflictResolution | void>;
+  /** The version a choice took is a deletion: close this file. */
+  onDeletedElsewhere?: () => void;
   /** Copies the file, as it is on screen, next to itself and opens the copy. Absent when read-only. */
   onDuplicate?: () => void;
   /** Why the project cannot be changed, or null. The drawing is then shown in view mode, never edited or kept as a draft. */
   readOnly?: string | null;
 }) {
   const path = initial.path;
+  const conflicted = syncConflict !== null;
   const theme = useCanvasTheme();
   const desktop = useDesktopFrame();
   const present = useCanvasPresentation("drawing");
@@ -183,7 +189,11 @@ export function DrawingView({
     if (readOnly || baseRevision === ARRIVING_REVISION || isStaleCleanDraft(dirty, baseRevision, savedRevision)) return;
     await client.persistDrafts([{ path, content: currentText(), baseRevision }]);
   }, [client, path, currentText, baseRevision, readOnly, dirty, savedRevision]);
+  // A conflict choice is being stored (settleChoice): edits go on, and are kept once it is.
+  const choosing = useRef(false);
   useEffect(() => {
+    // While a choice is being stored, or something holds the file still (a move, say), that keeps the edits itself.
+    if (choosing.current || frozen.current) return;
     void persistDraft().then(() => setPersistenceFailure(failure => failure?.retry === "draft" ? null : failure), (error: unknown) => setPersistenceFailure({ message: message(error), retry: "draft" }));
   }, [persistDraft]);
 
@@ -191,13 +201,15 @@ export function DrawingView({
     onState(path, dirty, notice);
   }, [path, dirty, notice, onState]);
 
+  const editedAt = useRef(0);
+  useEffect(() => { editedAt.current = performance.now(); }, [scene, sourceDraft]);
   const operation = useRef({ dirty, saving, reconciled: false });
   useLayoutEffect(() => {
     operation.current = { dirty, saving, reconciled: baseRevision !== null && !conflict && !changedElsewhere && !conflicted };
   }, [dirty, saving, baseRevision, conflict, changedElsewhere, conflicted]);
   useLayoutEffect(() => {
     onOperationSession?.(path, {
-      state: () => ({ ...operation.current, pending: false }),
+      state: () => ({ ...operation.current, pending: false, choosing: choosing.current, editing: performance.now() - editedAt.current < EDITING_PAUSE_MS }),
       freeze: () => {
         frozen.current = true;
       },
@@ -316,8 +328,11 @@ export function DrawingView({
     selectRef.current = selectView;
   }, [selectView]);
 
+  /** Save was pressed while a save was on its way: what that one left out goes after it. */
+  const saveAgain = useRef(false);
   const save = useCallback(async (overwrite?: string) => {
     settle();
+    if (saving) saveAgain.current = true;
     if (frozen.current || saving) return;
     const text = view === "split" ? writeCanvasToSource() : view === "source" ? sourceDraft : scene && original ? saveDrawingFile(scene, original).text : null;
     if (text === null) return;
@@ -361,6 +376,15 @@ export function DrawingView({
       setSaving(false);
     }
   }, [view, sourceDraft, scene, original, path, savedText, baseRevision, client, saving, settle, writeCanvasToSource]);
+
+  useEffect(() => {
+    if (saving || !saveAgain.current) return;
+    const timer = window.setTimeout(() => {
+      saveAgain.current = false;
+      if (dirty && !conflict && !persistenceFailure) void save();
+    });
+    return () => window.clearTimeout(timer);
+  }, [saving, dirty, conflict, persistenceFailure, save]);
 
   // Ctrl or Cmd+S saves the active drawing (the source editor handles its own).
   useEffect(() => {
@@ -414,6 +438,53 @@ export function DrawingView({
         checking.current = false;
       });
   }, [savedRevision, baseRevision, saving, changedElsewhere, client, path, dirty, adopt, holdBack]);
+
+  // `shown`: what the last render holds, as its `persistDraft` keeps it.
+  const shown = useRef({ scene, sourceDraft, dirty, persistDraft });
+  useLayoutEffect(() => {
+    shown.current = { scene, sourceDraft, dirty, persistDraft };
+  }, [scene, sourceDraft, dirty, persistDraft]);
+  // Keep theirs and Keep both leave this device's version, unsaved edits
+  // included, in the copy, so the editor then shows the version taken.
+  const settleConflict = async (choice: ConflictChoice) => {
+    checking.current = true;
+    try {
+      return await settleChoice<{ scene: DrawingScene | null; sourceDraft: string }>({
+        finishEdits: async () => {
+          await finishCanvasText();
+          writeCanvasToSource();
+          // Let what these changed render.
+          await new Promise((resolve) => setTimeout(resolve));
+        },
+        hold: () => { choosing.current = true; },
+        release: (replaced) => {
+          choosing.current = false;
+          if (!replaced && shown.current.dirty) void shown.current.persistDraft().catch((error: unknown) => setPersistenceFailure({ message: message(error), retry: "draft" }));
+        },
+        keep: async () => {
+          const { scene, sourceDraft, persistDraft } = shown.current;
+          await persistDraft();
+          return { scene, sourceDraft };
+        },
+        holds: (held) => {
+          const now = latest.current;
+          return now.sourceDraft === held.sourceDraft && (now.scene === held.scene || Boolean(now.scene && held.scene && scenesEqual(held.scene, now.scene)));
+        },
+        show: (saved) => adopt(saved.savedContent, saved.revision),
+        keepEdits: (saved) => {
+          if (saved) setChangedElsewhere({ revision: saved.revision, content: saved.savedContent });
+          else {
+            // The file is gone, so these edits are a new one's.
+            setSavedText("");
+            setBaseRevision(null);
+          }
+        },
+        close: () => onDeletedElsewhere?.(),
+      }, choice, client, path, async () => onResolveConflict?.(choice));
+    } finally {
+      checking.current = false;
+    }
+  };
 
   const baseName = path.split("/").pop()?.replace(/\.md$/, "") ?? "drawing";
   const exportSvg = useCallback(async () => {
@@ -557,6 +628,7 @@ export function DrawingView({
         active={active}
         navigation={navigation}
         view={viewHeader}
+        fillsScreen={view !== "source"}
         status={readOnly ? "View only" : persistenceFailure ? "Not saved" : saving ? "Saving locally" : undefined}
         save={!readOnly && dirty ? { disabled: saving, onSave: () => void save() } : null}
         actions={[
@@ -597,6 +669,11 @@ export function DrawingView({
         {notice && <span>{notice}</span>}
       </div>
 
+      {persistenceFailure && <Banner role="alert" tone="danger" className="mt-2" action={<BannerAction onClick={() => {
+        if (persistenceFailure.retry === "save") void save();
+        else void persistDraft().then(() => setPersistenceFailure(null), error => setPersistenceFailure({ message: message(error), retry: "draft" }));
+      }}>Retry local save</BannerAction>}>Your edits are still open. {persistenceFailure.message}</Banner>}
+
       {shownError && (
         <Banner tone="danger" className="mt-2">
           {original
@@ -605,15 +682,16 @@ export function DrawingView({
         </Banner>
       )}
 
-      {conflicted && onResolveConflict && (
+      {syncConflict && onResolveConflict && (
         <ConflictBanner
           name={path}
           path={path}
+          conflict={syncConflict}
           client={client}
           compareAs={{ kind: "drawing" }}
           noun="drawing"
           hasUnsavedEdits={() => dirty}
-          onResolveConflict={onResolveConflict}
+          onResolveConflict={settleConflict}
           onNotice={setNotice}
         />
       )}

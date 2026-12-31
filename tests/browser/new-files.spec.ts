@@ -19,7 +19,7 @@ const projectUrl = (id: string, path?: string) => new URL(`projects/${id}${path 
 
 const DRAWING = `${JSON.stringify({ type: "excalidraw", version: 2, source: "https://excalidraw.com", elements: [], appState: {}, files: {} }, null, 2)}\n`
 
-async function openProject(page: Page, files: Record<string, string>, folders: string[] = [], phone = false) {
+async function openProject(page: Page, files: Record<string, string>, folders: string[] = [], file?: string) {
   const fake = await fakeSupabase(page)
   const remote = fake.server.remote(person.id)
   const id = crypto.randomUUID()
@@ -27,8 +27,8 @@ async function openProject(page: Page, files: Record<string, string>, folders: s
   for (const folder of folders) await remote.saveFiles(id, crypto.randomUUID(), [{ op: "mkdir", path: folder }])
   for (const [path, content] of Object.entries(files)) await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path, content }])
   await signedIn(page)
-  await page.goto(projectUrl(id))
-  if (phone) await expect(page.getByRole("button", { name: "Back to files and projects" })).toBeVisible({ timeout: 15_000 })
+  await page.goto(projectUrl(id, file))
+  if (file) await expect(page.getByRole("button", { name: "Back to files and projects" })).toBeVisible({ timeout: 15_000 })
   else await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible({ timeout: 15_000 })
   return { fake, id }
 }
@@ -94,6 +94,41 @@ for (const kind of kinds) {
     expect(serverPaths(fake, id)).toEqual(["a.md", kind.path].sort())
   })
 }
+
+test("a project with no files offers a note, a drawing and a diagram where a file opens", async ({ page }) => {
+  const { fake, id } = await openProject(page, {})
+  const start = page.getByRole("group", { name: "Create a file", exact: true })
+  await expect(start.getByRole("button")).toHaveText([/^New note/, /^New drawing/, /^New diagram/])
+  await expect(start.getByRole("button", { name: "New diagram", exact: true })).toHaveAccessibleDescription("Describe it in text and it is drawn for you")
+  await expectNoAxeViolations(page, '[data-slot="empty"]')
+  for (const kind of kinds) {
+    await start.getByRole("button", { name: kind.item, exact: true }).click()
+    await expect(nameField(page, kind.noun)).toBeFocused()
+    await expect(nameField(page, kind.noun)).toHaveValue(kind.proposed)
+    await page.keyboard.press("Escape")
+    await expect(nameField(page, kind.noun)).toHaveCount(0)
+  }
+  // From the keyboard: the drawing is named, saved and opened.
+  await start.getByRole("button", { name: "New drawing", exact: true }).focus()
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("sketch")
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("tab", { name: "sketch.excalidraw" })).toBeVisible()
+  await expect(start).toHaveCount(0)
+  await expect.poll(() => serverPaths(fake, id)).toEqual(["sketch.excalidraw"])
+})
+
+test("where the three choices do not fit, as in a zoomed in window, they scroll", async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 365 })
+  await openProject(page, {})
+  const start = page.getByRole("group", { name: "Create a file", exact: true })
+  const empty = page.locator("[data-slot='empty']")
+  await expect(empty.getByText("A place for connected ideas.")).toBeInViewport({ ratio: 1 })
+  await expect(start.getByRole("button", { name: "New diagram", exact: true })).not.toBeInViewport({ ratio: 1 })
+  await empty.hover()
+  await page.mouse.wheel(0, 600)
+  await expect(start.getByRole("button", { name: "New diagram", exact: true })).toBeInViewport({ ratio: 1 })
+})
 
 test("letters typed straight after choosing New note, while the menu closes, all reach the name field", async ({ page }) => {
   await openProject(page, { "a.md": "a\n" })
@@ -172,7 +207,7 @@ test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 
   test("a dialog asks for the new note's name, and axe finds nothing in it", async ({ page, appErrors }) => {
-    const { fake, id } = await openProject(page, { "a.mdx": "a\n" }, [], true)
+    const { fake, id } = await openProject(page, { "a.mdx": "a\n" }, [], "a.mdx")
     await page.getByRole("button", { name: "Back to files and projects" }).click()
     await fromMenu(page, "New note")
     const dialog = page.getByRole("dialog", { name: "New note in Workspace root" })
@@ -187,5 +222,31 @@ test.describe("on a phone", () => {
     await dialog.getByRole("button", { name: "Create" }).click()
     await expect(dialog).toBeHidden()
     await expect.poll(() => serverPaths(fake, id)).toEqual(["a.mdx", "ideas.mdx"])
+  })
+
+  test("a project with no files offers the same choices on its files screen", async ({ page }) => {
+    const fake = await fakeSupabase(page)
+    const id = crypto.randomUUID()
+    await fake.server.remote(person.id).createProject(id, "Notes")
+    await signedIn(page)
+    await page.goto(projectUrl(id))
+    const start = page.getByRole("navigation", { name: "Workspace files" }).getByRole("group", { name: "Create a file", exact: true })
+    await expect(start.getByRole("button")).toHaveCount(3)
+    for (const box of await Promise.all((await start.getByRole("button").all()).map((button) => button.boundingBox()))) expect(box!.height).toBeGreaterThanOrEqual(44)
+    await expectNoAxeViolations(page, 'nav[aria-label="Workspace files"]')
+    // Cancelling, from the keyboard, goes back to the choice.
+    const dialog = page.getByRole("dialog", { name: "New note in Workspace root" })
+    await start.getByRole("button", { name: "New note", exact: true }).focus()
+    await page.keyboard.press("Enter")
+    await expect(dialog.getByLabel("Name")).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(dialog).toBeHidden()
+    await expect(start.getByRole("button", { name: "New note", exact: true })).toBeFocused()
+    await start.getByRole("button", { name: "New note", exact: true }).tap()
+    await expect(dialog.getByLabel("Name")).toBeFocused()
+    await dialog.getByLabel("Name").fill("ideas.mdx")
+    await dialog.getByRole("button", { name: "Create" }).click()
+    await expect(dialog).toBeHidden()
+    await expect.poll(() => serverPaths(fake, id)).toEqual(["ideas.mdx"])
   })
 })

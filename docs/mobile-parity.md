@@ -108,6 +108,12 @@ those bytes to the OS in a temporary file. Only the top-level trusted
 document can use these adapters. A custom MDX component keeps the web
 sandbox's existing permissions.
 
+[Live notes](live-notes.md) are not in the editor yet, on desktop or mobile. Notes
+keep their drafts on the device until Save on both. The shared version history
+names versions that were typed live, on both. When the shared editor uses
+live text, phone browsers and installed devices need their own checks of
+composition, dictation, backgrounding and recovery.
+
 ### iOS and Android comment sheet
 
 In a saved project note, selecting text and choosing Comment opens the
@@ -219,6 +225,9 @@ uses the workbench's IndexedDB draft and sync queue, like rendered editing.
 Deleting an account clears its recovery records; signing out preserves its
 local work for the next sign-in. Physical dictation, marked text and mail-app
 link handling still require device acceptance beyond simulator checks.
+
+On the shared search page, Back from a result restores the search and the
+place in its results. Typing changes the search's own history entry.
 
 Backgrounding the app requests a draft flush. Returning to the app rechecks
 project access, open files and discussions because a sleeping phone can miss

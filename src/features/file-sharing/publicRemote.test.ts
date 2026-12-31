@@ -109,6 +109,16 @@ describe('progressive shared response boundary', () => {
     expect(result.complete).toBe(true)
     expect(result.files).toHaveLength(2)
   })
+  test("the link's view arrives before any file, is only its settings, and stays out of the bundle", async () => {
+    for (const [view, known] of [[{width: 'wide', fullHeightDrawings: true, palette: 'other', textSize: 9}, {width: 'wide', fullHeightDrawings: true}], ['wide', {}], [null, {}], [undefined, {}]] as const) {
+      const seen: unknown[] = []
+      const start = {...events()[0], ...(view === undefined ? {} : {view})}
+      const result = await readSharedStream(response([start, ...events().slice(1)]), () => seen.push('file'), look => seen.push(look))
+      expect(seen.slice(0, 2)).toEqual([known, 'file'])
+      expect(seen.filter(item => item !== 'file')).toEqual([known])
+      expect(result).not.toHaveProperty('view')
+    }
+  })
   test('truncated and revoked streams fail after partial availability instead of becoming export-ready', async () => {
     await expect(readSharedStream(response(events().slice(0, -1)))).rejects.toThrow('before loading completed')
     const seen: SharedBundle[] = []

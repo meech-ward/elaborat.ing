@@ -94,17 +94,18 @@ test("Enter inserts a newline after a fully typed automatic word suggestion", as
   await expect.poll(() => serverContent(fake, id, "a.md")).toBe(initial + "Pastelwood\nNext.")
 })
 
-/** Open a.md's rendered view and type at the end of its paragraph, with the edit held back from the source until `releaseTransactions`. */
-async function typeHeldInRendered(page: Page) {
+/** Open a.md's rendered view and type at the end of its paragraph, with the edit (or `everything` the frame says of it) held back from the source until `releaseTransactions`. */
+async function typeHeldInRendered(page: Page, everything = false) {
   await recordFrameMessages(page)
   const project = await openProject(page, { "a.md": "# Title\n\nFirst paragraph.\n" }, "a.md")
   await page.getByRole("button", { name: "Rendered" }).click()
   const frame = page.frameLocator('iframe[title="Isolated document preview"]')
   await frame.locator("p").filter({ hasText: /^First paragraph\.$/ }).click()
   await page.keyboard.press("End")
-  await page.evaluate(() => {
+  await page.evaluate((everything) => {
     window.transactionGate.enabled = true
-  })
+    window.transactionGate.everything = everything
+  }, everything)
   await page.keyboard.type(" More.")
   await page.waitForFunction(() => window.transactionGate.held.length > 0)
   await expect(frame.locator("p").filter({ hasText: /^First paragraph\. More\.$/ })).toBeVisible()
@@ -136,6 +137,21 @@ test("Save pressed while a rendered edit is finishing saves it once the edit has
   await expect.poll(() => serverContent(fake, id, "a.md")).toBe("# Title\n\nFirst paragraph. More.\n")
   await expect(page.getByRole("tab", { name: "a.md", exact: true })).toBeVisible()
   await expect(page.getByText("Finishing edit…")).toHaveCount(0)
+})
+
+test("Save pressed right after typing saves what was typed, also when its key arrives first", async ({ page }) => {
+  const { fake, id } = await typeHeldInRendered(page, true)
+  await page.keyboard.press("ControlOrMeta+s")
+  // The key is here, and nothing the frame said about the typing is.
+  await page.waitForFunction(() => window.frameMessages.some((message) => message.kind === "shortcut"))
+  await page.waitForTimeout(300)
+  await releaseTransactions(page)
+  await expect.poll(() => serverContent(fake, id, "a.md")).toBe("# Title\n\nFirst paragraph. More.\n")
+  await expect(page.getByRole("tab", { name: "a.md", exact: true })).toBeVisible()
+  // Each press saves once, and the next one works too.
+  await page.keyboard.type(" Again.")
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect.poll(() => serverContent(fake, id, "a.md")).toBe("# Title\n\nFirst paragraph. More. Again.\n")
 })
 
 /** Duplicate was asked for while the edit is held back: no copy until the edit has finished, then a copy that has it. */
@@ -943,6 +959,43 @@ test("the explorer resize control belongs to file navigation and adjusts by keyb
   const landmarks = await new AxeBuilder({ page }).withRules(["landmark-banner-is-top-level", "landmark-main-is-top-level", "landmark-one-main"]).analyze();
   expect(landmarks.violations).toEqual([]);
 });
+
+test("narrowing the window keeps the open file on screen, and widening it brings the explorer back", async ({ page }) => {
+  await openProject(page, { "a.md": "# A\n" }, "a.md")
+  const file = page.getByRole("tabpanel", { name: "a.md" })
+  const files = page.getByRole("region", { name: "Files and projects" })
+  await page.setViewportSize({ width: 390, height: 800 })
+  await expect(page.getByRole("button", { name: "Back to files and projects" })).toBeVisible()
+  await expect(files).toBeHidden()
+  await expect(file).toBeVisible()
+
+  // Opened on purpose, the files screen stays through a change of width.
+  await page.getByRole("button", { name: "Back to files and projects" }).click()
+  await expect(files).toBeVisible()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await expect(page.getByRole("navigation", { name: "Workspace files" })).toBeVisible()
+  await expect(file).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 800 })
+  await expect(files).toBeVisible()
+})
+
+test("choosing another tab goes from one file to the other, with no opening message between them", async ({ page }) => {
+  await openProject(page, { "a.md": "# A\n", "b.md": "# B\n" }, "a.md")
+  await openFromExplorer(page, "b.md")
+  await page.evaluate(() => {
+    const seen = { opening: 0 }
+    Object.assign(window, { seenOpening: seen })
+    new MutationObserver(() => {
+      if ([...document.querySelectorAll('[data-slot="alert"]')].some((banner) => banner.textContent?.startsWith("Opening"))) seen.opening++
+    }).observe(document.body, { subtree: true, childList: true, characterData: true })
+  })
+  for (const path of ["a.md", "b.md", "a.md"]) {
+    await page.getByRole("tab", { name: path, exact: true }).click()
+    await expect(page.getByRole("tabpanel", { name: path })).toBeVisible()
+    await expect(page).toHaveURL(new RegExp(`/${path}$`))
+  }
+  expect(await page.evaluate(() => (window as unknown as { seenOpening: { opening: number } }).seenOpening.opening)).toBe(0)
+})
 
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })

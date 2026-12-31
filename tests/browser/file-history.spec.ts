@@ -24,6 +24,7 @@ type Version = {
   deleted: boolean
   content: string | null
   author_id: string
+  coauthors: { user_id: string }[]
   created_at: string
 }
 
@@ -53,6 +54,8 @@ async function openProject(page: Page, viewer = false, replaceDeleted = false) {
   const rows: Version[] = TEXTS.map((content, index) => ({
     file_id: fileId, project_id: id, version: index + 1, path: PATH, kind: "text", asset: null, deleted: false,
     content, author_id: index === 2 ? collaborator : ownerId, created_at: TIMES[index],
+    // Two people typed live in the third save.
+    coauthors: index === 2 ? [{ user_id: ownerId }] : [],
   }))
   if (replaceDeleted) {
     await remote.saveFiles(id, crypto.randomUUID(), [{ op: "delete", path: PATH, base_version: 4 }])
@@ -85,7 +88,7 @@ async function openProject(page: Page, viewer = false, replaceDeleted = false) {
       && (!cursor || Date.parse(row.created_at) < Date.parse(cursor[1]) || (Date.parse(row.created_at) === Date.parse(cursor[2]) && row.version < Number(cursor[3]))))
       .sort((a, b) => url.searchParams.get("order")?.startsWith("created_at") ? Date.parse(b.created_at) - Date.parse(a.created_at) || b.version - a.version : b.version - a.version)
       .slice(0, Number(url.searchParams.get("limit") ?? 100))
-    const fields = url.searchParams.get("select")?.split(",") ?? []
+    const fields = url.searchParams.get("select")?.split(",").map(field => field.replace(":file_version_coauthors(user_id)", "")) ?? []
     const response = selected.map(row => fields.includes("*") ? row : Object.fromEntries(fields.map(field => [field, row[field as keyof Version]])))
     const single = route.request().headers().accept?.includes("application/vnd.pgrst.object+json")
     return route.fulfill({
@@ -120,7 +123,7 @@ test("UTC days show a combined diff and expand every save with its author and ti
   await expect(latest.locator(".editor.modified").first()).toContainText("Last save of the day.")
   await expect(latest.locator(".editor.modified").first()).not.toContainText("Intermediate save.")
   await expand(version(dialog, 3))
-  await expect(version(dialog, 3)).toContainText("Grace")
+  await expect(version(dialog, 3)).toContainText("· Grace and Ada ·")
   await expect(version(dialog, 3).locator("time")).toHaveAttribute("datetime", TIMES[2])
   await expect(version(dialog, 3)).toContainText("12:01:00 AM UTC")
   await expect(version(dialog, 3).locator(".editor.modified")).toContainText("Intermediate save.")
@@ -232,6 +235,36 @@ test("a server edit after history opens conflicts instead of being overwritten b
   await expect(page.getByRole("alert").filter({ hasText: "was changed on another device too" })).toBeVisible({ timeout: 15_000 })
   expect(fake.server.content(id, PATH)).toBe(newer)
   expect(fake.server.projects.get(id)!.files.get(PATH)!.version).toBe(revision + 1)
+})
+
+test("a note edited live says what was typed, what an agent wrote and why numbers are missing, and how to restore after it changed", async ({ page }) => {
+  const { fake, id, rows } = await openProject(page)
+  Object.assign(rows[3], { origin: "automatic", started_at: "2026-11-12T23:52:00.000Z", first_version: 4 })
+  Object.assign(rows[2], { origin: "save" })
+  await page.route("**/rest/v1/rpc/list_agent_versions", route => route.fulfill({ json: [3], headers: { "access-control-allow-origin": "*" } }))
+  const dialog = await openHistory(page)
+  await expect(dialog).toContainText("Version numbers count the changes in the whole project, so some are missing here.")
+  await expect(day(dialog, "November 12, 2026").locator(":scope > summary")).toContainText("2 versions")
+  await expect(version(dialog, 4).locator(":scope > summary")).toContainText("Typed live")
+  await expect(version(dialog, 4).locator(":scope > summary")).not.toContainText("agent")
+  await expect(version(dialog, 3).locator(":scope > summary")).toContainText("Grace and Ada (by an agent) ·")
+  // Only the path may break inside a word.
+  const breaks = await dialog.locator('[data-slot="sheet-description"]').evaluate(text => [text, text.querySelector("span")!].map(one => getComputedStyle(one).wordBreak))
+  expect(breaks).toEqual(["normal", "break-all"])
+
+  // Someone's typing arrives while the version is being restored.
+  await expand(version(dialog, 3))
+  await expect(version(dialog, 3).locator(".editor.modified")).toContainText("Intermediate save.")
+  await fake.server.remote(person.id).saveFiles(id, crypto.randomUUID(), [{ op: "put", path: PATH, content: "# Plan\n\nTyped since.\n", base_version: 4 }])
+  fake.signal(id, fake.server.projects.get(id)!.revision)
+  const restore = version(dialog, 3).getByRole("button", { name: "Restore version 3", exact: true })
+  await expect(restore).toBeDisabled({ timeout: 15_000 })
+  await expect(dialog).toContainText("This file changed since history loaded. Close and reopen history before restoring.")
+  await page.keyboard.press("Escape")
+  const again = await openHistory(page)
+  await expand(day(again, "November 12, 2026"))
+  await expand(version(again, 3))
+  await expect(version(again, 3).getByRole("button", { name: "Restore version 3", exact: true })).toBeEnabled()
 })
 
 test("a viewer can read history but cannot restore a save", async ({ page }) => {

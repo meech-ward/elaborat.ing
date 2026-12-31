@@ -3,6 +3,7 @@ import remarkGfm from "remark-gfm";
 import remarkFrontmatter from "remark-frontmatter";
 import { decodeString } from "micromark-util-decode-string";
 import { validateWorkspacePath } from "./index.ts";
+import { literalFile, openedFile, rewrittenPath } from "./noteLinks";
 import { parseDrawingFile } from "../drawings/parse.ts";
 import { resolveImagePath, relativeImagePath, safeImagePath } from '../images/paths';
 import { literalHtmlImage } from '../images/references';
@@ -56,13 +57,16 @@ function whitespace(char: string | undefined): boolean {
   return char !== undefined && /\s/.test(char);
 }
 
-/** Find only the destination inside a parser-proven link/definition node. */
-function destinationRange(source: string, node: Node): { from: number; to: number } | null {
-  const bounds = range(node);
+/** Find only the destination inside a parser-proven link/definition node, whose offsets are `delta` short. */
+function destinationRange(source: string, node: Node, delta = 0): { from: number; to: number } | null {
+  const bounds = range(offsetNode(node, delta));
   if (!bounds) return null;
   let cursor = bounds.from;
   if (source[cursor] === "!") cursor++;
   if (source[cursor++] !== "[") return null;
+  // A link's words are parsed already, and may hold brackets, as code does.
+  const words = node.type === "link" ? node.children?.at(-1) : undefined;
+  cursor = (words && range(offsetNode(words, delta))?.to) ?? cursor;
   let depth = 1;
   while (cursor < bounds.to && depth) {
     if (source[cursor] === "\\") { cursor += 2; continue; }
@@ -73,7 +77,8 @@ function destinationRange(source: string, node: Node): { from: number; to: numbe
   if (depth) return null;
   while (whitespace(source[cursor])) cursor++;
   if (source[cursor++] !== (node.type === "definition" ? ":" : "(")) return null;
-  while (whitespace(source[cursor])) cursor++;
+  // On the next line of a quote, the quote's mark comes first.
+  for (let below = false; whitespace(source[cursor]) || (below && source[cursor] === ">"); cursor++) below ||= source[cursor] === "\n";
   const angle = source[cursor] === "<";
   if (angle) cursor++;
   const from = cursor;
@@ -356,13 +361,25 @@ export function referencesWorkspaceModule(content: string, target: string): bool
   return found;
 }
 
-/** No filesystem access or mutation. Input strings must already be decoded as strict UTF-8. */
-export function planMoveReferences(files: MoveReferenceFile[], moves: MoveReferenceTarget[]): MoveReferencePlan {
+/**
+ * The reference rewrites that `moves` need in `files`. `paths` is every file
+ * in the project: which file a link opens depends on what is there. A link is
+ * written again when, as it is, it would no longer open the same file. A move
+ * to where the file is already finds the references to it and changes nothing.
+ * No filesystem access or mutation. Input strings must already be decoded as strict UTF-8.
+ */
+export function planMoveReferences(
+  files: MoveReferenceFile[],
+  moves: MoveReferenceTarget[],
+  paths: Iterable<string> = [...files.map((file) => file.path), ...moves.map((move) => move.from)],
+): MoveReferencePlan {
   const result: MoveReferencePlan = { updates: [], blockers: [] };
   const targets = new Map(moves.map((move) => [move.from, move.to]));
-  const identities = new Set(files.map((file) => file.path));
+  const identities = new Set(paths);
+  const arrived = new Set([...identities].map((path) => targets.get(path) ?? path));
+  const before = (path: string) => identities.has(path);
+  const after = (path: string) => arrived.has(path);
   for (const move of moves) {
-    identities.add(move.from);
     if (!canonical(move.from) || !canonical(move.to)) {
       result.blockers.push({ path: move.from, reason: "Move has an invalid canonical file identity" });
     }
@@ -402,6 +419,7 @@ export function planMoveReferences(files: MoveReferenceFile[], moves: MoveRefere
       if (targets.has(file.path) || movingImages && (known === null || targets.has(resolveImagePath(file.path,known) ?? '')))
         block('A computed or spread image reference has an unresolved target');
     };
+    /** Images, drawing hyperlinks and D2 destinations, by their path from the project's root. Links in a note are read by `linkTarget`. */
     const markdownTarget = (url: string, kind = "link or image"): { from: string; to: string } | null => {
       if (external(url)) return null;
       if (url.startsWith("./") || url.startsWith("../")) {
@@ -430,6 +448,34 @@ export function planMoveReferences(files: MoveReferenceFile[], moves: MoveRefere
       // A native/JSX file literal may contain # or ? as part of its identity.
       if (targets.has(url)) block(`Unsupported ${kind} refers to a moved file`);
       else if (markdownTarget(url, kind)) block(`Unsupported ${kind} refers to a moved file`);
+    };
+    const arrives = targets.get(file.path) ?? file.path;
+    const leaves = (path: string) => (targets.get(path) ?? path) !== path;
+    /** The file a link opens, when it is one of `moves` that stays put, or the link has to change. `path`: how to write it, or null to leave it. */
+    const linkTarget = (url: string): { from: string; to: string; path: string | null } | null => {
+      const was = openedFile(url, file.path, before);
+      const from = was?.path ?? null, to = from !== null ? targets.get(from) ?? from : null;
+      const opens = to !== null && openedFile(url, arrives, after)?.path === to;
+      // A file whose name is the path as written, percent signs and all. A click opens the decoded one, but either could be meant.
+      const literal = literalFile(url, file.path, before);
+      if (literal !== null && literal !== from && (to !== null && !opens || leaves(literal) && !leaves(file.path))) {
+        let decodes = true;
+        try { decodeURIComponent(url.split(/[?#]/, 1)[0]); } catch { decodes = false; }
+        block(decodes ? "Ambiguous Markdown destination matches both a literal-percent identity and a decoded identity"
+          : "Ambiguous or malformed percent encoding in a Markdown destination");
+        return null;
+      }
+      if (!was || from === null || to === null) return null;
+      if (!opens) return { from, to, path: rewrittenPath(url, was, to, arrives, after) };
+      return targets.get(from) === from ? { from, to, path: null } : null;
+    };
+    /** A link that cannot be written again here: refused when it has to change, and listed with what goes. */
+    const unsupportedLink = (url: string, kind: string, node: Node, line?: number) => {
+      const target = linkTarget(url);
+      if (!target) return;
+      if (target.path === null) references.push({ from: target.from, to: target.to, line: line ?? node.position?.start.line ?? 1 });
+      else if (leaves(target.from)) block(`Unsupported ${kind} refers to a moved file`);
+      else block(`Unsupported document-relative ${kind} would be affected by this move`);
     };
     const relevantKind = (name: string) => moves.some(({ from }) => name === 'Document'
       ? /\.(md|mdx)$/i.test(from) && !/\.excalidraw\.md$/i.test(from) : name === "Diagram"
@@ -532,7 +578,9 @@ export function planMoveReferences(files: MoveReferenceFile[], moves: MoveRefere
             if (["src", "href"].includes(String(object(entry?.name)?.name))) {
               const value = object(entry?.value);
               const url = literalExpression(value?.type === "JSXExpressionContainer" ? value.expression : value);
-              if (url !== null) unsupportedDestination(url, "executable JSX destination");
+              if (url === null) continue;
+              if (object(entry?.name)?.name === "href") unsupportedLink(url, "executable JSX destination", owner, estreeLine(record) ?? undefined);
+              else unsupportedDestination(url, "executable JSX destination");
             }
           }
         }
@@ -542,6 +590,8 @@ export function planMoveReferences(files: MoveReferenceFile[], moves: MoveRefere
         else if (object(child)) inspectExecutable(child, owner);
       }
     };
+    // Positions in a parsed note leave out a byte order mark.
+    const bom = source.startsWith("\ufeff") ? 1 : 0;
     const imageDefinitions = new Set<string>();
     const collectImageDefinitions = (node: Node) => {
       if (node.type === "imageReference" && node.identifier) imageDefinitions.add(node.identifier);
@@ -556,21 +606,19 @@ export function planMoveReferences(files: MoveReferenceFile[], moves: MoveRefere
           if (!slice || decodeString(source.slice(slice.from,slice.to)) !== node.url) block('Cannot safely position this Markdown image destination');
           else add(slice,image.from,image.to,image.url,node);
         }
-        const target = image || isImage && resolveImagePath(file.path,node.url) ? null : markdownTarget(node.url);
-        if (target) {
-          if (node.type === "image" || (node.type === "definition" && node.identifier && imageDefinitions.has(node.identifier))) {
-            block("Unsupported image destination refers to a moved file");
-          }
-          else {
-            const slice = destinationRange(source, node);
+        const pictured = image || isImage && resolveImagePath(file.path,node.url);
+        if (!pictured && isImage && markdownTarget(node.url)) block("Unsupported image destination refers to a moved file");
+        else if (!pictured && node.type !== "image") {
+          const target = linkTarget(node.url);
+          if (target?.path === null) references.push({ from: target.from, to: target.to, line: node.position?.start.line ?? 1 });
+          else if (target) {
+            const slice = destinationRange(source, node, bom);
             if (!slice || decodeString(source.slice(slice.from, slice.to)) !== node.url) {
               block("Cannot safely position this Markdown destination");
             } else {
               // Retain the original suffix spelling, including Markdown escapes/entities.
               const raw = source.slice(slice.from, slice.to);
-              const insert = target.to.split("/").map((segment) => encodeURIComponent(segment)
-                .replaceAll("(", "%28").replaceAll(")", "%29")).join("/") + raw.slice(suffixOffset(raw));
-              add(slice, target.from, target.to, insert, node);
+              add(slice, target.from, target.to, target.path + raw.slice(suffixOffset(raw)), node);
             }
           }
         }
@@ -609,9 +657,19 @@ export function planMoveReferences(files: MoveReferenceFile[], moves: MoveRefere
             } else add(slice, from!, to, jsxEncode(to, slice.quote), node);
           }
         } else for (const attr of node.attributes ?? []) {
-          if (["src", "href"].includes(attr.name ?? "")) {
-            const url = typeof attr.value === "string" ? attr.value : literalExpression(attr.value);
-            if (url !== null) unsupportedDestination(url, "HTML/JSX destination");
+          if (!["src", "href"].includes(attr.name ?? "")) continue;
+          const url = typeof attr.value === "string" ? attr.value : literalExpression(attr.value);
+          if (url === null) continue;
+          if (attr.name === "src") { unsupportedDestination(url, "HTML/JSX destination"); continue; }
+          // Only a plain link's own address, written once, is certain to be what a click opens.
+          const plain = node.name === "a" && node.attributes!.filter(({ type, name }) => type === "mdxJsxExpressionAttribute" || name === "href").length === 1;
+          const slice = plain ? quotedRange(source, offsetNode(attr, bom)) : null;
+          const raw = slice && source.slice(slice.from, slice.to);
+          if (!slice || raw === null || decodeString(raw) !== url) unsupportedLink(url, "HTML/JSX destination", node);
+          else {
+            const target = linkTarget(url);
+            if (target?.path === null) references.push({ from: target.from, to: target.to, line: node.position?.start.line ?? 1 });
+            else if (target) add(slice, target.from, target.to, jsxEncode(target.path, slice.quote) + raw.slice(suffixOffset(raw)), node);
           }
         }
       }
@@ -666,9 +724,10 @@ export function planMoveReferences(files: MoveReferenceFile[], moves: MoveRefere
 /**
  * Every reference in `files` to one of `targets`, found as a move of them
  * would find it, without rewriting anything (a delete leaves references as
- * they are). References the move planner cannot handle are not listed.
+ * they are). `paths` is every file in the project, as for a move. Other than
+ * links, references the move planner cannot handle are not listed.
  */
-export function findReferences(files: MoveReferenceFile[], targets: string[]): { path: string; references: { to: string; line: number }[] }[] {
-  const plan = planMoveReferences(files, targets.map((path) => ({ from: path, to: path })));
+export function findReferences(files: MoveReferenceFile[], targets: string[], paths?: Iterable<string>): { path: string; references: { to: string; line: number }[] }[] {
+  const plan = planMoveReferences(files, targets.map((path) => ({ from: path, to: path })), paths);
   return plan.updates.map(({ path, references }) => ({ path, references: references.map(({ from, line }) => ({ to: from, line })) }));
 }

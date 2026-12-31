@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
-import { Scan, Volume2, VolumeX } from "lucide-react";
+import { Volume2, VolumeX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useWorkbenchPresentation } from "../workbench/WorkbenchPresentation";
 import { cn } from "@/lib/utils";
@@ -34,6 +34,7 @@ export interface CanvasCommands {
   toggleLibrary: () => void;
   openMermaid: () => void;
   zoomTo: (zoom: number) => void;
+  /** Shows the whole scene, as it opened. */
   fit: () => void;
   /** Excalidraw's own element, which takes the keyboard for its shortcuts. */
   canvas: () => HTMLElement | null;
@@ -63,11 +64,13 @@ const extraTools: readonly { id: string; label: string; shortcut?: string; group
  * The canvas's own controls, from the design system: the tool island (at
  * the top centre of the canvas area on a desktop, at the bottom centre on
  * a phone), with More tools for the rest of Excalidraw's tools, tool lock,
- * the library and undo and redo, the zoom island at the bottom left on a
- * desktop, and while elements are sketched in, the pencil sound's mute
- * button. They float over the part of the canvas a person can see (the
- * area's place comes from the page, see workbench.css) and drive
- * Excalidraw through its API; its own toolbar and footer stay hidden.
+ * the library, undo and redo and a phone's Fit, the zoom island at the bottom
+ * left on a desktop, or at the bottom centre of a phone for someone who can
+ * only look and so has no tools, and while elements are sketched in, the
+ * pencil sound's mute button. They float over the part of the canvas a
+ * person can see (the area's place comes from the page, see workbench.css)
+ * and drive Excalidraw through its API; its own toolbar and footer stay
+ * hidden.
  */
 export function CanvasControls({
   store,
@@ -231,17 +234,22 @@ export function CanvasControls({
           />
         </CanvasIsland>
       )}
-      {size === "default" && (
+      {/* A phone's tools have Fit in More tools, and someone who can only look has no tools. */}
+      {(size === "default" || viewOnly) && (
         <ZoomControl
+          size={size}
           zoom={ui.zoom}
           onZoomOut={ui.zoom > MIN_ZOOM ? () => commands.zoomTo(ui.zoom - ZOOM_STEP) : undefined}
           onZoomIn={ui.zoom < MAX_ZOOM ? () => commands.zoomTo(ui.zoom + ZOOM_STEP) : undefined}
           onReset={() => commands.zoomTo(1)}
-          className="pointer-events-auto absolute bottom-4 left-4"
+          onFit={commands.fit}
+          className={
+            size === "touch"
+              ? "pointer-events-auto absolute bottom-[22px] left-1/2 -translate-x-1/2"
+              : "pointer-events-auto absolute bottom-4 left-4"
+          }
         />
       )}
-      {(viewOnly || size === "default") && <Button variant="ghost" aria-label="Fit drawing" onClick={commands.fit}
-        className={cn(toolButtonVariants({ size }), "canvas-fit pointer-events-auto absolute bottom-[var(--control-bottom-left,16px)] left-1/2 -translate-x-1/2 bg-island")}><Scan /></Button>}
       {sound && <PencilSound store={sound.store} onToggle={sound.onToggle} size={size} />}
       </>}
     </div>

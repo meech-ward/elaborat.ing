@@ -77,7 +77,8 @@ test('one extra source newline between a drawing and its paragraph shows an edit
   await press(page, 'Enter')
   expect((await selection(page)).focus).toEqual({ paragraph: '', offset: 0 })
   await page.keyboard.type('Typed in the gap.')
-  await expect.poll(() => source(page)).toBe(note.replace('\n\n', '\n\nTyped in the gap.\n\n'))
+  // The line Enter opened under it gets the text; the empty one stays.
+  await expect.poll(() => source(page)).toBe(note.replace('\n\n', '\n\n\nTyped in the gap.\n\n'))
   expect((await selection(page)).focus).toEqual({ paragraph: 'Typed in the gap.', offset: 'Typed in the gap.'.length })
   await expect(page.getByText(/^Edit not applied:/)).toHaveCount(0)
 })

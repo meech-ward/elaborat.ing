@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 const historical = new Set([
   '20261110211124', '20261110211158', '20261110211627',
   '20261116005912', '20261116010733', '20261116011558',
+  '20261209100836', '20261209101418', '20261209102521', '20261211003132',
 ]);
 
 export function backfillFlags(list) {
@@ -29,7 +30,7 @@ export function backfillFlags(list) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
-  const cli = ['x', 'supabase@2.118.0'];
+  const cli = ['x', 'supabase@3.6.0'];
   const history = execFileSync('bun', [...cli, 'migration', 'list', '--output-format', 'json', ...args.filter(arg => arg !== '--skip-vault')], {
     encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'],
   });

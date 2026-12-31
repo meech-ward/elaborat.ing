@@ -304,13 +304,14 @@ function ComposerAndMarkers() {
         <GuideLabel>Comment button</GuideLabel>
         <div className="flex flex-wrap items-center gap-3">
           <CommentActionButton />
+          <CommentActionButton compact />
           <CommentActionButton size="touch" />
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <CommentActionButton attach />
           <CommentActionButton attach size="touch" />
         </div>
-        <GuideValue>Over a selection or a selected element, on an island: 32 high, 40 on phones. While a detached thread is attached again it reads Attach here, with the link icon.</GuideValue>
+        <GuideValue>Over a selection or a selected element, on an island: 32 high, 40 on phones. In a margin with no room for the word, the icon alone, with a tooltip. While a detached thread is attached again it reads Attach here, with the link icon.</GuideValue>
         <GuideLabel>Comments button</GuideLabel>
         <div className="flex flex-wrap items-center gap-3">
           <CommentsButton count={3} />

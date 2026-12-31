@@ -5,6 +5,7 @@ import { FakeProjectServer } from "../../src/features/project-storage/fakeServer
 import { RemoteError } from "../../src/features/project-storage/remote.ts"
 import { FakeAgentChanges } from "./fake-agent-changes.ts"
 import { FakeComments } from "./fake-comments.ts"
+import { FakeLiveServer, liveNotesFor, LostReply } from "./fake-live-notes.ts"
 import { FakeProjectCategories } from "./fake-project-categories.ts"
 import { FakeNoteReviewError, FakeNoteReviews, noteReviewsFor } from "./fake-note-reviews.ts"
 import { inspectImage } from "../../src/features/images/format.ts"
@@ -77,6 +78,8 @@ type Options = {
   unconfirmed?: boolean
   /** The session is over a day old, so a password change needs the emailed code (`otpCode`) first. */
   staleSession?: boolean
+  /** Live editing is switched on. ELABORATING_BROWSER_TEST_LIVE=1 switches it on for every test that does not say. */
+  live?: boolean
 }
 
 /** A passkey the stand-in Auth registered for `person`, with the browser's credential id. */
@@ -100,6 +103,8 @@ export type FakeSupabase = {
   agentChanges: FakeAgentChanges
   /** Database-backed note reviews shared by every page using this server. */
   reviews: FakeNoteReviews
+  /** Live editing, shared by every page using this server; `live.note(project, path)` is one note with its room. */
+  live: FakeLiveServer
   requests: Request[]
   /** Requests refused while offline. */
   refused: Request[]
@@ -111,12 +116,68 @@ export type FakeSupabase = {
   offline: boolean
   /** Set once the `delete-account` function has deleted the person's account. */
   accountDeleted: boolean
-  /** Push a change signal for a project over Realtime. */
-  signal(projectId: string, revision: number): void
+  /** Push a change signal for a project over Realtime. `quiet`: nothing but typing is new. */
+  signal(projectId: string, revision: number, quiet?: boolean): void
+  liveSignal(fileId: string, event?: string, payload?: object): void
   /** The Realtime topics the page has left, such as `realtime:project:<id>`. */
   left: string[]
   /** A new pass for the app in a chat's panel, as the MCP server mints one for `person`; redeem_panel_pass takes it once. */
   mintPanelPass(): string
+}
+
+/** `file_versions` as the Data API answers the app's history reads, under the reader's own access. */
+export function readVersions(server: FakeProjectServer, user: string, url: URL, accept?: string): unknown {
+  const params = url.searchParams,
+    projectId = params.get("project_id")!.slice(3),
+    project = server.projects.get(projectId)
+  if (!project || !server.role(user, project)) return []
+  const files = new Set(project.history.map(({ fileId }) => fileId)),
+    only = params.get("file_id")?.slice(3)
+  const time = (at: number) => new Date(at).toISOString()
+  let rows: Record<string, unknown>[] = [...files]
+    .filter((id) => only === undefined || id === only)
+    .flatMap((id) =>
+      server.versionsOf(projectId, id).map((row) => ({
+        file_id: id, project_id: projectId, version: row.version, path: row.path, kind: row.kind ?? "text", asset: row.asset ?? null,
+        deleted: row.content === null, content: row.content, author_id: row.author, created_at: time(row.created),
+        origin: row.origin, origin_version: row.originVersion, started_at: row.started === null ? null : time(row.started), first_version: row.first,
+        coauthors: row.coauthors.map((user_id) => ({ user_id })),
+      })),
+    )
+  const holds = (row: Record<string, unknown>, column: string, op: string, value: string) => {
+    const mine = row[column] as string | number | boolean,
+      theirs = typeof mine === "number" ? Number(value) : typeof mine === "boolean" ? value === "true" : column.endsWith("_at") ? time(Date.parse(value)) : value
+    if (op === "eq") return mine === theirs
+    if (op === "lt") return mine < theirs
+    if (op === "gte") return mine >= theirs
+    throw new Error(`No fake for ${op}`)
+  }
+  for (const [column, condition] of params) {
+    if (["select", "order", "limit"].includes(column)) continue
+    if (column === "or") {
+      // (a.lt.x,and(a.eq.x,b.lt.y)): the rows after the last one of a page.
+      const [, a, x, b, y] = /^\((\w+)\.lt\.(.+?),and\(\1\.eq\..+?,(\w+)\.lt\.(.+)\)\)$/.exec(condition)!
+      rows = rows.filter((row) => holds(row, a, "lt", x) || (holds(row, a, "eq", x) && holds(row, b, "lt", y)))
+    } else {
+      const dot = condition.indexOf(".")
+      rows = rows.filter((row) => holds(row, column, condition.slice(0, dot), condition.slice(dot + 1)))
+    }
+  }
+  const order = (params.get("order") ?? "").split(",").filter(Boolean).map((part) => part.split("."))
+  rows.sort((one, two) => {
+    for (const [column, direction] of order) {
+      const [a, b] = [one[column] as string | number, two[column] as string | number]
+      if (a !== b) return (a < b ? -1 : 1) * (direction === "desc" ? -1 : 1)
+    }
+    return 0
+  })
+  rows = rows.slice(0, Number(params.get("limit") ?? rows.length))
+  const columns = params.get("select")!.replace(/\(.*?\)/g, "").split(",").map((column) => column.split(":")[0])
+  const found = rows.map((row) => Object.fromEntries(columns.map((column) => {
+    if (!(column in row)) throw new RemoteError("access", `permission denied for column ${column}`)
+    return [column, row[column]]
+  })))
+  return accept?.includes("vnd.pgrst.object") ? found[0] : found
 }
 
 const errorStatus: Record<RemoteError["kind"], number> = { network: 503, access: 403, archived: 409, limit: 409, "account-limit": 429, "path-taken": 409, invalid: 400, unavailable: 403, "image-expired": 410 }
@@ -138,6 +199,7 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
     categories: new FakeProjectCategories(server),
     agentChanges: new FakeAgentChanges(server),
     reviews: noteReviewsFor(server),
+    live: liveNotesFor(server),
     requests: [],
     refused: [],
     passkeys: [],
@@ -150,12 +212,17 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
       panelPasses.add(pass)
       return pass
     },
-    signal(projectId, revision) {
+    signal(projectId, revision, quiet = false) {
       for (const socket of sockets) {
-        socket.send(JSON.stringify([null, null, `realtime:project:${projectId}`, "broadcast", { type: "broadcast", event: "changed", payload: { revision } }]))
+        socket.send(JSON.stringify([null, null, `realtime:project:${projectId}`, "broadcast", { type: "broadcast", event: "changed", payload: { revision, ...(quiet ? { quiet } : {}) } }]))
       }
     },
+    liveSignal(fileId, event = "changed", payload = {}) {
+      for (const socket of sockets) socket.send(JSON.stringify([null, null, `realtime:live:${fileId}`, "broadcast", { type: "broadcast", event, payload }]))
+    },
   }
+  if (options.live ?? process.env.ELABORATING_BROWSER_TEST_LIVE === "1") fake.live.enabled = true
+  fake.live.pages.push(fake)
   const json = (route: Route, body: unknown, status = 200) =>
     route.fulfill({ status, headers: CORS, contentType: "application/json", body: JSON.stringify(body) })
 
@@ -325,6 +392,15 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
       if (rpc === "rename_project") return answer(route, () => remote.renameProject(body.project_id, body.title))
       if (rpc === "save_files") return answer(route, () => remote.saveFiles(body.project_id, body.mutation_id, body.changes))
       if (FakeNoteReviews.handles(rpc)) return answer(route, () => fake.reviews.call(person.id, rpc, body))
+      if (FakeLiveServer.handles(rpc)) {
+        try {
+          return await json(route, await fake.live.rpc(person.id, rpc, body))
+        } catch (error) {
+          const { code, message, details } = error as { code?: string; message: string; details?: string | null }
+          if (!code) throw error
+          return json(route, { code, message, details, hint: null }, code === "42501" ? 403 : 400)
+        }
+      }
       if (rpc === "read_image_upload") return answer(route, async () => {
         const status = await remote.imageUploadStatus!(body.project_id, body.asset_id)
         return body.include_status ? status : status.status === "available" ? status.asset : null
@@ -387,6 +463,16 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
       }
     }
 
+    if (path === "/functions/v1/live-notes") {
+      try {
+        return await json(route, await fake.live.request(person.id, request.postDataJSON()))
+      } catch (error) {
+        if (error instanceof LostReply) return route.abort("failed")
+        const { status, body } = fake.live.failure(error)
+        return json(route, body, status)
+      }
+    }
+
     // The share Edge Function: invite an email, with or without an account.
     if (path === "/functions/v1/share") {
       const { projectId, email, role } = request.postDataJSON() ?? {}
@@ -434,6 +520,10 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
       return json(route, { results })
     }
 
+    // Version history, which orders, filters and pages the rows themselves.
+    if (path.endsWith("/file_versions") && query("project_id", "eq") && query("version", "gt") === undefined)
+      return answer(route, async () => readVersions(server, person.id, url, request.headers().accept))
+
     // Table reads (everything fits in the first page here)
     if (url.searchParams.has("or") || (path.endsWith("/project_folders") && query("path", "gt") !== undefined)) return json(route, [])
     const projectId = query("project_id", "eq")
@@ -451,6 +541,12 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
       const list = query("path", "in") ?? "()"
       const paths = [...list.slice(1, -1).matchAll(/"((?:[^"\\]|\\.)*)"|([^,]+)/g)].map((match) => match[1]?.replace(/\\(.)/g, "$1") ?? match[2])
       return answer(route, () => remote.fileEditors(projectId, paths))
+    }
+    // The last saved version of one note, for its suggestions.
+    if (projectId && path.endsWith("/project_files") && query("id", "eq")) {
+      const project = server.projects.get(projectId),
+        file = project && server.role(person.id, project) ? [...project.files.values()].find((row) => row.id === query("id", "eq")) : undefined
+      return json(route, file ? { version: file.version, content: file.content } : null)
     }
     if (projectId && path.endsWith("/project_files") && query("path", "eq")) {
       return answer(route, () => remote.requestedFile!(projectId, query("path", "eq")!, Number(query("version", "lte"))))

@@ -52,8 +52,9 @@ Developer first, friendly for everyone.
   native canvas. Manual canvas edits survive regeneration.
 - **Projects** that hold files and folders. Each user has their own projects,
   invisible to everyone else unless shared.
-- **Personal project categories**, such as Video scripts or Work, with a
-  category overview and filters. A project can be in several categories;
+- **Personal project categories**, such as Video scripts or Work, which can
+  hold other categories, with a category overview and filters. A project can be
+  in several categories;
   project sharing stays independent. See [project categories](project-categories.md).
 - **No lock-in.** Any project downloads as a .zip of its files, exactly as
   saved, and a .zip or a folder imports as a new project.
@@ -63,6 +64,8 @@ Developer first, friendly for everyone.
   the shared content without signing in.
 - **Offline drafts.** Edits live in the browser until saved. Saves are
   revision-checked, and conflicts are recovered visibly, never overwritten.
+  Typing in one note together is [being built](live-notes.md) and not in the
+  editor yet.
 - **Search** across every project a user can read, keyword and semantic
   (hybrid search).
 - **An assistant on your own ChatGPT plan** (local runs for now). It writes
@@ -112,7 +115,9 @@ Developer first, friendly for everyone.
   the visitor to sign in, without granting project membership. Private project
   comments stay private. Owners and their agents can review link threads in
   the project, including retired links. Agent answers to link feedback stay
-  private to the owner. See [unlisted file sharing](file-sharing.md).
+  private to the owner. A link opens with the reading settings its owner chose,
+  and each reader can change them for themselves. See
+  [unlisted file sharing](file-sharing.md).
 - **Roles:** viewer (the default), commenter, editor, plus the owner. The
   owner can hand the project to a member who has accepted it, whatever their
   role: that person becomes the owner, with permanent delete, and the old

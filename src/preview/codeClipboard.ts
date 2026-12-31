@@ -20,13 +20,13 @@ export function handleCodeCopyRequest<Port extends CopyPort>(args: {
   source: unknown;
   expectedSource: unknown;
   session: string;
-  revision: number;
   port: Port;
   currentPort: () => Port | null;
   activation: { isActive: boolean } | undefined;
   writeText: (text: string) => Promise<void>;
 }): void {
-  const checked = checkChildMessage(args);
+  // What is copied is the code on screen, or typed there: the note's version does not matter.
+  const checked = checkChildMessage({ ...args, revision: -1 });
   if (!checked.ok || checked.message.kind !== 'copy-code' || args.currentPort() !== args.port) return;
   const { session, request, text } = checked.message;
   const answer = (ok: boolean) => {

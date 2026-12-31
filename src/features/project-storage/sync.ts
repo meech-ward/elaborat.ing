@@ -1,3 +1,4 @@
+import { copyBatch, copyPath, roomFor, withoutRoom, type CopyLabel } from "./conflictCopies"
 import type { ProjectDatabase, StorageTransaction } from "./database"
 import { safeSyncErrorDetail, stoppedSyncMessage } from "./syncDiagnostics"
 import {
@@ -15,6 +16,7 @@ import {
   type SaveChange,
 } from "./model"
 import { RemoteError, type ProjectRemote, type RemoteProject, type SaveResult } from "./remote"
+import { firstSave, type Item } from "./saveOrder"
 
 /**
  * Keeps projects on this device in step with the server.
@@ -33,7 +35,8 @@ import { RemoteError, type ProjectRemote, type RemoteProject, type SaveResult } 
  */
 
 export type SyncOutcome =
-  | { status: "synced"; projectId: string }
+  /** `notice`: a kept copy found no room in the project (`waiting`: it is still on this device, for when there is). Everything else is synced. */
+  | { status: "synced"; projectId: string; notice?: string; waiting?: true }
   | { status: "offline"; projectId: string; message: string }
   | { status: "incomplete"; projectId: string; message: string }
   | { status: "stopped"; projectId: string; reason: NonNullable<LocalProject["syncError"]>; message: string }
@@ -46,7 +49,15 @@ export type Lock = <T>(name: string, work: () => Promise<T>) => Promise<T>
 export function defaultLock(): Lock {
   const local = new Map<string, Promise<unknown>>()
   return async <T>(name: string, work: () => Promise<T>): Promise<T> => {
-    if (typeof navigator !== "undefined" && navigator.locks) return navigator.locks.request(name, work) as Promise<T>
+    if (typeof navigator !== "undefined" && navigator.locks) {
+      return navigator.locks.request(name, () => {
+        const running = work()
+        // The caller gets a failure from the request. Firefox, leaving the
+        // page while the work stops, can also report this promise as uncaught.
+        running.catch(() => {})
+        return running
+      }) as Promise<T>
+    }
     const previous = local.get(name) ?? Promise.resolve()
     const next = previous.then(work, work)
     local.set(name, next.catch(() => {}))
@@ -62,14 +73,25 @@ export type DownloadOptions = {
 }
 
 export type ConflictChoice = "mine" | "theirs" | "both"
-export type ConflictResolution = { retainedPaths: string[] }
+/**
+ * Where the version a choice replaced is kept. `inHistory`: the project has no
+ * room for a copy, so only the file's version history has it. `nowAt`: the
+ * file went to another name, the one it has on the server, as when the name
+ * it was given here is taken there.
+ */
+export type ConflictResolution = { retainedPaths: string[]; inHistory?: true; nowAt?: string }
 
 /** A guard against a bug turning one sync into an endless loop; normal syncs stop long before. */
 const MAX_ROUNDS = 1000
+/** How often one sync puts changes on top of newer text while people type in the same note. The next sync tries again. */
+const MAX_LIVE_MERGES = 6
 
 export class ProjectSync {
   private listeners = new Set<(event: SyncEvent) => void>()
   private readonly imageTransfers = new Map<string, import("./cacheRemoteImages").ImageTransfer>()
+
+  /** The newest revision each project's title, role and archived state were taken from: a list on its way can be from before what the person just changed. */
+  private readonly described = new Map<string, number>()
 
   constructor(
     private readonly db: ProjectDatabase,
@@ -149,12 +171,18 @@ export class ProjectSync {
   async refresh(): Promise<RemoteProject[]> {
     // Read before asking for the list: a project the server creates while the list is on its way is not in it.
     const local = (await this.db.listProjects(this.partition)).filter((project) => project.created)
+    const described = new Map(this.described)
     const remote = await this.remote.listProjects()
     const byId = new Map(remote.map((entry) => [entry.id, entry]))
     // A project no longer listed was deleted by its owner, or the person's access ended.
     const gone = local.filter((project) => !byId.has(project.id) && project.syncError !== "deleted").map((project) => project.id)
     const deleted = new Set(gone.length > 0 ? await this.remote.deletedProjects(gone) : [])
-    for (const project of local) await this.takeDetails(project, byId.get(project.id) ?? null, deleted.has(project.id))
+    for (const project of local) {
+      const entry = byId.get(project.id) ?? null
+      // Nor is one the person was invited to again and accepted meanwhile.
+      if (!entry && this.described.get(project.id) !== described.get(project.id)) continue
+      await this.takeDetails(project, entry, deleted.has(project.id))
+    }
     return remote
   }
 
@@ -177,10 +205,15 @@ export class ProjectSync {
    * removes it while a refresh is on its way.
    */
   private async updateDetails(projectId: string, entry: RemoteProject | null, deleted = false): Promise<void> {
+    if (entry) {
+      if (entry.revision < (this.described.get(projectId) ?? 0)) return
+      this.described.set(projectId, entry.revision)
+    }
     const updated = await this.updateProject(projectId, async (current, tx) => {
       if (!entry) return { ...current, syncError: deleted || current.syncError === "deleted" ? "deleted" : "access-lost", syncErrorDetail: null }
-      // A re-invited viewer or commenter can follow new revisions again.
-      // Keep a stopped upload and its mutation ID until editing is allowed.
+      // Someone who can only read it again has access too, unless a change of
+      // theirs still waits, also one half sent: the server would refuse it, so
+      // it stays stopped here until they may edit again.
       const resumed = (current.syncError === "archived" && !entry.archived_at)
         || (current.syncError === "access-lost" && (canEdit(entry.role) || await hasNoLocalChanges(tx, current)))
       return {
@@ -301,6 +334,9 @@ export class ProjectSync {
 
   private async push(startId: string): Promise<SyncOutcome> {
     let projectId = startId
+    let liveMerges = 0
+    let notice: string | undefined
+    const held = new Set<string>()
     for (let round = 0; round < MAX_ROUNDS; round++) {
       const step = await this.db.transaction(this.partition, "readwrite", async (tx) => {
         const project = await tx.getProject(projectId)
@@ -310,14 +346,20 @@ export class ProjectSync {
         if (project.pending) return { kind: "send" as const, pending: project.pending }
         if (project.pendingTitle !== null) return { kind: "rename" as const, title: project.pendingTitle }
         if (!canEdit(project.role)) return { kind: "done" as const }
-        const pending = await nextBatch(tx, project)
+        const files = await tx.listFiles(projectId)
+        if (await settleLeftovers(tx, projectId, files)) return { kind: "settled" as const }
+        const pending = await nextBatch(tx, project, files.filter((file) => !held.has(file.localId)))
         if (!pending) return { kind: "done" as const }
         await tx.putProject({ ...project, pending })
         return { kind: "send" as const, pending }
       })
 
-      if (step.kind === "done") return { status: "synced", projectId }
+      if (step.kind === "done") return { status: "synced", projectId, ...(notice ? { notice } : {}), ...(held.size > 0 ? { waiting: true as const } : {}) }
       if (step.kind === "stopped") return { status: "stopped", projectId, reason: step.reason, message: stoppedSyncMessage(step.reason, step.detail) }
+      if (step.kind === "settled") {
+        this.emit({ type: "changed", projectId })
+        continue
+      }
       try {
         if (step.kind === "create") {
           let summary: RemoteProject
@@ -344,6 +386,7 @@ export class ProjectSync {
           })
         } else if (step.kind === "rename") {
           const summary = await this.remote.renameProject(projectId, step.title)
+          this.described.set(projectId, summary.revision)
           await this.updateProject(projectId, (project) => ({
             ...project,
             title: summary.title,
@@ -355,16 +398,39 @@ export class ProjectSync {
           step.pending = await this.uploadPendingImages(projectId, step.pending)
           const result = await this.remote.saveFiles(projectId, step.pending.mutationId, step.pending.changes)
           if (result.status === "conflict") await this.cacheRemoteImages(projectId, result.conflicts.flatMap((conflict) => conflict.current?.asset ? [conflict.current.asset] : []))
-          await this.acknowledge(projectId, step.pending, result)
+          const { merged, rest } = await this.putLiveTogether(projectId, step.pending, result)
+          if (rest) await this.acknowledge(projectId, step.pending, rest)
+          if (merged && ++liveMerges === MAX_LIVE_MERGES) {
+            this.emit({ type: "changed", projectId })
+            return { status: "incomplete", projectId, message: "Others are typing in this note. Your changes are on this device and will be sent again." }
+          }
         }
       } catch (error) {
         if (!(error instanceof RemoteError)) throw error
+        const without = step.kind === "send" && error.kind === "limit" ? await this.goOnWithout(projectId, step.pending) : null
+        if (without) {
+          for (const localId of without.held) held.add(localId)
+          notice = without.notice
+          this.emit({ type: "changed", projectId })
+          continue
+        }
         const stopped = await this.handleError(projectId, step.kind === "send" ? step.pending : null, error)
         if (stopped) return stopped
       }
       this.emit({ type: "changed", projectId })
     }
     return { status: "incomplete", projectId, message: "More changes are waiting. Sync again to send them." }
+  }
+
+  /** Go on without kept copies the project has no room for, so they never stop the rest. Null for any other batch. */
+  private goOnWithout(projectId: string, pending: PendingSave) {
+    return this.db.transaction(this.partition, "readwrite", async (tx) => {
+      const project = await tx.getProject(projectId)
+      if (!project || project.pending?.mutationId !== pending.mutationId) return null
+      const without = await withoutRoom(tx, projectId, pending)
+      if (without) await tx.putProject({ ...project, pending: null })
+      return without
+    })
   }
 
   private async handleError(projectId: string, pending: PendingSave | null, error: RemoteError): Promise<SyncOutcome | null> {
@@ -432,6 +498,13 @@ export class ProjectSync {
     await cacheRemoteImages(this.db, this.remote, this.partition, projectId, assets, () => this.emit({type: "changed", projectId}), signal, this.imageTransfers)
   }
 
+  /** Settle what the refused save changed in notes people edit live. `rest` is what is left to acknowledge. */
+  private async putLiveTogether(projectId: string, pending: PendingSave, result: SaveResult): Promise<{ merged: boolean; rest: SaveResult | null }> {
+    if (result.status === "saved" || !result.conflicts.some(({ current }) => current?.live)) return { merged: false, rest: result }
+    const { mergeLive } = await import("./liveMerge")
+    return mergeLive(this.db, this.partition, projectId, pending, result)
+  }
+
   private async acknowledge(projectId: string, pending: PendingSave, result: SaveResult): Promise<void> {
     await this.db.transaction(this.partition, "readwrite", async (tx) => {
       const project = await tx.getProject(projectId)
@@ -497,10 +570,20 @@ export class ProjectSync {
         return
       }
       for (const [localId, mark] of marks) {
-        const file = files.get(localId)!
+        const known = files.get(localId)!
+        const deleted = known.content === null && !known.draft
+        // Settling one file of a diagram can have put this one back already.
+        const file = deleted ? await recordNow(tx, projectId, known) : known
+        if (!file || (await leftName(tx, projectId, file, pending, mark.stale))) continue
         // Only the path is taken: the server's copy of this file is still the one this device has.
         const current = mark.stale ? mark.current : file.base ? { id: file.base.id, version: file.base.version, content: file.base.content, ...(file.base.kind === "image" ? { kind: "image" as const, asset_id: file.base.asset_id, asset: file.base.asset } : {}) } : null
-        await tx.putFile({ ...file, conflict: { current, pathTaken: mark.pathTaken } })
+        if (deleted) {
+          await letOtherDeviceWin(tx, projectId, file, current)
+          continue
+        }
+        // The server has nothing under the name it was sent for. Where it went, the pull that follows finds out (pullFiles.ts).
+        const base = file.base && current === null && !mark.pathTaken ? { ...file.base, path: file.path } : file.base
+        await tx.putFile({ ...file, base, conflict: { current, pathTaken: mark.pathTaken } })
       }
       await tx.putProject({ ...project, pending: null })
     })
@@ -521,9 +604,12 @@ export class ProjectSync {
       const folder = pending.folders.some((candidate) => candidate.path === detail && candidate.local)
         ? (await tx.listFolders(projectId)).find((candidate) => candidate.path === detail)
         : undefined
-      if (file) {
+      if (file && (await leftName(tx, projectId, file, pending, false))) {
+        // Sent again under the name it has now.
+      } else if (file) {
         const current = file.base ? { id: file.base.id, version: file.base.version, content: file.base.content, ...(file.base.kind === "image" ? { kind: "image" as const, asset_id: file.base.asset_id, asset: file.base.asset } : {}) } : null
-        await tx.putFile({ ...file, conflict: { current, pathTaken: true } })
+        if (file.content === null && !file.draft) await letOtherDeviceWin(tx, projectId, file, current)
+        else await tx.putFile({ ...file, conflict: { current, pathTaken: true } })
       } else if (folder) {
         if (folder.base) await tx.putFolder({ ...folder, local: true })
         else await tx.deleteFolder(projectId, folder.path)
@@ -631,62 +717,46 @@ export class ProjectSync {
   }
 
   /**
-   * Settle a conflicted file.
+   * Settle a conflicted file, with its companions: a diagram's source, canvas
+   * and layout are one choice, since the workbench shows only its source.
    * - mine: keep this device's version; the next sync replaces the server's.
    *   Not possible when the path is taken: move the file to another path instead.
-   * - theirs: take the server's copy, retaining this device's version beside it.
-   * - both: keep this device's version as a new file next to it, and take the server's.
+   * - theirs, both: take the server's version.
+   * The source can be gone already, when only the canvas was changed here and
+   * the diagram was renamed on another device: the choice is about what is left.
+   * The version not chosen is copied beside it first, in the same
+   * transaction, so a write that fails leaves the conflict as it was. The
+   * choice waits for no sync: conflicted files are never being sent, and a
+   * pull reads each file again in the transaction that changes it.
    */
   async resolve(projectId: string, path: string, choice: ConflictChoice): Promise<ConflictResolution> {
-    const retainedPaths = await this.locked(projectId, () =>
-      this.db.transaction(this.partition, "readwrite", async (tx) => {
-        const file = await tx.getFile(projectId, path)
-        if (!file?.conflict) throw new Error(`${path} has no conflict to resolve.`)
-        const { current, pathTaken } = file.conflict
-        const retainedPaths: string[] = []
-        // Copy before resolving, in the same transaction. A quota/write failure
-        // leaves the conflict and both originals intact. Drafts remain drafts.
-        const retain = async (other: boolean) => {
-          const source = other ? current : file
-          if (!source || (source.content === null && (other || !file.draft))) return
-          const copy = await copyPath(tx, projectId, file.path, other ? "other copy" : "my copy")
-          const originals = [file.path, ...companionPaths(file.path)]
-          const destinations = [copy, ...companionPaths(copy)]
-          const batch = crypto.randomUUID()
-          for (let i = 0; i < originals.length; i++) {
-            const member = i === 0 ? file : await tx.getFile(projectId, originals[i])
-            if (!member) continue
-            const version = other ? member.conflict ? member.conflict.current : member.base : member
-            if (!version || (version.content === null && (other || !member.draft))) continue
-            await tx.putFile({
-              ...member, localId: crypto.randomUUID(), path: destinations[i],
-              content: version.content, kind: version.kind ?? "text",
-              asset_id: version.asset_id ?? null, asset: version.asset ?? null,
-              base: null, batch, draft: other ? null : member.draft, conflict: null,
-            })
-            retainedPaths.push(destinations[i])
-          }
-        }
+    const resolution = await this.db.transaction(this.partition, "readwrite", async (tx) => {
+      const members: LocalFile[] = []
+      for (const name of [path, ...companionPaths(path)]) {
+        const member = await tx.getFile(projectId, name)
+        if (member) members.push(member)
+      }
+      // A shape moved on two devices leaves the source as it was: only its hidden files are then in conflict.
+      if (!members.some((member) => member.conflict)) throw new Error(`${path} has no conflict to resolve.`)
+      const taken = choice === "mine" && members.find((member) => member.conflict?.pathTaken)
+      if (taken) throw new Error(`${taken.path} is taken on the server. Keep both to save yours under another name.`)
+      const retained = await retain(tx, projectId, path, members, choice === "mine" ? "other copy" : "my copy")
+      for (const member of members) {
         if (choice === "mine") {
-          if (pathTaken) throw new Error(`${path} is taken on the server. Keep both, or move the file to another path.`)
-          await retain(true)
-          const serverPath = file.base?.path ?? file.path
-          const base = current ? { id: current.id, path: serverPath, version: current.version, content: current.content, ...(current.kind === "image" ? { kind: "image" as const, asset_id: current.asset_id, asset: current.asset } : {}) } : null
-          if (base === null && file.content === null) {
-            if (file.draft) await tx.putFile({ ...file, base: null, conflict: null, batch: null })
-            else await tx.deleteFile(projectId, file.path)
-          } else {
-            await tx.putFile({ ...file, base, conflict: null })
-          }
-          return retainedPaths
-        }
-        await retain(false)
-        await takeTheirs(tx, projectId, file, current)
-        return retainedPaths
-      }),
-    )
+          if (member.conflict) await keepMine(tx, projectId, member, member.conflict.current)
+        } else if (member.conflict) await takeTheirs(tx, projectId, member, isRenamedThere(member) ? member.base : member.conflict.current)
+        // Changed only here: it goes back too, so the server's source never gets this device's layout.
+        else if (isDirty(member) || member.draft) await takeTheirs(tx, projectId, member, member.base)
+      }
+      if (choice === "mine") return retained
+      const own = members.find((member) => member.path === path)
+      const now = await recordNow(tx, projectId, own ?? members[0])
+      // A diagram's code can have gone to its new name ahead of what was changed here, which is there now too.
+      const nowAt = own || !now ? now?.path : companionPaths(now.path)[0]
+      return nowAt !== undefined && nowAt !== path && (await tx.getFile(projectId, nowAt)) ? { ...retained, nowAt } : retained
+    })
     this.emit({ type: "changed", projectId })
-    return { retainedPaths }
+    return resolution
   }
 }
 
@@ -697,8 +767,7 @@ async function hasNoLocalChanges(tx: StorageTransaction, project: LocalProject):
 }
 
 /** The next group of changes to send, or null when everything is synced. */
-async function nextBatch(tx: StorageTransaction, project: LocalProject): Promise<PendingSave | null> {
-  const files = await tx.listFiles(project.id)
+async function nextBatch(tx: StorageTransaction, project: LocalProject, files: LocalFile[]): Promise<PendingSave | null> {
   const folders = (await tx.listFolders(project.id)).filter((folder) => folder.local !== folder.base)
   const folderChange = (folder: LocalFolder): SaveChange => ({ op: folder.local ? "mkdir" : "rmdir", path: folder.path })
   for (const group of groupFiles(files)) {
@@ -709,16 +778,24 @@ async function nextBatch(tx: StorageTransaction, project: LocalProject): Promise
     const batches = new Set(group.flatMap((file) => (file.batch === null ? [] : [file.batch])))
     const withFiles = folders.filter((folder) => folder.batch !== null && batches.has(folder.batch))
     if (members.length + withFiles.length > MAX_ENTRIES) throw new Error("Too many files were changed together to sync at once.")
+    const items = await firstSave(tx, project.id, [
+      ...members.map((file): Item => ({
+        change: changeFor(file),
+        file,
+        sent: {
+          localId: file.localId,
+          sentPath: file.content === null ? null : file.path,
+          sentContent: file.content,
+          ...(file.kind === "image" ? { kind: "image" as const, asset_id: file.asset?.id ?? null, asset: file.asset } : {}),
+        },
+      })),
+      ...withFiles.map((folder): Item => ({ change: folderChange(folder), folder: { path: folder.path, local: folder.local } })),
+    ])
     return {
       mutationId: crypto.randomUUID(),
-      changes: [...members.map(changeFor), ...withFiles.map(folderChange)],
-      files: members.map((file) => ({
-        localId: file.localId,
-        sentPath: file.content === null ? null : file.path,
-        sentContent: file.content,
-        ...(file.kind === "image" ? { kind: "image" as const, asset_id: file.asset?.id ?? null, asset: file.asset } : {}),
-      })),
-      folders: withFiles.map((folder) => ({ path: folder.path, local: folder.local })),
+      changes: items.map((item) => item.change),
+      files: items.flatMap((item) => item.sent ?? []),
+      folders: items.flatMap((item) => item.folder ?? []),
     }
   }
   // A folder saved with files waits for them, so the server never has one without the other.
@@ -797,13 +874,87 @@ function changeFor(file: LocalFile): SaveChange {
   }
 }
 
+/**
+ * This file has another name on the server now (pullFiles.ts finds out). The
+ * version there is taken as this device last had it, under that name: the
+ * next pull brings anything newer.
+ */
+const isRenamedThere = (file: LocalFile) =>
+  file.conflict !== null && file.conflict.current === null && !file.conflict.pathTaken && file.base !== null && file.base.path !== file.path
+
+/** The server's copy of a file: what it had when the save was refused, or what this device last saw. */
+const serverCopy = (file: LocalFile) => (file.conflict ? file.conflict.current : file.base)
+
+/** Both versions of a file are the same, with no unsaved edits: choosing one loses nothing. */
+function sameVersions(file: LocalFile): boolean {
+  const other = serverCopy(file)
+  return other !== null && !file.draft && other.content === file.content && (other.kind ?? "text") === (file.kind ?? "text") && (other.asset?.id ?? null) === (file.asset?.id ?? null)
+}
+
+/**
+ * Copy the version a choice replaces to free names beside it: "my copy" is
+ * this device's, with its unsaved edits still unsaved, and "other copy" the
+ * server's. Companions are copied together, so a copied diagram opens as it
+ * was; one whose source that side does not have (another device made a
+ * drawing with the name of this diagram's canvas) is copied without it.
+ * Returns the new paths, the chosen file's first; none when that version has
+ * nothing in conflict, or when both are the same.
+ */
+async function retain(tx: StorageTransaction, projectId: string, path: string, members: LocalFile[], label: CopyLabel): Promise<ConflictResolution> {
+  if (members.every(sameVersions)) return { retainedPaths: [] }
+  const versions = members.flatMap((member) => {
+    const version = label === "my copy" ? member : serverCopy(member)
+    const draft = label === "my copy" ? member.draft : null
+    return version && (version.content !== null || draft) ? [{ member, version, draft }] : []
+  })
+  if (versions[0]?.member.path !== path && !versions.some(({ member }) => member.conflict)) return { retainedPaths: [] }
+  if (label === "other copy" && !roomFor(await tx.listFiles(projectId), versions.map(({ version }) => version))) return { retainedPaths: [], inHistory: true }
+  const from = [path, ...companionPaths(path)]
+  const copy = await copyPath(tx, projectId, path, label)
+  const to = [copy, ...companionPaths(copy)]
+  const batch = copyBatch(label)
+  const retainedPaths: string[] = []
+  for (const { member, version, draft } of versions) {
+    const target = to[from.indexOf(member.path)]
+    await tx.putFile({
+      ...member,
+      localId: crypto.randomUUID(),
+      path: target,
+      base: null,
+      content: version.content,
+      kind: version.kind ?? "text",
+      asset_id: version.asset_id ?? null,
+      asset: version.asset ?? null,
+      batch,
+      draft,
+      conflict: null,
+    })
+    retainedPaths.push(target)
+  }
+  return { retainedPaths }
+}
+
+/** Keep this device's version of a conflicted file: the next sync saves it over the server's copy, or adds it again. */
+async function keepMine(tx: StorageTransaction, projectId: string, file: LocalFile, conflicting: FileConflict["current"]) {
+  const current = await dropTwins(tx, projectId, file, conflicting)
+  const base = current ? { id: current.id, path: file.base?.path ?? file.path, version: current.version, content: current.content, ...(current.kind === "image" ? { kind: "image" as const, asset_id: current.asset_id, asset: current.asset } : {}) } : null
+  if (base !== null || file.content !== null) await tx.putFile({ ...file, base, conflict: null })
+  // Deleted on both sides; keep only an unsaved draft, if any.
+  else if (file.draft) await tx.putFile({ ...file, base: null, conflict: null, batch: null })
+  else await tx.deleteFile(projectId, file.path)
+}
+
 /** Drop this device's changes to a conflicted file and take the server's copy (or its absence). */
-async function takeTheirs(tx: StorageTransaction, projectId: string, file: LocalFile, current: FileConflict["current"]) {
+async function takeTheirs(tx: StorageTransaction, projectId: string, file: LocalFile, conflicting: FileConflict["current"]) {
+  const current = await dropTwins(tx, projectId, file, conflicting)
   await tx.deleteFile(projectId, file.path)
   if (current === null) return
   const serverPath = file.base?.path ?? file.path
-  const occupant = await tx.getFile(projectId, serverPath)
-  if (occupant) throw new Error(`${serverPath} is used by another file on this device. Move that file first.`)
+  if (await tx.getFile(projectId, serverPath)) {
+    // Another file has its old place, and meets the server's copy when it syncs.
+    await pullAgainFrom(tx, projectId, current.version - 1)
+    return
+  }
   await tx.putFile({
     ...file,
     path: serverPath,
@@ -818,23 +969,94 @@ async function takeTheirs(tx: StorageTransaction, projectId: string, file: Local
   })
 }
 
-/** A free sibling path for a kept copy: "notes/a (my copy).md", then "(my copy 2)" and so on. */
-async function copyPath(tx: StorageTransaction, projectId: string, path: string, label: string): Promise<string> {
-  const files = await tx.listFiles(projectId), folders = await tx.listFolders(projectId)
-  const occupied = new Set([...files.map(file => file.path), ...folders.map(folder => folder.path)])
-  // A directory may exist only implicitly through one of its children.
-  for (const name of [...occupied]) {
-    for (let slash = name.indexOf("/"); slash !== -1; slash = name.indexOf("/", slash + 1)) occupied.add(name.slice(0, slash))
+/**
+ * The server can have moved a file this device knows by another name onto the
+ * path in conflict. One file on the server is one file here: that other
+ * record goes when nothing changed in it (its unsaved edits stay), and keeps
+ * the server's file when it has changes to send or a choice of its own to
+ * make. Returns the server's copy, or null when another record keeps it.
+ */
+async function dropTwins(tx: StorageTransaction, projectId: string, file: LocalFile, current: FileConflict["current"]): Promise<FileConflict["current"]> {
+  if (current === null) return null
+  const twins = (await tx.listFiles(projectId)).filter((other) => other.localId !== file.localId && other.base?.id === current.id)
+  if (twins.some((twin) => twin.base!.version > current.version || isDirty(twin) || twin.conflict)) {
+    await pullAgainFrom(tx, projectId, current.version - 1)
+    return null
   }
-  const slash = path.lastIndexOf("/")
-  const dir = path.slice(0, slash + 1)
-  const name = path.slice(slash + 1)
-  const dot = name.indexOf(".")
-  const stem = dot > 0 ? name.slice(0, dot) : name
-  const extension = dot > 0 ? name.slice(dot) : ""
-  for (let n = 1; n < 1000; n++) {
-    const candidate = `${dir}${stem} (${label}${n > 1 ? ` ${n}` : ""})${extension}`
-    if ([candidate, ...companionPaths(candidate)].every(path => !occupied.has(path))) return candidate
+  for (const twin of twins) await dropRecord(tx, projectId, twin)
+  // This device may never have seen the file itself, or what became of it since.
+  await pullAgainFrom(tx, projectId, current.version - 1)
+  return current
+}
+
+/** Forget a file's saved copy here, not its unsaved edits. */
+async function dropRecord(tx: StorageTransaction, projectId: string, file: LocalFile) {
+  // An unsaved picture is saved against the copy it was made on, and now there is none.
+  if (file.draft) await tx.putFile({ ...file, base: null, content: null, batch: null, draft: file.draft.asset ? { ...file.draft, token: null } : file.draft })
+  else await tx.deleteFile(projectId, file.path)
+}
+
+/** Have the next pull look at everything after this revision again. */
+async function pullAgainFrom(tx: StorageTransaction, projectId: string, revision: number) {
+  const project = await tx.getProject(projectId)
+  if (project && project.revision > revision) await tx.putProject({ ...project, revision })
+}
+
+/**
+ * The refused save was about a name this file has left while the save was on
+ * its way: a new file, or one whose move was refused. It is sent under its
+ * name of now, so there is nothing to choose. Forgets a new file deleted since.
+ */
+async function leftName(tx: StorageTransaction, projectId: string, file: LocalFile, pending: PendingSave, stale: boolean): Promise<boolean> {
+  const sent = pending.files.find((entry) => entry.localId === file.localId)
+  if (!sent || sent.sentPath === null || sent.sentPath === file.path || (file.base && stale)) return false
+  if (!file.base && file.content === null && !file.draft) await tx.deleteFile(projectId, file.path)
+  return true
+}
+
+/** A file's record as it is now, when the transaction may have put it back at its old path. Null when it is gone. */
+async function recordNow(tx: StorageTransaction, projectId: string, file: LocalFile): Promise<LocalFile | null> {
+  for (const path of [file.path, file.base?.path]) {
+    const found = path === undefined ? null : await tx.getFile(projectId, path)
+    if (found?.localId === file.localId) return found
   }
-  throw new Error("Could not find a free name for the copy.")
+  return null
+}
+
+/**
+ * A file deleted here was edited or deleted on another device too. There is
+ * no version of it here to choose, and nothing in the explorer to choose it
+ * from, so the other device's change stands: an edited file comes back, with
+ * the rest of its diagram. When a newer file here has its old place, that
+ * file meets the change instead. A file nobody else changed (only the name it
+ * had here was taken) stays deleted, and the deletion is sent.
+ */
+async function letOtherDeviceWin(tx: StorageTransaction, projectId: string, file: LocalFile, current: FileConflict["current"]): Promise<void> {
+  if (current && file.base?.id === current.id && file.base.version === current.version) {
+    await tx.putFile({ ...file, conflict: null })
+    return
+  }
+  await takeTheirs(tx, projectId, file, current)
+  if (!current) return
+  for (const name of companionPaths(file.path)) {
+    const other = await tx.getFile(projectId, name)
+    if (!other?.base || other.content !== null || other.draft || other.conflict) continue
+    const place = await tx.getFile(projectId, other.base.path)
+    if (!place || place.localId === other.localId) await takeTheirs(tx, projectId, other, other.base)
+  }
+}
+
+/**
+ * Settle what an earlier version of the app left behind: deletions in
+ * conflict, and an older record of a file that has a newer one here. The pull
+ * that follows brings anything newer. True when there were any.
+ */
+async function settleLeftovers(tx: StorageTransaction, projectId: string, files: LocalFile[]): Promise<boolean> {
+  const stuck = files.filter((file) => file.conflict && file.content === null && !file.draft)
+  for (const file of stuck) await letOtherDeviceWin(tx, projectId, file, file.conflict!.current)
+  const newest = new Map<string, number>()
+  for (const { base } of files) if (base) newest.set(base.id, Math.max(base.version, newest.get(base.id) ?? 0))
+  const old = files.filter((file) => file.base && file.base.version < newest.get(file.base.id)! && !isDirty(file) && !file.conflict)
+  for (const file of old) await dropRecord(tx, projectId, file)
+  return stuck.length + old.length > 0
 }

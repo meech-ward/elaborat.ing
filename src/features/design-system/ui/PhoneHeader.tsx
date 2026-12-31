@@ -7,8 +7,9 @@ import { cn } from "@/lib/utils"
  * The phone's header over the open file: `back` (a RoundIconButton) at the
  * top left and the file's controls at the top right, 14 from the edges and 8
  * apart, floating over the file. Only the controls take the pointer; the file
- * shows and scrolls between them. Put it in a positioned parent, or pass
- * `relative` to keep it in the flow.
+ * shows and scrolls between them. `title` goes between the two, where the
+ * file leaves room for it. Put it in a positioned parent, or pass `relative`
+ * to keep it in the flow.
  */
 export function PhoneHeader({ back, title, children, className, ref }: { back?: ReactNode; title?: ReactNode; children?: ReactNode; className?: string; ref?: Ref<HTMLDivElement> }) {
   return (

@@ -11,6 +11,9 @@ test('only reviewed gaps in the published histories can use include-all', () => 
   for (const id of ['20261110211124', '20261116005912']) {
     assert.deepEqual(backfillFlags(history([id,''], ['20261117180717','20261117180717'])), ['--include-all']);
   }
+  const live = ['20261209100836', '20261209101418', '20261209102521', '20261211003132'].map(id => [id, '']);
+  assert.deepEqual(backfillFlags(history(...live, ['20261223072116','20261223072116'], ['20261225190000',''])), ['--include-all']);
+  assert.throws(() => backfillFlags(history(['20261209100837',''], ['20261223072116','20261223072116'])), /Unexpected historical/);
   assert.throws(() => backfillFlags(history(['20260101000000',''], ['20261117180717','20261117180717'])), /Unexpected historical/);
 });
 test('rejects remote-only versions and unrecognized history', () => {

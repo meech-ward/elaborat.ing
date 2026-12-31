@@ -33,3 +33,27 @@ test('code no-op preserves CRLF and edits preserve indentation and longer closin
   const next = source.slice(0, leaf.from) + insert + source.slice(leaf.to);
   expect((await instrumentMdxSource(next)).leaves.find(entry => entry.code)?.code?.value).toBe('const after = 2;\nconst next = 3;');
 });
+
+test('text beside or inside an address is written by what stands around it, as in a table cell', async () => {
+  const source = '| https://example.com/a_b | **bold** | [words](https://example.org) |\n| --- | --- | --- |\n| a | b | c |\n';
+  const { leaves } = await instrumentMdxSource(source);
+  const write = (expected: string, value: string) => encodeTextLeaf(leaves.find((leaf) => leaf.expected === expected)!, value, 'mdx');
+  expect(write('https://example.com/a_b', 'https://example.com/a_b_c')).toBe('https://example.com/a_b_c');
+  expect(write('bold', 'https://example.com/a_')).toBe('https:/\\/example.com/a\\_');
+  expect(write('words', 'https://example.com/a_b')).toBe('https://example.com/a\\_b');
+});
+
+test('a letter right after formatted text in a table cell leaves the formatting closed', async () => {
+  for (const [cell, value, written] of [
+    ['**x!**', 'more', '**x!**&#109;ore'],
+    ['**x!**', ' more', '**x!** more'],
+    ['**bold**', 's', '**bold**s'],
+    ['_soft_', 'er', '_soft_&#101;r'],
+  ]) {
+    const source = `| ${cell} |\n| - |\n`;
+    const { leaves } = await instrumentMdxSource(source);
+    const leaf = leaves.find((leaf) => leaf.from === leaf.to)!;
+    const next = source.slice(0, leaf.from) + encodeTextLeaf(leaf, value, 'mdx') + source.slice(leaf.to);
+    expect(next).toBe(`| ${written} |\n| - |\n`);
+  }
+});
