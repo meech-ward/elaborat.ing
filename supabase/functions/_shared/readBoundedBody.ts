@@ -11,7 +11,7 @@ export async function readBoundedBody(
   source: Request | Response,
   maxBytes: number,
   tooLarge: string,
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
   const discard = source instanceof Response ? maxBytes : Math.max(maxBytes, DISCARD)
   const declared = Number(source.headers.get('content-length'))
   const over = declared > maxBytes
