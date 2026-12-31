@@ -203,6 +203,24 @@ Deno.test('a batch is refused before any handler runs, so it sends no challenge'
   assertEquals(sent.length, 0)
 })
 
+Deno.test('a request larger than a probe sends is refused, also without a declared length', async () => {
+  const { sent, fetcher } = network(echo)
+  const { handler } = probe(fetcher)
+  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'events/subscribe', params: { ...subscribeParams(), padding: 'x'.repeat(64 * 1024) } })
+  for (const sending of [body, new Blob([body]).stream()]) {
+    const response = await handler(
+      new Request('https://site.test/mcp-probe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+        body: sending,
+      })
+    )
+    assertEquals(response.status, 413)
+    assertEquals((await response.json()).error.message, 'The request is too large.')
+  }
+  assertEquals(sent.length, 0)
+})
+
 Deno.test('at most two challenges run at once; another subscribe fails as busy without calling out', async () => {
   let open!: () => void
   const gate = new Promise<void>((resolve) => (open = resolve))

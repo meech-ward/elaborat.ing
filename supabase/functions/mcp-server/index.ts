@@ -1,6 +1,6 @@
 import 'jsr:@supabase/functions-js@2.108.2/edge-runtime.d.ts'
 
-import { createMcpHandler, McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
+import { createMcpHandler, McpServer } from 'npm:@modelcontextprotocol/server@2.3.1'
 import { pipeline } from 'npm:@supabase/middleware@0.5.0'
 import {
   withOAuthProtectedResource,
@@ -9,13 +9,14 @@ import {
 } from 'npm:@supabase/server@1.6.0'
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.108.2'
 
+import { boundedRequest } from '../_shared/boundedRequest.ts'
 import { postToCallback } from '../_shared/callbacks.ts'
 import { lazyEmbedder, type ModelSession } from '../_shared/embedder.ts'
 import { FILE_FORMAT_INSTRUCTIONS } from '../_shared/fileFormats.ts'
 import { EVENT_CAPABILITIES, type EventsContext, registerEvents } from './events.ts'
 import { registerTools, type ToolContext } from './tools/index.ts'
 import { embedViewEnabled } from './tools/panel.ts'
-import { limitToolCalls } from './tools/limits.ts'
+import { limitToolCalls, MAX_INPUT_ELEMENTS, MAX_REQUEST_BYTES, REQUEST_TOO_LARGE } from './tools/limits.ts'
 
 // An MCP server as a single Supabase Edge Function, composed as a pipeline:
 //
@@ -84,7 +85,7 @@ const CORS_HEADERS: Record<string, string> = {
 function createServer(context: ToolContext, events: EventsContext): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, description: SERVER_DESCRIPTION, version: '1.0.0' },
-    { instructions: SERVER_INSTRUCTIONS, capabilities: EVENT_CAPABILITIES }
+    { instructions: SERVER_INSTRUCTIONS, capabilities: EVENT_CAPABILITIES, maxToolInputElements: MAX_INPUT_ELEMENTS }
   )
 
   // Counts each tool call against the user's limit before the tool runs.
@@ -127,10 +128,11 @@ async function handleMcp(request: Request, ctx: SupabaseContext): Promise<Respon
           post: postToCallback,
         }
       ),
-    { onerror: (error) => console.error('MCP request failed', error) }
+    { maxRequestBodySize: MAX_REQUEST_BYTES, onerror: (error) => console.error('MCP request failed', error) }
   )
 
-  return handler.fetch(request)
+  const bounded = await boundedRequest(request, MAX_REQUEST_BYTES, REQUEST_TOO_LARGE)
+  return bounded instanceof Response ? bounded : handler.fetch(bounded)
 }
 
 // The handler is passed inline so TypeScript infers its context from the entries.

@@ -1,6 +1,6 @@
-import type { McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
+import type { McpServer } from 'npm:@modelcontextprotocol/server@2.3.1'
 import { generateKeyBetween, generateNKeysBetween } from 'npm:fractional-indexing@3.2.0'
-import { z } from 'npm:zod@4.4.3'
+import { z } from 'npm:zod@4.6.7'
 
 import { completeElements, DrawError, MAX_SIZED_WIDTH } from './drawingCompletion.ts'
 import { path, projectId } from './projects.ts'

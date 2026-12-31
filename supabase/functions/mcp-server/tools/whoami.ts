@@ -1,5 +1,5 @@
-import type { McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
-import { z } from 'npm:zod@4.4.3'
+import type { McpServer } from 'npm:@modelcontextprotocol/server@2.3.1'
+import { z } from 'npm:zod@4.6.7'
 
 import { jsonResult } from './result.ts'
 import type { ToolContext } from './types.ts'

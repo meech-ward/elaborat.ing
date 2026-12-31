@@ -1,4 +1,4 @@
-import type { CallToolResult } from 'npm:@modelcontextprotocol/server@2.0.0'
+import type { CallToolResult } from 'npm:@modelcontextprotocol/server@2.3.1'
 
 // Shared helpers for building MCP tool results, so every tool returns the same
 // shape and signals failure the same way.

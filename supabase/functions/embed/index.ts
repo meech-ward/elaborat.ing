@@ -2,7 +2,7 @@ import 'jsr:@supabase/functions-js@2.108.2/edge-runtime.d.ts'
 
 import postgres from 'npm:postgres@3.4.9'
 import { withSupabase } from 'npm:@supabase/server@1.6.0'
-import { z } from 'npm:zod@4.4.3'
+import { z } from 'npm:zod@4.6.7'
 
 import { lazyEmbedder, type ModelSession } from '../_shared/embedder.ts'
 import { JobSchema, newWorker, processBatch } from './jobs.ts'

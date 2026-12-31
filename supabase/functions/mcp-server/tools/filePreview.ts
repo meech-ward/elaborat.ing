@@ -1,7 +1,7 @@
-import type { CallToolResult, McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
+import type { CallToolResult, McpServer } from 'npm:@modelcontextprotocol/server@2.3.1'
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.108.2'
 import { z } from 'zod/mini'
-import { z as mcpZod } from 'npm:zod@4.4.3'
+import { z as mcpZod } from 'npm:zod@4.6.7'
 import {
   FULL_PREVIEW_REGION, MAX_PREVIEW_BASE64_CHARS, MAX_PREVIEW_PNG_BYTES,
   MAX_PREVIEW_RESULT_CHARS, PREVIEW_PROFILE, PREVIEW_TIMEOUT_MS,

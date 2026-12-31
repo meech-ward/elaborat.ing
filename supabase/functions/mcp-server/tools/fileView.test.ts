@@ -1,8 +1,8 @@
 import { assert, assertEquals, assertFalse, assertMatch, assertStringIncludes } from 'jsr:@std/assert@1.0.19'
 import { PhotonImage } from 'npm:@cf-wasm/photon@0.4.0/node'
 import LZString from 'npm:lz-string@1.5.0'
-import { Client } from 'npm:@modelcontextprotocol/client@2.0.0'
-import { type CallToolResult, InMemoryTransport, McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
+import { Client } from 'npm:@modelcontextprotocol/client@2.3.1'
+import { type CallToolResult, InMemoryTransport, McpServer } from 'npm:@modelcontextprotocol/server@2.3.1'
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.108.2'
 
 import { CARD_SCRIPT, CARD_STYLE } from './cardEditorScript.ts'

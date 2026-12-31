@@ -1,4 +1,4 @@
-import type { McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
+import type { McpServer } from 'npm:@modelcontextprotocol/server@2.3.1'
 
 import { registerAppendToNote } from './appendToNote.ts'
 import { registerCommentTools } from './comments.ts'
