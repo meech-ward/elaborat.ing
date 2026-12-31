@@ -424,6 +424,26 @@ test("only the owner deletes permanently, it needs a connection, and a project o
   expect(server.calls.filter((call) => call.method === "deleteProject").map((call) => call.args)).toEqual([[shared], [mine]])
 })
 
+test("email invitations preserve pending and accepted roles, including concurrent attempts", async () => {
+  const server = new FakeProjectServer()
+  const { library: here } = library(server)
+  const id = await here.create("Shared")
+  await here.syncProject(id)
+  server.emails.set(OTHER, "alex@example.com")
+  server.share(id, OTHER, "editor")
+  await expect(here.invite(id, " Alex@Example.com ", "viewer")).rejects.toThrow("already has access")
+  const pending = await Promise.allSettled([
+    here.invite(id, "sam@example.com", "commenter"), here.invite(id, "SAM@example.com", "viewer"),
+  ])
+  expect(pending.filter(item => item.status === "fulfilled")).toHaveLength(1)
+  expect(server.invitationEmails).toHaveLength(1)
+  await expect(here.invite(id, "Sam@example.com", "editor")).rejects.toThrow("already invited")
+  expect(await here.members(id)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ userId: OTHER, role: "editor", invited: false }),
+    expect.objectContaining({ email: "sam@example.com", role: server.invitationEmails[0]!.role, invited: true }),
+  ]))
+})
+
 test("members lists who a project is shared with, and the owner changes a role and removes an invitation", async () => {
   const server = new FakeProjectServer()
   const { library: here } = library(server)

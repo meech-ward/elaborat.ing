@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { personName } from "@/features/auth/accountName"
-import type { Member, ProjectLibrary } from "@/features/project-storage/library"
+import { invitationProblem, type Member, type ProjectLibrary } from "@/features/project-storage/library"
 import type { MemberRole } from "@/features/project-storage/remote"
 import { LazyTransferOwnershipDialog } from "./LazyTransferOwnershipDialog"
 
@@ -113,7 +113,9 @@ export function MembersDialog({ library, projectId, title, owner: ownedWhenOpene
   const changeRole = (member: Member, role: MemberRole) => {
     if (pending || role === member.role) return
     const name = nameOf(member)
-    if (role === "editor" && !window.confirm(`Make ${name} an editor of ${title}? ${EDITOR_WARNING}`)) return
+    const question = role === "editor" ? `Make ${name} an editor of ${title}? ${EDITOR_WARNING}`
+      : `Change ${name}’s role in ${title} to ${role}?`
+    if (!window.confirm(question)) return
     // Show the choice at once; the list is read again once the server answers.
     setMembers((current) => current?.map((entry) => (entry.userId === member.userId ? { ...entry, role } : entry)) ?? null)
     void change(member, role, member.invited ? `${name} is now invited as ${aRole(role)}.` : `${name} is now ${aRole(role)}.`, "Role not changed")
@@ -122,9 +124,10 @@ export function MembersDialog({ library, projectId, title, owner: ownedWhenOpene
   const invite = async () => {
     const address = email.trim()
     if (pending || !address) return
-    if (members?.some((member) => member.email?.toLowerCase() === address.toLowerCase())) {
+    const duplicate = members && invitationProblem(members, address)
+    if (duplicate) {
       setNotice(null)
-      setError(`${address} already has access. Change their role in the list.`)
+      setError(duplicate)
       return
     }
     if (inviteRole === "editor" && !window.confirm(`Invite ${address} to ${title} as an editor? ${EDITOR_WARNING}`)) return

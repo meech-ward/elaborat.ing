@@ -63,6 +63,11 @@ test("the owner sees a member and an invitation, changes the member's role, and 
   await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused()
   await expectNoAxeViolations(page)
 
+  page.once("dialog", confirmation => void confirmation.dismiss())
+  await chooseRole(dialog, "Role for member@example.com", "Viewer")
+  await expect(dialog.getByLabel("Role for member@example.com")).toContainText("Editor")
+  expect(server.projects.get(id)!.members.get(MEMBER)?.role).toBe("editor")
+  page.once("dialog", confirmation => void confirmation.accept())
   await chooseRole(dialog, "Role for member@example.com", "Viewer")
   await expect(dialog.getByRole("status")).toHaveText("member@example.com is now a viewer.")
   expect(server.projects.get(id)!.members.get(MEMBER)?.role).toBe("viewer")

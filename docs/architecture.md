@@ -646,8 +646,10 @@ a dialog naming the new owner.
 **Decision: sharing by email goes through one Edge Function.** The owner
 invites an email with the `share` Edge Function, which refuses agents' tokens
 (people share, agents don't) and checks, as the caller, that they own the
-project. An email that has an account gets the usual invitation
-(`share_project`, as the caller), and no email. For an email without one, the
+project. Both paths use the insert-only `record_email_invitation` operation.
+A duplicate returns a conflict and preserves the current role and acceptance.
+Changing the role of a listed member uses a separate, confirmed `share_project`
+operation. An existing account gets no email. For an email without one, the
 function calls Auth's admin invite with its own service key, which creates the
 account and sends the invite email (`supabase/templates/invite.html`, naming
 who invited them and the project), then records the invitation for the new

@@ -27,10 +27,6 @@ function fake({ limit = 50, accounts = { 'bob@example.com': BOB } as Record<stri
       const prepared: Prepared = { member_id: accounts[args.email] ?? null, title: 'Team notes', inviter_email: 'owner@example.com' }
       return { data: prepared, error: null }
     },
-    shareProject: async (args) => {
-      calls.push(['shareProject', args])
-      return { data: { project_id: args.project_id }, error: null }
-    },
     inviteUserByEmail: async (email, options) => {
       calls.push(['inviteUserByEmail', { email, ...options }])
       return { data: { user: { id: NEW } }, error: null }
@@ -67,7 +63,7 @@ Deno.test('a project the caller cannot read is refused the same way', async () =
   assertEquals(calls.map(([name]) => name), ['readProject'])
 })
 
-Deno.test('an email with an account gets the usual invitation, as the caller, and no email', async () => {
+Deno.test('an email with an account uses the same insert-only invitation without sending mail', async () => {
   const { deps, calls } = fake()
   const response = await handleShare(owner, { ...body, email: 'Bob@Example.com', role: 'viewer' }, deps)
   assertEquals(response.status, 200)
@@ -75,7 +71,7 @@ Deno.test('an email with an account gets the usual invitation, as the caller, an
   assertEquals(calls, [
     ['readProject', PROJECT],
     ['prepare', { inviter_id: OWNER, project_id: PROJECT, email: 'bob@example.com' }],
-    ['shareProject', { project_id: PROJECT, member_id: BOB, member_role: 'viewer' }],
+    ['record', { inviter_id: OWNER, project_id: PROJECT, member_id: BOB, member_role: 'viewer' }],
   ])
 })
 
@@ -95,6 +91,16 @@ Deno.test('an email without an account gets an invitation email naming the owner
   ])
 })
 
+for (const email of ['BoB@EXAMPLE.COM', 'new@example.com']) {
+  Deno.test(`a duplicate write for ${email} reports a conflict instead of changing a role`, async () => {
+    const { deps } = fake()
+    deps.record = async () => ({ data: null, error: { code: 'PT409', message: 'Already invited' } })
+    const response = await handleShare(owner, { ...body, email }, deps)
+    assertEquals(response.status, 409)
+    assertEquals(await response.json(), { error: 'Already invited' })
+  })
+}
+
 Deno.test('past the daily limit, the owner gets a clear refusal and nobody is invited', async () => {
   const { deps, calls } = fake({ limit: 2 })
   assertEquals((await handleShare(owner, body, deps)).status, 200)
@@ -102,7 +108,7 @@ Deno.test('past the daily limit, the owner gets a clear refusal and nobody is in
   const response = await handleShare(owner, { ...body, email: 'third@example.com' }, deps)
   assertEquals(response.status, 429)
   assertEquals(await response.json(), { error: 'You have reached the limit of 50 invitations a day. Try again in 5 hours.' })
-  assertEquals(calls.filter(([name]) => name === 'inviteUserByEmail' || name === 'shareProject').length, 2)
+  assertEquals(calls.filter(([name]) => name === 'record').length, 2)
   assertEquals(calls.at(-1)?.[0], 'prepare')
 })
 

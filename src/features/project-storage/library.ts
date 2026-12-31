@@ -47,6 +47,14 @@ export type DeletedProject = { id: string; title: string; unsaved: number }
 /** A project someone shared with this account, waiting for it to accept. */
 export type Invitation = { projectId: string; title: string; role: RemoteInvitation["role"] }
 
+export function invitationProblem(members: readonly Member[], address: string): string | null {
+  const email = address.trim().toLowerCase()
+  const existing = members.find(member => member.email?.trim().toLowerCase() === email)
+  if (!existing) return null
+  const status = existing.invited ? "is already invited" : "already has access"
+  return `${address.trim()} ${status}. Change their role in the list.`
+}
+
 /** Someone with access to a project, or invited to it. */
 export type Member = {
   userId: string
@@ -552,7 +560,9 @@ export class ProjectLibrary {
    */
   async invite(projectId: string, email: string, role: MemberRole): Promise<void> {
     try {
-      await this.remote.inviteByEmail(projectId, email, role)
+      const problem = invitationProblem(await this.members(projectId), email)
+      if (problem) throw new Error(problem)
+      await this.remote.inviteByEmail(projectId, email.trim(), role)
     } catch (error) {
       if (error instanceof RemoteError && error.kind === "network") throw new Error("Inviting someone needs a connection. Try again when you are online.")
       throw error

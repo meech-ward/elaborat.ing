@@ -286,6 +286,7 @@ export class FakeProjectServer {
       this.emails.set(member, address)
       this.invitationEmails.push({ to: address, projectId, role })
     }
+    if (project.members.has(member)) throw new RemoteError("invalid", "Already a member or invited. Change their role in Project access.")
     this.setMember(user, projectId, member, role)
   }
 
