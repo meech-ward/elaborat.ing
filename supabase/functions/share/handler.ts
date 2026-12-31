@@ -60,7 +60,7 @@ function refusal(error: DbError): Response {
       return refuse(400, error.message)
     default:
       console.error('share: database error', error.code, error.message)
-      return refuse(500, 'The project could not be shared. Try again.')
+      return refuse(500, 'We couldn’t confirm the invitation. Check current access.')
   }
 }
 

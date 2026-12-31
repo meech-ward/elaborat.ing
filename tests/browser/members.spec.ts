@@ -126,6 +126,46 @@ const EDITOR_WARNING = "Editors can change and delete files, and their agents ca
 const shareCalls = (fake: FakeSupabase) =>
   fake.requests.filter((request) => request.url().endsWith("/functions/v1/share")).map((request) => request.postDataJSON())
 
+test("a 500 after recording an invitation shows the refreshed member without suggesting a second send", async ({ page, appErrors }) => {
+  const server = new FakeProjectServer()
+  const id = await sharedProject(server, person.id, "Ridge")
+  await fakeSupabase(page, { server })
+  await signedIn(page)
+  const dialog = await openMembers(page, "Ridge")
+  const invite = dialog.getByRole("button", { name: "Invite", exact: true })
+  const address = dialog.getByLabel("Invite by email")
+  let requests = 0
+  await page.route("**/functions/v1/share", async route => {
+    const body = route.request().postDataJSON()
+    requests++
+    const headers = { "Access-Control-Allow-Origin": "*" }
+    if (body.email === "invalid@example.com") {
+      return route.fulfill({ status: 400, headers, json: { error: "Enter an email address" } })
+    }
+    await server.remote(person.id).inviteByEmail(id, body.email, body.role)
+    await route.fulfill({ status: 500, headers, json: { error: "The project could not be shared. Try again." } })
+  })
+
+  appErrors.expect("Not invited: Enter an email address")
+  await address.fill("invalid@example.com")
+  await invite.click()
+  await expect(dialog.getByRole("alert")).toHaveText("Not invited: Enter an email address")
+  expect(server.invitationEmails).toHaveLength(0)
+
+  appErrors.expect("We couldn’t confirm the change")
+  await address.fill("new@example.com")
+  await invite.click()
+  await expect(dialog.getByLabel("Role for new@example.com")).toContainText("Viewer")
+  await expect(dialog.getByRole("alert")).toContainText("We couldn’t confirm the change")
+  await expect(dialog.getByRole("alert")).not.toContainText(/Not invited|Try again/i)
+  appErrors.expect("new@example.com is already invited")
+  await address.fill("new@example.com")
+  await invite.click()
+  await expect(dialog.getByRole("alert")).toContainText("already invited")
+  expect(requests).toBe(2)
+  expect(server.invitationEmails).toHaveLength(1)
+})
+
 test("a lost invitation response and unavailable refresh leave only Check access until membership is known", async ({ page, appErrors }) => {
   const server = new FakeProjectServer()
   const id = await sharedProject(server, person.id, "Ridge")

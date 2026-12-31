@@ -137,9 +137,21 @@ Deno.test('when Auth cannot send the email, no invitation is recorded and the re
   assertEquals(calls.some(([name]) => name === 'record'), false)
 })
 
+Deno.test('a lost recorder reply leaves one invitation and an uncertain result', async () => {
+  const { deps } = fake()
+  const recorded: string[] = []
+  deps.record = async ({ member_id }) => {
+    recorded.push(member_id)
+    return { data: null, error: { message: 'Connection lost after commit' } }
+  }
+  const response = await handleShare(owner, { ...body, email: 'bob@example.com' }, deps)
+  assertEquals([response.status, await response.json()], [500, { error: 'We couldn’t confirm the invitation. Check current access.' }])
+  assertEquals(recorded, [BOB])
+})
+
 Deno.test('an unexpected database error is not shown to the caller', async () => {
   const { deps } = fake()
   deps.prepare = async () => ({ data: null, error: { code: 'XX000', message: 'internal detail' } })
   const response = await handleShare(owner, body, deps)
-  assertEquals([response.status, await response.json()], [500, { error: 'The project could not be shared. Try again.' }])
+  assertEquals([response.status, await response.json()], [500, { error: 'We couldn’t confirm the invitation. Check current access.' }])
 })

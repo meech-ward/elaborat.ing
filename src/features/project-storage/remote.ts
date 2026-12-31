@@ -132,7 +132,7 @@ export function classify(error: PostgrestLikeError): RemoteError {
 }
 
 /** A refusal from an Edge Function, whose body is `{ error }`, in the same terms as the database's. */
-async function classifyFunctionError(error: unknown): Promise<RemoteError> {
+async function classifyFunctionError(error: unknown, operation: "images" | "share"): Promise<RemoteError> {
   // Already loaded: the client that made the request came from it. A static
   // import would put supabase-js in every page's first paint.
   const { FunctionsHttpError } = await import("@supabase/supabase-js")
@@ -141,6 +141,9 @@ async function classifyFunctionError(error: unknown): Promise<RemoteError> {
   const body: unknown = await response.json().catch(() => null)
   const parsed = z.object({ error: z.string() }).safeParse(body)
   const message = parsed.success ? parsed.data.error : error.message
+  // The recorder can commit and lose its reply inside the share service.
+  // Treat a server failure like a lost response, even with older error text.
+  if (operation === "share" && response.status >= 500) return new RemoteError("network", message)
   if (response.status === 401 || response.status === 403) return new RemoteError("access", message)
   if (response.status === 410) return new RemoteError("image-expired", message)
   if (response.status === 429) return new RemoteError("account-limit", message)
@@ -274,7 +277,7 @@ export class SupabaseProjectRemote implements ProjectRemote {
     } catch (error) {
       throw new RemoteError("network", error instanceof Error ? error.message : String(error))
     }
-    if (response.error) throw await classifyFunctionError(response.error)
+    if (response.error) throw await classifyFunctionError(response.error, "images")
     const verified = z.object({ asset: ImageAssetSchema }).parse(response.data).asset
     if (verified.id !== asset.id || verified.sha256 !== asset.sha256 || verified.byte_length !== bytes.size || verified.media_type !== asset.media_type || verified.width !== asset.width || verified.height !== asset.height) throw new RemoteError("invalid", "The uploaded image does not match the local image.")
     return verified
@@ -335,7 +338,7 @@ export class SupabaseProjectRemote implements ProjectRemote {
     } catch (error) {
       throw new RemoteError("network", error instanceof Error ? error.message : String(error))
     }
-    if (response.error) throw await classifyFunctionError(response.error)
+    if (response.error) throw await classifyFunctionError(response.error, "share")
     z.object({ projectId: z.uuid(), email: z.string() }).parse(response.data)
   }
 

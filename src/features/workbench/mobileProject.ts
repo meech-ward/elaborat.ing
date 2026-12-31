@@ -20,6 +20,7 @@ const command = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("storage") }),
   z.object({ kind: z.literal("rename"), title: z.string().check(z.trim(), z.minLength(1), z.maxLength(160)) }),
   z.object({ kind: z.literal("invite"), email: z.email(), role: memberRole }),
+  // Decode older commands so they can receive a refreshed list. A write still requires the original stamp.
   z.object({ kind: z.literal("change-role"), userId: z.uuid(), previous: memberRole, invitedAt: z.optional(z.string()), role: memberRole }),
   z.object({ kind: z.literal("versions"), path: z.string().check(z.minLength(1), z.maxLength(1024)), before: z.optional(z.string().check(z.regex(/^\d{4}-\d{2}-\d{2}$/))) }),
   z.object({ kind: z.literal("deleted"), before: z.optional(z.object(file)) }),
@@ -58,7 +59,7 @@ export async function runProjectCommand(id: string, context: ProjectContext, inp
         if (data.kind === "invite") await library.invite(id, data.email, data.role)
         else {
           const member = (await library.members(id)).find(row => row.userId === data.userId)
-          if (!member || member.role !== data.previous || (data.invitedAt && member.invitedAt !== data.invitedAt)) {
+          if (!member || member.role !== data.previous || !data.invitedAt || member.invitedAt !== data.invitedAt) {
             throw new Error("Access has changed. Check the current role before changing it.")
           }
           await library.changeRole(id, member, data.role)

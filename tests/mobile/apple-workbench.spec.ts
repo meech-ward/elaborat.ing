@@ -182,6 +182,38 @@ test("project access protects existing roles and a direct visit identifies its o
   expect(fake.server.invitationEmails).toEqual([])
 })
 
+test("a replacement invitation requires its own stamp even when the role is unchanged", async ({ page }) => {
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const id = crypto.randomUUID()
+  const account = fake.server.remote(person.id)
+  await account.createProject(id, "Access")
+  await signedIn(page)
+  await install(page)
+  await page.goto(phoneOrigin + "/projects/" + id)
+  await expect.poll(() => report(page, "catalog")).toMatchObject({ projectId: id, access: { owner: true } })
+  const members = fake.server.projects.get(id)!.members
+  for (const stamp of ["missing", "empty", "stale", "fresh"]) {
+    const userId = crypto.randomUUID()
+    fake.server.invite(id, userId, "viewer")
+    const original = members.get(userId)!.invitedAt
+    await account.shareProject(id, userId, null)
+    fake.server.invite(id, userId, "viewer")
+    const current = members.get(userId)!.invitedAt
+    expect(current).not.toBe(original)
+    const invitedAt = stamp === "missing" ? undefined : stamp === "empty" ? "" : stamp === "stale" ? original : current
+    const command = { kind: "change-role", userId, previous: "viewer", role: "editor", invitedAt }
+    const { key } = await report(page, "catalog") as { key: string }
+    const result = await send(page, "files", { action: "project", key, command })
+    const role = stamp === "fresh" ? "editor" : "viewer"
+    if (stamp !== "fresh") expect.soft(result, stamp).toMatchObject({ error: expect.stringContaining("Access has changed") })
+    expect.soft(result, stamp).toMatchObject({ members: expect.arrayContaining([
+      expect.objectContaining({ userId, role, invitedAt: current, invited: true }),
+    ]) })
+    expect.soft(members.get(userId), stamp).toEqual({ role, invitedAt: current, acceptedAt: null })
+  }
+  expect(fake.server.calls.filter(call => call.method === "changeMemberRole")).toHaveLength(1)
+})
+
 test("a guarded Back reports the refused request before a retry can commit", async ({ page, appErrors }) => {
   const fake = await fakeSupabase(page, { origin: phoneBackend })
   const id = crypto.randomUUID()
