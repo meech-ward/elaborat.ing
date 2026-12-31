@@ -47,6 +47,7 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
   @Published private(set) var busy = false
   @Published private(set) var failure: String?
   @Published private(set) var retry = false
+  @Published private(set) var expired = false
   @Published private(set) var text = ""
   var selection: NSRange {
     if let discussion, let draft = drafts[discussion.key] { return draft.selection }
@@ -71,7 +72,10 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
         receivedClose = true
         return
       }
-      guard !retry else { return }
+      if retry {
+        keepReplyLocally()
+        return
+      }
       discussion = nil
       busy = false
       text = ""
@@ -88,6 +92,7 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
       return
     }
     receivedClose = false
+    expired = false
     let previous = discussion
     discussion = next
     if previous?.scope != next.scope {
@@ -157,8 +162,22 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
     text = ""
   }
 
+  // The thread can disappear while its reply is unconfirmed. The draft
+  // and submission outlive this sheet and are keyed to the original thread.
+  private func keepReplyLocally() {
+    workspace.navigation?.cancelDiscussionLink()
+    expired = true
+    failure = "This discussion is no longer available. Your reply may have been sent."
+  }
+
   func leave(_ action: String) {
     guard let discussion, !busy else { return }
+    if expired, let navigation = workspace.navigation {
+      navigation.cancelDiscussionLink()
+      retry = false
+      apply(nil, in: navigation)
+      return
+    }
     let draft = text
     var command = ["action": action]
     if CommentInput(draft).canTransferDraft {
@@ -194,6 +213,11 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
         guard let current = self.discussion, current.scope == discussion.scope else { return }
         busy = false
         failure = error.localizedDescription
+        if retry && (receivedClose || action == "close") {
+          keepReplyLocally()
+          if controller == nil { leave("close") }
+          return
+        }
         // A swipe already removed the sheet. Restore the draft and the error
         // if the editor could not accept it, just as Done would keep them open.
         if controller == nil, let navigation = workspace.navigation, navigation.presentedViewController == nil {
@@ -204,7 +228,7 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
   }
 
   func post() {
-    guard let discussion, !busy, discussion.canWrite, CommentInput(text).canPost else { return }
+    guard let discussion, !expired, !busy, discussion.canWrite, CommentInput(text).canPost else { return }
     let previous = submissions[discussion.key]
     let submission = previous ?? Submission(text: text)
     submissions[discussion.key] = submission
@@ -222,6 +246,12 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
         )
         guard submissions[discussion.key]?.id == submission.id else { return }
         if !reply.ok {
+          if reply.expired == true, self.discussion?.scope == discussion.scope {
+            busy = false
+            retry = true
+            keepReplyLocally()
+            return
+          }
           // An offline retry says nothing about the original submission.
           if previous == nil, reply.notSubmitted == true { submissions.removeValue(forKey: discussion.key) }
           throw WorkspaceFailure.message(reply.error ?? "Couldn’t post this comment.")
@@ -247,6 +277,7 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
 private struct CommentSheet: View {
   @ObservedObject var comments: Comments
   @FocusState private var composing: Bool
+  @State private var copied = false
 
   @Environment(\.verticalSizeClass) private var heightClass
   @Environment(\.dynamicTypeSize) private var textSize
@@ -317,19 +348,21 @@ private struct CommentSheet: View {
           }
           .accessibilityIdentifier("comment-composer")
           .accessibilityLabel(newComment ? "Comment" : "Reply")
-        Button {
-          comments.post()
-        } label: {
-          Label(
-            comments.retry ? "Retry" : "Post comment",
-            systemImage: comments.retry ? "arrow.clockwise.circle.fill" : "arrow.up.circle.fill"
-          )
-          .labelStyle(.iconOnly)
-          .font(.system(size: 34))
-          .frame(width: 44, height: 44)
-          .contentShape(Rectangle())
+        if !comments.expired {
+          Button {
+            comments.post()
+          } label: {
+            Label(
+              comments.retry ? "Retry" : "Post comment",
+              systemImage: comments.retry ? "arrow.clockwise.circle.fill" : "arrow.up.circle.fill"
+            )
+            .labelStyle(.iconOnly)
+            .font(.system(size: 34))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+          }
+          .disabled(comments.busy || !thread.canWrite || !input.canPost)
         }
-        .disabled(comments.busy || !thread.canWrite || !input.canPost)
       }
       .padding(2)
       .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 24))
@@ -360,11 +393,11 @@ private struct CommentSheet: View {
                 }
                 if !thread.attached {
                   Text("The passage has changed.").foregroundStyle(.secondary)
-                  if thread.canAttach == true {
+                  if !comments.expired, thread.canAttach == true {
                     Button("Attach to new text") { comments.leave("attach") }.disabled(comments.busy)
                   }
                 }
-                if thread.moreMessages == true {
+                if !comments.expired, thread.moreMessages == true {
                   Button("Show full discussion") { comments.leave("web") }
                 }
                 ForEach(thread.messages) { messageRow($0) }
@@ -375,6 +408,14 @@ private struct CommentSheet: View {
           }
           if let message = comments.failure { Text(message).font(.callout).foregroundStyle(.red) }
           if thread.canWrite || !comments.text.isEmpty { composer(for: thread) }
+          if comments.retry {
+            Button {
+              UIPasteboard.general.string = comments.text
+              copied = true
+            } label: {
+              Label(copied ? "Reply copied" : "Copy reply", systemImage: copied ? "checkmark" : "doc.on.doc")
+            }.frame(minHeight: 44)
+          }
         }
         .padding(.horizontal)
         .padding(.vertical, heightClass == .compact ? 4 : 16)
@@ -388,13 +429,15 @@ private struct CommentSheet: View {
               Label("Close discussion", systemImage: "xmark").labelStyle(.iconOnly)
             }.disabled(comments.busy)
           }
-          ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-              if thread.canReveal { Button("Show passage") { comments.leave("reveal") } }
-              Button("More actions") { comments.leave("web") }
-            } label: {
-              Label("Comment actions", systemImage: "ellipsis")
-            }.disabled(comments.busy)
+          if !comments.expired {
+            ToolbarItem(placement: .topBarTrailing) {
+              Menu {
+                if thread.canReveal { Button("Show passage") { comments.leave("reveal") } }
+                Button("More actions") { comments.leave("web") }
+              } label: {
+                Label("Comment actions", systemImage: "ellipsis")
+              }.disabled(comments.busy)
+            }
           }
         }
         .onAppear { composing = thread.mode == "compose" && thread.canWrite && !UIAccessibility.isVoiceOverRunning }

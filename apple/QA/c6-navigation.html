@@ -8,14 +8,16 @@
 const projectId = "0f2062d7-f573-48e1-afbf-02e31f0178dd"
 const root = "/projects/" + projectId
 const scope = crypto.randomUUID()
-const profile = location.pathname.endsWith("c6-restore.html")
+const shared = location.pathname === "/"
+const profile = shared || location.pathname.endsWith("c6-restore.html")
   ? "91fc38b0-8271-4c47-819c-aa280ad14966" : crypto.randomUUID()
 const catalog = { projectId, key:crypto.randomUUID(), lifetime:crypto.randomUUID(), title:"Travel",
   canManage:true, access:{owner:true, online:true, prepared:true} }
 const emit = (name, detail) => dispatchEvent(new CustomEvent("elaborating:" + name + ":v1", {detail}))
-const back = location.pathname.endsWith("c6-back.html")
+const shortcut = location.pathname.endsWith("c6-shortcut.html")
+const back = shortcut || location.pathname.endsWith("c6-back.html")
 const direct = /c6-(direct|restore)\.html$/.test(location.pathname)
-const viaHome = location.pathname.endsWith("c6-via-home.html")
+const viaHome = shared || shortcut || location.pathname.endsWith("c6-via-home.html")
 history.replaceState({}, "", viaHome ? "/" : back || direct ? root : root + "/A.md")
 const home = {scope, profile, identity:crypto.randomUUID(), snapshot:crypto.randomUUID(), kind:"account", offline:false,
   loaded:true, total:1, deleted:0, invitations:0, offset:0, query:"", rows:[{
@@ -24,12 +26,15 @@ const home = {scope, profile, identity:crypto.randomUUID(), snapshot:crypto.rand
 function library() { if (location.pathname === "/") emit("library-state", home) }
 addEventListener("elaborating:library-probe:v1", library)
 addEventListener("elaborating:library-command:v1", ({detail:{command, reply}}) => {
+  if (shortcut && command.action === "check-access") return reply({ok:true})
+  if (shortcut && command.action === "find") return reply({ok:true,files:[{projectId,path:"Research/Plan.md"}]})
   if (command.action !== "open" || command.projectId !== projectId) return reply({ok:false})
   history.replaceState({}, "", root)
   reply({ok:true})
 })
 let refused
-const member = { userId:crypto.randomUUID(), name:"Alex", role:"viewer", invited:false }
+const member = { userId:crypto.randomUUID(), name:"Alex (alex@example.com)", role:"viewer", invited:false, invitedAt:"2026-12-10T00:00:00Z" }
+const other = { ...member, userId:crypto.randomUUID(), name:"Alex (other@example.com)" }
 const file = () => location.pathname.slice(root.length + 1)
 function publish() {
   if (file()) emit("chrome-state", {scope, path:file(), title:file(), surface:"document", dirty:false, saveEnabled:false, actions:[]})
@@ -39,10 +44,10 @@ addEventListener("elaborating:file-request:v1", ({detail:q}) => {
   if (q.action === "probe") q.reply(location.pathname === "/" ? null : { ...catalog, route:location.pathname, profile })
   if (q.action === "project") {
     const cmd = q.command
-    if (cmd.kind === "change-role" && member.userId === cmd.userId && member.role === cmd.previous) {
+    if (cmd.kind === "change-role" && member.userId === cmd.userId && member.invitedAt === cmd.invitedAt && member.role === cmd.previous) {
       member.role = cmd.role
     } else if (cmd.kind !== "access") return q.reply({error:"Unexpected change"})
-    q.reply({ members:[member] })
+    q.reply({ members:[other,member] })
   }
   if (q.action === "browse") q.reply({rows:[],total:0})
 })
@@ -84,6 +89,14 @@ addEventListener("elaborating:navigate:v1", event => {
     if (back) emit("departure-refused", {request:refused, reason:"Obsolete refusal"})
     history.replaceState({nativeDeparture:request}, "", destination)
     library()
+    return
+  }
+  if (shortcut) {
+    history.replaceState({}, "", destination)
+    publish()
+    const button = document.querySelector("button")
+    button.textContent = "Check attachment"
+    button.onclick = () => { button.textContent = "Still attached" }
     return
   }
   history.replaceState({}, "", destination)

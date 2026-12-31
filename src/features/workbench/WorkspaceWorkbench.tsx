@@ -1184,6 +1184,7 @@ export function WorkspaceWorkbench({
     projectId, href, title: projectName, directories,
     visible: visiblePaths, drafts: draftPaths, problem: listError ?? invalidLink,
     failedPath: linkProblem && targetPath ? targetPath : undefined,
+    failedAttempt: locationProblem?.href === href ? locationProblem : undefined,
     // The native alert already says the file couldn't open. The web banner
     // includes the path in its heading as well as in the missing-file error.
     openError: !conflictingIdentity && locationProblem?.href === href && locationProblem.missingPath === targetPath

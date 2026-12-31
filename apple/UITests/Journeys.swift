@@ -99,6 +99,65 @@ final class Journeys: XCTestCase {
     XCTAssertFalse(app.alerts.firstMatch.exists)
   }
 
+  func testExpiredReplyCanLeaveLocally() throws {
+    try fixture("c6-expired")
+    let openThread = app.buttons["Open thread"]
+    XCTAssertTrue(openThread.waitForExistence(timeout: 20), app.debugDescription)
+    openThread.tap()
+    let input = app.textViews["comment-composer"]
+    XCTAssertTrue(input.waitForExistence(timeout: 8), app.debugDescription)
+    input.tap()
+    input.typeText("Reply for A")
+    app.buttons["Post comment"].tap()
+    let retry = app.buttons["Retry"]
+    XCTAssertTrue(retry.waitForExistence(timeout: 8))
+    let link = try XCTUnwrap(URL(string: "\(scheme)://projects/0f2062d7-f573-48e1-afbf-02e31f0178dd/B.md"))
+    app.open(link)
+    retry.tap()
+    let copy = app.buttons["Copy reply"]
+    XCTAssertTrue(copy.waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertEqual(input.value as? String, "Reply for A")
+    XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+    capture("expired-reply")
+    copy.tap()
+    XCTAssertTrue(target("Reply copied").waitForExistence(timeout: 5))
+    app.buttons["Close discussion"].tap()
+    let reopen = app.buttons["Reopen thread"]
+    XCTAssertTrue(reopen.wait(for: \.isHittable, toEqual: true, timeout: 8), app.debugDescription)
+    reopen.tap()
+    XCTAssertTrue(retry.waitForExistence(timeout: 8))
+    XCTAssertEqual(input.value as? String, "Reply for A")
+    retry.tap()
+    XCTAssertTrue(retry.waitForNonExistence(timeout: 6))
+    app.buttons["Close discussion"].tap()
+    XCTAssertTrue(target("Original reply confirmed").waitForExistence(timeout: 8), app.debugDescription)
+  }
+
+  func testRefusedBackKeepsDirectFile() throws {
+    try fixture("c6-shortcut")
+    XCTAssertTrue(target("Travel").waitForExistence(timeout: 25))
+    let search = openProjectSearch()
+    search.typeText("Plan")
+    app.buttons["All files"].tap()
+    let result = target("Plan.md")
+    XCTAssertTrue(result.waitForExistence(timeout: 10), app.debugDescription)
+    result.tap()
+    let live = app.buttons["Check attachment"]
+    XCTAssertTrue(live.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription)
+    backFromEditor()
+    XCTAssertTrue(target("Please finish the pending edit.").waitForExistence(timeout: 8), app.debugDescription)
+    app.alerts.buttons["Close"].tap()
+    XCTAssertTrue(live.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    live.tap()
+    XCTAssertTrue(app.buttons["Still attached"].waitForExistence(timeout: 6))
+    capture("direct-restored")
+    backFromEditor()
+    XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 8), app.debugDescription)
+    XCTAssertEqual(app.searchFields.firstMatch.value as? String, "Plan")
+    XCTAssertTrue(app.buttons["All files"].isSelected)
+    capture("direct-results")
+  }
+
   func testRefusedBackRestoresProject() throws {
     try fixture("c6-back")
     let actions = app.buttons["Project actions"]
@@ -184,14 +243,15 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(actions.waitForExistence(timeout: 20))
     actions.tap()
     app.buttons["Project access"].tap()
-    let role = target("Change role for Alex")
+    let role = target("Change role for Alex (alex@example.com)")
     XCTAssertTrue(role.waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertTrue(target("Change role for Alex (other@example.com)").exists)
     for choice in ["Cancel", "Confirm"] {
       role.tap()
       let editor = target("Editor")
       XCTAssertTrue(editor.waitForExistence(timeout: 5), app.debugDescription)
       editor.tap()
-      let warning = app.alerts["Change Alex’s role from viewer to editor?"]
+      let warning = app.alerts["Change role for Alex (alex@example.com) from viewer to editor?"]
       XCTAssertTrue(warning.waitForExistence(timeout: 6))
       XCTAssertTrue(warning.staticTexts["Editors can change and delete files, and their agents can too."].exists)
       capture("change-role-" + choice)
@@ -509,13 +569,63 @@ final class Journeys: XCTestCase {
     XCTAssertFalse(target("No matching projects").exists)
     capture("search-loading")
     app.buttons["All files"].tap()
-    XCTAssertTrue(target("Searching…").waitForExistence(timeout: 6))
+    XCTAssertTrue(target("File search received").waitForExistence(timeout: 8), app.debugDescription)
     app.buttons["Projects"].firstMatch.tap()
     XCTAssertTrue(target("Trip 76").waitForExistence(timeout: 10), app.debugDescription)
     app.buttons["All files"].tap()
     XCTAssertTrue(target("current.mdx").waitForExistence(timeout: 8), app.debugDescription)
     XCTAssertFalse(target("obsolete.mdx").exists)
     capture("repeated-search")
+  }
+
+  func testEmptyFileSearchRefreshes() throws {
+    try fixture("c6-refresh")
+    XCTAssertTrue(target("Garden plans").waitForExistence(timeout: 25))
+    openProjectSearch().typeText("Garden")
+    app.buttons["All files"].tap()
+    XCTAssertTrue(target("No matching files").waitForExistence(timeout: 8))
+    app.open(try XCTUnwrap(URL(string: "\(scheme)://s/refresh.html")))
+    XCTAssertTrue(target("Searching…").waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertFalse(target("No matching files").exists)
+    capture("search-refresh")
+    app.open(try XCTUnwrap(URL(string: "\(scheme)://s/result.html")))
+    XCTAssertTrue(target("Garden.md").waitForExistence(timeout: 8), app.debugDescription)
+    capture("search-result")
+  }
+
+  func testSharedFavouritesInSplitView() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .landscapeLeft
+    app.launch()
+    let travel = app.cells.matching(identifier: "Travel")
+    XCTAssertTrue(travel.firstMatch.waitForExistence(timeout: 25), app.debugDescription)
+    app.buttons["Account"].tap()
+    app.buttons["New Window"].tap()
+    let first = travel.element(boundBy: 0)
+    let second = travel.element(boundBy: 1)
+    XCTAssertTrue(second.wait(for: \.isHittable, toEqual: true, timeout: 16), app.debugDescription)
+    XCTAssertTrue(first.isHittable && !first.frame.intersects(second.frame))
+    let firstX = first.frame.midX
+    first.press(forDuration: 0.7)
+    app.buttons["Add to Favourites"].tap()
+    // UIKit can expose both the section title and its disclosure button.
+    // Verify the rendered rows in each window, independently of header count.
+    let added = travel.element(boundBy: 3)
+    XCTAssertTrue(added.wait(for: \.isHittable, toEqual: true, timeout: 8), app.debugDescription)
+    let visible = travel.allElementsBoundByIndex.filter(\.isHittable)
+    let other = visible.filter { abs($0.frame.midX - firstX) > 100 }
+    XCTAssertEqual(other.count, 2, app.debugDescription)
+    XCTAssertEqual(visible.count, 4, app.debugDescription)
+    let headers = app.buttons.matching(identifier: "Collapse Favourites")
+    XCTAssertTrue(headers.firstMatch.exists)
+    capture("shared-favourites")
+    try XCTUnwrap(other.first).press(forDuration: 0.7)
+    app.buttons["Remove from Favourites"].tap()
+    XCTAssertTrue(headers.firstMatch.waitForNonExistence(timeout: 6))
+    XCTAssertTrue(travel.element(boundBy: 2).waitForNonExistence(timeout: 6))
+    XCTAssertEqual(travel.count, 2)
+    capture("shared-removed")
   }
 
   func testPartialLibraryFailureKeepsMatches() throws {

@@ -164,7 +164,13 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     guard let departure, departure.id == request else { return }
     self.departure = nil
     guard current === projects, workspace.path == departure.source else { return }
-    if let folder = departure.previous as? Folder {
+    if let editor = departure.previous as? Editor {
+      // A direct result has no intervening folders. Reattach the parked
+      // web view without opening another file or recreating its history.
+      install([projects], detail: [editor], animated: false)
+      editor.follow(editor.requestedPath)
+    }
+    else if let folder = departure.previous as? Folder {
       install([projects, folder], detail: [], animated: false)
     }
     else {

@@ -127,14 +127,16 @@ type MobileFiles = Inventory & {
   title?: string
   problem: string | null
   failedPath?: string
+  failedAttempt?: object
   openError?: string
 }
 
-export function useMobileFiles({ enabled, project, projectId, href, visible, drafts, open, title, directories = [], problem, failedPath, openError, retryLink, create, manage, keepDraft, trackedOpen }: MobileFiles) {
+export function useMobileFiles({ enabled, project, projectId, href, visible, drafts, open, title, directories = [], problem, failedPath, failedAttempt, openError, retryLink, create, manage, keepDraft, trackedOpen }: MobileFiles) {
   const inventoryKey = JSON.stringify([visible, drafts, directories, project?.access])
-  // A list update refreshes the native destination without replacing its route.
+  // Repeating a synchronous failure can batch the clear and the identical error.
+  // Give the new attempt its own command key without replacing the route.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const version = useMemo(() => crypto.randomUUID(), [inventoryKey])
+  const version = useMemo(() => crypto.randomUUID(), [inventoryKey, failedAttempt])
   // An inventory refresh changes the command key, but does not revoke the
   // project sheet. A different account or permission set does.
   const accessKey = JSON.stringify([projectId, project?.library.partition, project?.access.owner, project?.readOnly, !!manage, !!create])

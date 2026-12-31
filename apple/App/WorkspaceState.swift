@@ -108,6 +108,7 @@ struct CommandResult: Decodable {
   let ok: Bool
   let error: String?
   let notSubmitted: Bool?
+  let expired: Bool?
   let revision: Int?
   let text: String?
 }

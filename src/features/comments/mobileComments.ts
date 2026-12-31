@@ -11,7 +11,7 @@ const command: z.ZodMiniType<CommentCommand> = z.union([
   z.object({ scope: z.uuid(), id: z.uuid(), action: z.literal("send"), body: z.string().check(z.maxLength(COMMENT_MAX_LENGTH * 2)) }),
   z.object({ scope: z.uuid(), id: z.uuid(), action: z.enum(["close", "web", "reveal", "attach"]), draft: z.optional(z.string().check(z.maxLength(COMMENT_MAX_LENGTH * 2))) }),
 ])
-const stale = { ok: false, error: "This discussion has changed. Open it again." } as const
+const stale = { ok: false, expired: true, error: "This discussion has changed. Open it again." } as const
 const eventName = (name: string) => `elaborating:comment-${name}:v1`
 
 /** A single focused operation. The web editor retains the anchor, identity and saved version. */
@@ -195,6 +195,7 @@ export function installMobileComments(host: EventTarget, context: () => MobileCo
         refresh()
         return { ok: true }
       } catch (error) {
+        if (session !== active) return stale
         return { ok: false, error: error instanceof Error ? error.message : "The comment could not be sent." }
       } finally {
         attempt.saving = undefined

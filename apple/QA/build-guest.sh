@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 case "${1:-}" in
-  --simulator|--large-simulator)
+  --simulator|--large-simulator|--shared-library-simulator)
     destination="generic/platform=iOS Simulator"
     platform=iphonesimulator
     settings=(ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES)
@@ -14,7 +14,7 @@ case "${1:-}" in
     platform=iphoneos
     settings=(DEVELOPMENT_TEAM="${APPLE_TEAM_ID:?Set APPLE_TEAM_ID to your local development team.}")
     ;;
-  *) echo "Usage: bash QA/build-guest.sh [--simulator|--large-simulator]" >&2; exit 2 ;;
+  *) echo "Usage: bash QA/build-guest.sh [--simulator|--large-simulator|--shared-library-simulator]" >&2; exit 2 ;;
 esac
 : "${GUEST_DERIVED_DATA:?Set GUEST_DERIVED_DATA to an absolute QA build path.}"
 [[ "$GUEST_DERIVED_DATA" = /* ]]
@@ -24,8 +24,9 @@ grep -Fq '<meta name="elaborating-apple-workbench" content="1"' dist/index.html 
   exit 1
 }
 stage="$GUEST_DERIVED_DATA/fixture"
-# Keep the two starter sets apart even when reusing the same build directory.
+# Keep the fixture sets apart even when reusing the same build directory.
 if [[ "${1:-}" == --large-simulator ]]; then stage="$GUEST_DERIVED_DATA/large-fixture"; fi
+if [[ "${1:-}" == --shared-library-simulator ]]; then stage="$GUEST_DERIVED_DATA/shared-fixture"; fi
 mkdir -p "$stage/apple" "$stage/mobile/modules/workspace-navigation"
 rsync -a --exclude=.build --exclude=xcuserdata --exclude=.swiftpm \
   apple/{App,Configuration,Elaborating.xcodeproj,WorkspaceKit} "$stage/apple/"
@@ -54,12 +55,23 @@ if [[ "${1:-}" == --large-simulator ]]; then
 fi
 cp mobile/.maestro/fixtures/c5-{comments,library,library-change,slow-library}.html "$guest/s/"
 cp apple/QA/c5-provider.html apple/QA/c6-library.html apple/QA/c6-history.html apple/QA/c6-navigation.html "$guest/s/"
-for fixture in paging failed-page; do
+for fixture in paging failed-page refresh; do
   cp apple/QA/c6-library.html "$guest/s/c6-$fixture.html"
 done
-for fixture in back direct via-home restore; do
+cat >"$guest/s/c6-expired.html" <<'HTML'
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="elaborating-apple-workbench" content="1">
+<p style="padding-top:12rem"><button>Open thread</button></p>
+<script type="module" src="/s/expired-reply.js"></script>
+HTML
+bun build apple/QA/expired-reply.ts --target browser --outfile "$guest/s/expired-reply.js"
+for fixture in back direct via-home restore shortcut; do
   cp apple/QA/c6-navigation.html "$guest/s/c6-$fixture.html"
 done
+if [[ "${1:-}" == --shared-library-simulator ]]; then
+  cp apple/QA/c6-navigation.html "$guest/index.html"
+fi
 cp apple/QA/c5-opening.js "$guest/s/"
 sed 's|<head>|<head><script src="/s/c5-opening.js"></script>|' "$guest/index.html" > "$guest/s/c5-opening.html"
 cp "$guest/s/c5-library.html" "$guest/s/c5-startup.html"

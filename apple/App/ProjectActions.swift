@@ -87,7 +87,6 @@ extension Folder {
       )
       try Task.checkCancellation()
       guard self.catalog?.lifetime == lifetime else { throw WorkspaceFailure.unavailable }
-      if let error = response.error { throw WorkspaceFailure.message(error) }
       return response
     }
     let host = UIHostingController(rootView: panel)
@@ -110,6 +109,7 @@ private struct ProjectPanel: View {
   struct Response: Decodable {
     struct Member: Decodable {
       let userId: UUID?
+      let invitedAt: String?
       let name, role: String
       let invited: Bool
     }
@@ -152,7 +152,7 @@ private struct ProjectPanel: View {
     case access, storage, offline
     case rename(String)
     case invite(String, role: String)
-    case changeRole(UUID, from: String, to: String)
+    case changeRole(UUID, invitedAt: String, from: String, to: String)
     case deleted(before: Response.Deletion?)
     case restore(Response.Deletion, to: String)
 
@@ -163,8 +163,8 @@ private struct ProjectPanel: View {
       case .offline: return ["kind": "offline"]
       case .rename(let title): return ["kind": "rename", "title": title]
       case .invite(let email, let role): return ["kind": "invite", "email": email, "role": role]
-      case .changeRole(let id, let previous, let role):
-        return ["kind": "change-role", "userId": id.wire, "previous": previous, "role": role]
+      case .changeRole(let id, let stamp, let previous, let role):
+        return ["kind": "change-role", "userId": id.wire, "invitedAt": stamp, "previous": previous, "role": role]
       case .deleted(let before):
         var input: [String: Any] = ["kind": "deleted"]
         input["before"] = before?.cursor
@@ -181,8 +181,13 @@ private struct ProjectPanel: View {
   private struct PermissionChange: Identifiable {
     let id = UUID()
     let title: String
-    let role: String
     let command: Command
+    var grantsEditor: Bool {
+      switch command {
+      case .changeRole(_, _, _, let role), .invite(_, let role): role == "editor"
+      default: false
+      }
+    }
   }
   @State private var confirmation: PermissionChange?
   private struct Submission {
@@ -236,7 +241,7 @@ private struct ProjectPanel: View {
       .alert(item: $confirmation) { change in
         Alert(
           title: Text(change.title),
-          message: change.role == "editor"
+          message: change.grantsEditor
             ? Text("Editors can change and delete files, and their agents can too.") : nil,
           primaryButton: .default(Text("Confirm")) { run(change.command) },
           secondaryButton: .cancel()
@@ -247,16 +252,19 @@ private struct ProjectPanel: View {
 
   @ViewBuilder private var sharing: some View {
     let roles = ["viewer", "commenter", "editor"]
-    ForEach(Array(members.enumerated()), id: \.offset) { _, member in
+    let rows = members.enumerated().map { index, member in
+      (id: member.userId?.wire ?? "legacy-\(index)", member: member)
+    }
+    ForEach(rows, id: \.id) { row in
+      let member = row.member
       let label = member.invited ? "Invited · " + member.role : member.role.capitalized
-      if access.owner && writable, let id = member.userId, roles.contains(member.role) {
+      if access.owner && writable, let id = member.userId, let stamp = member.invitedAt, roles.contains(member.role) {
         Menu {
           ForEach(roles.filter { $0 != member.role }, id: \.self) { next in
             Button(next.capitalized) {
               confirmation = PermissionChange(
-                title: "Change \(member.name)’s role from \(member.role) to \(next)?",
-                role: next,
-                command: .changeRole(id, from: member.role, to: next)
+                title: "Change role for \(member.name) from \(member.role) to \(next)?",
+                command: .changeRole(id, invitedAt: stamp, from: member.role, to: next)
               )
             }
           }
@@ -276,7 +284,10 @@ private struct ProjectPanel: View {
         LabeledContent(member.name, value: label)
       }
     }
-    if access.owner && writable {
+    if members.isEmpty && !busy {
+      Button("Check access") { run(.access) }
+    }
+    else if access.owner && writable && !members.isEmpty {
       TextField("Email address", text: $email).textInputAutocapitalization(.never).keyboardType(.emailAddress)
       Picker("Permission", selection: $role) {
         ForEach(roles, id: \.self) { Text($0.capitalized) }
@@ -285,7 +296,7 @@ private struct ProjectPanel: View {
         let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
         let command = Command.invite(address, role: role)
         if role == "editor" {
-          confirmation = PermissionChange(title: "Invite \(address) as an editor?", role: role, command: command)
+          confirmation = PermissionChange(title: "Invite \(address) as an editor?", command: command)
         }
         else {
           run(command)
@@ -353,15 +364,19 @@ private struct ProjectPanel: View {
     notice = nil
     do {
       let result = try await perform(command.payload)
-      if let list = result.members { members = list }
+      if mode == .access { members = result.members ?? [] }
+      if let error = result.error {
+        problem = error
+        return
+      }
       if let list = result.files {
         if case .deleted(nil) = command { deleted = [] }
         deleted += list
         more = result.more == true
       }
       switch command {
-      case .restore:
-        notice = "Restored \(destination) on this device."
+      case .restore(_, let path):
+        notice = "Restored \(path) on this device."
         selected = nil
       case .invite(let address, _):
         email = ""
@@ -376,6 +391,14 @@ private struct ProjectPanel: View {
       }
       if let warning = result.warning { notice = warning }
     }
-    catch { if !Task.isCancelled { problem = error.localizedDescription } }
+    catch {
+      guard !Task.isCancelled else { return }
+      if mode == .access { members = [] }
+      switch command {
+      case .invite, .changeRole:
+        problem = "We couldn’t confirm the change. Check current access before making another change."
+      default: problem = error.localizedDescription
+      }
+    }
   }
 }

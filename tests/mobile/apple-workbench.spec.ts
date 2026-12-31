@@ -90,6 +90,30 @@ for (const method of ["provider", "email"] as const) {
   }
 }
 
+test("Retry reports the same synchronous draft collision again with a fresh key", async ({ page, appErrors }) => {
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const id = crypto.randomUUID()
+  await fake.server.remote(person.id).createProject(id, "Trip")
+  await signedIn(page)
+  await install(page)
+  const root = phoneOrigin + "/projects/" + id
+  await page.goto(root)
+  await expect.poll(() => report(page, "catalog")).toMatchObject({ projectId: id, canCreate: true })
+  const openError = "Draft.md is an unsaved local file. Save it before using a file link."
+  appErrors.expect(openError)
+  await page.getByLabel("Import a file from this computer into the project").setInputFiles({
+    name: "Draft.md", mimeType: "text/markdown", buffer: Buffer.from("# Unsent"),
+  })
+  await expect(page).toHaveURL(root + "/Draft.md")
+  const catalog = () => report(page, "catalog")
+  await expect.poll(catalog).toMatchObject({ failedPath: "Draft.md", openError })
+  const { key } = await catalog() as { key: string }
+  expect(await send(page, "files", { action: "retry-link", key })).toMatchObject({ ok: true })
+  await expect.poll(catalog).toMatchObject({ key: expect.not.stringContaining(key), failedPath: "Draft.md", openError })
+  expect(await send(page, "files", { action: "retry-link", key })).toBeNull()
+  expect(fake.server.projects.get(id)!.files.size).toBe(0)
+})
+
 test("a missing link reports its own path and an old Retry cannot interrupt the next note", async ({ page, appErrors }) => {
   const fake = await fakeSupabase(page, { origin: phoneBackend })
   const id = crypto.randomUUID()
@@ -120,6 +144,8 @@ test("project access protects existing roles and a direct visit identifies its o
   await fake.server.remote(person.id).createProject(id, "Access")
   fake.server.emails.set(editor, "alex@example.com")
   fake.server.emails.set(invited, "lee@example.com")
+  fake.server.names.set(editor, "Alex")
+  fake.server.names.set(invited, "Alex")
   fake.server.share(id, editor, "editor")
   fake.server.invite(id, invited, "commenter")
   await signedIn(page)
@@ -137,11 +163,23 @@ test("project access protects existing roles and a direct visit identifies its o
   expect(await act({ kind: "change-role", userId: editor, previous: "viewer", role: "commenter" }))
     .toMatchObject({ error: expect.stringContaining("Access has changed") })
   expect(await act({ kind: "access" })).toMatchObject({ members: expect.arrayContaining([
-    expect.objectContaining({ userId: editor, role: "editor", invited: false }),
-    expect.objectContaining({ userId: invited, role: "commenter", invited: true }),
+    expect.objectContaining({ userId: editor, name: "Alex (alex@example.com)", role: "editor", invited: false }),
+    expect.objectContaining({ userId: invited, name: "Alex (lee@example.com)", role: "commenter", invited: true }),
   ]) })
-  expect(await act({ kind: "change-role", userId: editor, previous: "editor", role: "viewer" }))
+  const invitedAt = fake.server.projects.get(id)!.members.get(editor)!.invitedAt
+  expect(await act({ kind: "change-role", userId: editor, previous: "editor", role: "viewer", invitedAt }))
     .toMatchObject({ members: expect.arrayContaining([expect.objectContaining({ userId: editor, role: "viewer" })]) })
+
+  // A competing removal after the client read cannot turn this edit into an invitation.
+  await page.route("**/rpc/change_member_role", async route => {
+    await fake.server.remote(person.id).shareProject(id, editor, null)
+    await route.fallback()
+  }, { times: 1 })
+  const conflict = await act({ kind: "change-role", userId: editor, previous: "viewer", role: "editor", invitedAt })
+  expect(conflict).toMatchObject({ error: expect.stringContaining("Access has changed"),
+    members: expect.not.arrayContaining([expect.objectContaining({ userId: editor })]) })
+  expect(fake.server.projects.get(id)!.members.has(editor)).toBe(false)
+  expect(fake.server.invitationEmails).toEqual([])
 })
 
 test("a guarded Back reports the refused request before a retry can commit", async ({ page, appErrors }) => {
@@ -543,7 +581,9 @@ test("the Swift Files import writes a new file through the shared store and reje
   await install(page)
   const route = phoneOrigin + "/projects/" + id
   await page.goto(route)
-  await expect.poll(() => report(page, "catalog")).toMatchObject({ projectId: id, canManage: true })
+  // The initial folder index can precede the synced copy of Notes/a.md.
+  // Take the import key only after that inventory is ready.
+  await expect.poll(() => report(page, "catalog")).toMatchObject({ projectId: id, canManage: true, access: { prepared: true } })
   const { key } = await report(page, "catalog") as { key: string }
   const file = { action: "import", key, dir: "Notes", text: "# 新しい 🌊\n" }
   expect(await send(page, "files", { ...file, name: "a.md" })).toMatchObject({ error: expect.stringContaining("taken") })

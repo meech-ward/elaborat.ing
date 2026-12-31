@@ -7,7 +7,9 @@
 <script>
 const holdPage = location.pathname.endsWith("c6-paging.html")
 const failPage = location.pathname.endsWith("c6-failed-page.html")
-let releasePage, firstFind, cancelled = false
+const refreshSearch = location.pathname.endsWith("c6-refresh.html")
+let releasePage, firstFind, cancelled = false, refreshed, releaseResult
+const refreshReady = new Promise(resolve => { releaseResult = resolve })
 history.replaceState({}, "", "/")
 const scope = crypto.randomUUID()
 const snapshot = crypto.randomUUID()
@@ -36,10 +38,19 @@ addEventListener("elaborating:library-command:v1", event => {
     else deliver()
     return
   }
+  if (refreshSearch && command.action === "find") {
+    if (!refreshed) return reply({ok:true, files:[]})
+    refreshReady.then(() => reply({ok:true, files:[{projectId:projects[0].id, path:"Garden.md"}]}))
+    return
+  }
   if (holdPage && command.action === "find" && command.query === "Trip 76") {
     if (releasePage) {
       // Seeing Trip 76 in Projects proves that the first file search arrived.
       firstFind = reply
+      // Only the receiver can publish this temporary message in the list.
+      dispatchEvent(new CustomEvent("elaborating:library-state:v1", {
+        detail: {...page, error:"File search received"},
+      }))
       releasePage()
       releasePage = null
       return
@@ -55,10 +66,21 @@ addEventListener("elaborating:library-command:v1", event => {
     return setTimeout(() => reply({ok:true, files:[{projectId:projects[76].id, path:"research/" + command.query + ".mdx"}]}), 450)
   }
   if (command.action === "cancel-find") {
-    if (firstFind) cancelled = true
+    if (firstFind) {
+      cancelled = true
+      dispatchEvent(new CustomEvent("elaborating:library-state:v1", {detail:page}))
+    }
     return reply({ok:true})
   }
   reply({ok:false,error:"Read-only fixture"})
+})
+if (refreshSearch) addEventListener("elaborating:navigate:v1", event => {
+  event.preventDefault()
+  if (refreshed) return releaseResult()
+  refreshed = true
+  page.snapshot = crypto.randomUUID()
+  page.total = page.rows.length
+  dispatchEvent(new CustomEvent("elaborating:library-state:v1", {detail:page}))
 })
 </script>
 </html>

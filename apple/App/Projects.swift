@@ -64,6 +64,12 @@ final class Projects: UIViewController, UISearchBarDelegate {
     table.autoresizingMask = [.flexibleHeight, .flexibleWidth]
     table.dataSource = self
     table.delegate = self
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(favouritesChanged),
+      name: BrowsingHistory.favouritesChanged,
+      object: nil
+    )
     table.accessibilityLabel = "Projects"
     table.keyboardDismissMode = .onDrag
     table.backgroundView = loading
@@ -82,6 +88,14 @@ final class Projects: UIViewController, UISearchBarDelegate {
     search.autocorrectionType = .no
     search.autocapitalizationType = .none
     setContentScrollView(table, for: .top)
+  }
+
+  @objc private func favouritesChanged(_ notification: Notification) {
+    guard let identity = notification.object as? UUID, identity == history.identity, viewIfLoaded?.window != nil else {
+      return
+    }
+    orderedRows = nil
+    render()
   }
 
   override func viewWillAppear(_ animated: Bool) {
@@ -327,7 +341,11 @@ final class Projects: UIViewController, UISearchBarDelegate {
 
   private func queryChanged(keepingPosition: Bool = false) {
     cancelSearch()
-    if !keepingPosition { results = nil }
+    // Scroll position belongs to the list. An empty result, error or warning
+    // belongs only to the request that produced it.
+    if !keepingPosition || results?.files?.isEmpty != false || results?.ok != true || results?.warning != nil {
+      results = nil
+    }
     let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
     search.placeholder = inFiles ? "Search all files" : "Search projects"
     render()
@@ -739,7 +757,6 @@ final class Projects: UIViewController, UISearchBarDelegate {
         rows.contains(where: { $0.id == project.id && $0.role != nil && $0.available && $0.blocked != true })
       else { return }
       history.setFavourite(project.id, saved: !saved, identity: account)
-      render()
     }
   }
 }

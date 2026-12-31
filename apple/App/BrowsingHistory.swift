@@ -88,6 +88,8 @@ enum BrowserOrder: String, CaseIterable, Codable {
     preferences = value
   }
 
+  static let favouritesChanged = Notification.Name("BrowsingHistory.favouritesChanged")
+
   func setFavourite(_ project: UUID, saved: Bool, identity: UUID) {
     guard self.identity == identity, preferences.favourites.contains(project) != saved else { return }
     if saved {
@@ -96,6 +98,7 @@ enum BrowserOrder: String, CaseIterable, Codable {
     else {
       preferences.favourites.removeAll { $0 == project }
     }
+    NotificationCenter.default.post(name: Self.favouritesChanged, object: identity)
   }
 
   func visit(_ project: UUID, file: String? = nil, saved: Bool = false) {
