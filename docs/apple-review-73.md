@@ -4,6 +4,10 @@ Local changes on `codex/c6-ios`, based on `8363f80a74be`. The review
 covers Swift 0.3.0 (6). The changes below are absent from the distributed
 binary. No hosted service, distributed binary or real account was changed.
 
+This record covers the first local pass through `faece25c`. See the
+[second pass](apple-review-78.md) for the conditional writer, recovery
+when a thread disappears, navigation and list updates.
+
 ## Findings
 
 ### Incoming links and comments
@@ -74,7 +78,7 @@ could therefore alter membership even when a client precheck passed.
   trimmed, case-insensitive emails against accepted and pending members.
   [The workbench](../src/features/workbench/mobileProject.ts) rechecks
   the member ID and previous role for a separate, intentional change.
-  Explicit role changes still use `share_project`.
+  At `faece25c`, explicit role changes still used `share_project`.
 - The [share function](../supabase/functions/share/handler.ts) sends both
   account paths through [record_email_invitation](../supabase/schemas/email_invitations.sql).
   It checks ownership under the project lock and only inserts. A duplicate
@@ -88,8 +92,8 @@ could therefore alter membership even when a client precheck passed.
 [web tests](../tests/browser/members.spec.ts),
 [simulated mail](../supabase/functions/share/handler.test.ts) and
 [database checks](../supabase/tests/database/email_invitations.test.sql).
-The database guarantees duplicate-invitation safety. The existing role
-change operation does not offer an atomic comparison of two simultaneous
+The database guarantees duplicate-invitation safety. That role
+change operation did not offer an atomic comparison of two simultaneous
 intentional changes.
 
 ### Browsing history and favourites

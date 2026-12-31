@@ -124,6 +124,10 @@ xcodebuild -project UITests/Journeys.xcodeproj -scheme Journeys \
   -skip-testing:Journeys/Journeys/testLibraryControls \
   -skip-testing:Journeys/Journeys/testDeletingProjectFilter \
   -skip-testing:Journeys/Journeys/testCancellingProjectFilter \
+  -skip-testing:Journeys/Journeys/testExpiredReplyCanLeaveLocally \
+  -skip-testing:Journeys/Journeys/testRefusedBackKeepsDirectFile \
+  -skip-testing:Journeys/Journeys/testEmptyFileSearchRefreshes \
+  -skip-testing:Journeys/Journeys/testSharedFavouritesInSplitView \
   -skip-testing:Journeys/Journeys/testProjectPagingAndRepeatedFileSearch \
   -skip-testing:Journeys/Journeys/testPartialLibraryFailureKeepsMatches \
   -skip-testing:Journeys/Journeys/testIncomingLinkWaitsForCommentClose \
@@ -194,7 +198,8 @@ return. Run `testFileSearchLimit` with the guest as well.
 
 `testProjectPagingAndRepeatedFileSearch` holds the second page of 77
 projects. Search for Trip 76 with 24 loaded. Expect a loading notice.
-The first All files request releases the remaining pages. Switch back to
+Wait for “File search received” from the first All files request. It
+releases the remaining pages. Switch back to
 Projects, verify the match and repeat the file search. The fixture checks
 that it received the cancellation before returning the newer result and
 then the obsolete one. `testPartialLibraryFailureKeepsMatches` checks that
@@ -212,6 +217,20 @@ For these fixture tests on a simulator, build with
 simulator. Pass `'SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG GUEST_FIXTURE'`
 to the Journeys test build too. Otherwise the runner targets the standard
 app and cannot open the fixture.
+
+On a phone run `testExpiredReplyCanLeaveLocally`,
+`testRefusedBackKeepsDirectFile` and `testEmptyFileSearchRefreshes` with
+that guest. The [reply fixture](QA/expired-reply.ts) uses the workbench
+comment adapter with an in-memory store. It loses a response, resolves
+the thread and checks the original post ID and text after reopening.
+
+Run `testSharedFavouritesInSplitView` alone on a fresh iPad simulator
+supporting side-by-side Split View (tested on iPad mini, iPadOS 18.6).
+Build with `bash QA/build-guest.sh --shared-library-simulator` and use
+the same Journeys flags. The two scenes open the same synthetic library.
+The test adds Travel in one window and removes it in the other. Run these
+builds sequentially, since all loopback guests share a port. Rebuild the
+ordinary simulator guest before returning to other tests.
 
 On a disposable simulator running the loopback guest build,
 `testProviderUnavailableAndRetry` checks two failed provider launches

@@ -14,7 +14,12 @@ commit (`4eb6c898`) covers email invitations, the role dialog and the
 backend. The second (`8b716ea2`) covers the account, role, departure and
 file-link contracts. Reconcile both with current main before release.
 The migration and matching share function need separate hosted approval.
-See [release order](apple-review-73.md#coordinated-release-after-review).
+The [second pass](apple-review-78.md) starts at `faece25c`. Bring over
+the conditional role RPC before enabling the new dialog and workbench.
+Keep the insert-only invitation path. Include the optional comment expiry
+signal and a new file command key on every failed attempt. Review the
+[release order](apple-review-73.md#coordinated-release-after-review)
+together with the [remaining checks](apple-review-78.md#release-checks).
 
 ## Where the code lives
 

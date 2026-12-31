@@ -127,7 +127,10 @@ discussion list, link discussions, resolved threads, discussions already
 over the transfer limit when opened, and editors outside project notes. If
 replies push an open thread over the limit, the phone keeps the draft and
 shows the newest complete messages that fit. An incoming project link waits
-until the discussion closes. Capability detection keeps the web composer
+until the discussion closes. If a thread disappears with an unconfirmed
+reply, Swift cancels that link. Copy reply and Close still work locally.
+Reopening the same thread in the same scene and account can resume the
+original submission. Capability detection keeps the web composer
 working with older installed apps and current Android builds. This change
 ships as a compatible web release and an iPhone binary. The [validation
 record](../mobile/README.md#validation-record) tracks the separate browser,
@@ -154,10 +157,17 @@ unfiltered rows. Show known matches while reading the rest of the list.
 An incomplete read needs a loading notice or an error with retry. Only
 a complete search can report no matches. All files runs asynchronously.
 When the user switches scopes or repeats a query, only the current
-operation can update the results. Both lists accept 200 Unicode scalars,Both lists accept 200 Unicode scalars, matching the
+operation can update the results. Both lists accept 200 Unicode scalars, matching the
 shared search commands. A longer query stays editable and replaces the
 rows with a length notice until the query is shortened or cleared.
 [Search checks](../apple/UITests/Journeys.swift) cover all three actions.
+An empty answer clears on refresh even when the query stays the same.
+Visible Swift windows sharing the same browsing history refresh favourites
+when another window adds or removes one.
+
+Changing access requires a fresh member list after a lost response. A role
+change matches the member, previous role and original invitation time.
+See [membership and recovery checks](apple-review-78.md).
 
 In the Swift file browser, Back from a search result keeps the filter
 visible for both a file and a folder. Resetting search returns to the
