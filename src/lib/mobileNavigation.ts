@@ -1,5 +1,6 @@
 import type { AnyRouter } from "@tanstack/react-router"
 import { withDepartureGuards } from "@/features/auth/useAuth"
+import { loadClient } from "./supabase/client"
 import { MOBILE_BACKGROUND } from "../../shared/mobileLifecycle"
 
 type NavigationPage = EventTarget & {
@@ -69,6 +70,9 @@ export function installMobileNavigation(router: Pick<AnyRouter, "navigate">, pag
       const fragment = new URLSearchParams(target.hash.slice(1))
       if (target.pathname === page.location.pathname && target.search === page.location.search &&
         (fragment.has("access_token") || fragment.has("error"))) {
+        // Let the outgoing client read the original URL before exposing the
+        // response. A failed module load can still recover on the fresh page.
+        await loadClient().catch(() => undefined)
         page.history.replaceState(page.history.state, "", target.href)
         page.location.reload()
       } else {

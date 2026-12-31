@@ -77,9 +77,23 @@ for (const method of ["provider", "email"] as const) {
       if (start === "cold") {
         await page.goto(url)
       } else {
-        await page.goto(signIn.href)
-        await expect(page.getByRole("button", { name: /Continue with GitHub/ })).toBeVisible()
-        await send(page, "navigate", { action: "open", url })
+        // The provider button can appear before the lazy auth client has read the URL.
+        const release = Promise.withResolvers<void>()
+        const client = "**/assets/supabase-*.js"
+        if (method === "provider") await page.route(client, async route => {
+          await release.promise
+          await route.continue()
+        }, { times: 1 })
+        try {
+          const loading = method === "provider" ? page.waitForRequest(client) : undefined
+          await page.goto(signIn.href)
+          await loading
+          await expect(page.getByRole("button", { name: /Continue with GitHub/ })).toBeVisible()
+          await send(page, "navigate", { action: "open", url })
+          if (method === "provider") expect(await page.evaluate(() => location.hash === "")).toBe(true)
+        } finally {
+          release.resolve()
+        }
       }
       await expect(page).toHaveURL(file.href)
       await expect.poll(() => report(page, "chrome-state")).toMatchObject({ path, title: "Field work.md" })
