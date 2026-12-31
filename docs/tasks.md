@@ -827,6 +827,13 @@ See the scope for exact evidence and remaining host-specific checks.
 - The phone apps' own Display sheet does not offer full-height drawings or wide
   code blocks, and calls the wide setting "Wide images and diagrams".
 
+- Check double-tapping a word near the bottom of installed Source on iPhone.
+  In the WebKit phone test, tapping paragraph 35 near the bottom brought up
+  the history toolbar and moved the word before the second tap. The result
+  was an empty selection before any remote save, including on `2c60f9fb`.
+  Reproduce on hardware and check that a second tap cannot activate a tool.
+  The remote-save continuity test selects a word clear of the toolbar.
+
 - Apple delivery follow-up. After system eviction, verify two windows
   with a nested note, a saved draft, a changed account and an incoming
   link. Repeat the Stage Manager resize with a physical keyboard.

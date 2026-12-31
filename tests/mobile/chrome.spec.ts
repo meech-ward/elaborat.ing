@@ -184,8 +184,11 @@ test("Android web chrome clears the status area and restores file access after f
   await page.evaluate(chromeInstallScript(phoneOrigin, capability, { top: 24, bottom: 24, left: 0, right: 0,
     safe: { top: 24, bottom: 24, left: 0, right: 0 }, regions: [], textScale: 2 }, false))
   await expect(page.frameLocator('iframe[title="Isolated document preview"]').getByText("Read here.")).toHaveCSS("font-size", "32px")
-  const enlarged = (await header.boundingBox())!
-  expect((await heading.boundingBox())!.y).toBeGreaterThanOrEqual(enlarged.y + enlarged.height)
+  // The font changes before the header's ResizeObserver reports its new inset to the frame.
+  await expect.poll(async () => {
+    const enlarged = (await header.boundingBox())!
+    return (await heading.boundingBox())!.y - (enlarged.y + enlarged.height)
+  }).toBeGreaterThanOrEqual(0)
   for (const button of await header.getByRole("button").all()) {
     const box = (await button.boundingBox())!
     expect(box.x).toBeGreaterThanOrEqual(0)
