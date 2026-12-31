@@ -14,15 +14,20 @@ export function isCompactWorkbench() {
   if (document.documentElement.dataset.nativeEditorLayout === "1") return true;
   if (media().matches) return true;
   const geometry = window.__elaboratingGeometry;
-  if (!geometry?.regions?.some(region => region.kind === "division")) return false;
+  if (!geometry) return false;
+  // WebKit can keep the wide media query through the next frame. The
+  // native pane dimensions arrive with the controls that use them.
   const width = geometry.width ?? window.innerWidth;
   const height = geometry.height ?? window.innerHeight;
+  const coarse = window.matchMedia("(pointer: coarse)").matches;
+  if (width <= 650 || (coarse && height <= 500)) return true;
+  if (!geometry.regions?.some(region => region.kind === "division")) return false;
   const fold = foldInsets(width, height, geometry.regions);
   // A partial fold can leave a phone-sized pane inside a wide window.
   // Choose presentation for that usable pane, preserving the mounted editor.
   const usableWidth = width - Math.max(fold.left, geometry.left) - Math.max(fold.right, geometry.right);
   const usableHeight = height - Math.max(fold.top, geometry.top) - Math.max(fold.bottom, geometry.bottom);
-  return usableWidth <= 650 || (window.matchMedia("(pointer: coarse)").matches && usableHeight <= 500);
+  return usableWidth <= 650 || (coarse && usableHeight <= 500);
 }
 function subscribe(listener: () => void) {
   if (!listeners.size) {

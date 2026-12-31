@@ -108,6 +108,18 @@ test("Retry reports the same synchronous draft collision again with a fresh key"
   const catalog = () => report(page, "catalog")
   await expect.poll(catalog).toMatchObject({ failedPath: "Draft.md", openError })
   const { key } = await catalog() as { key: string }
+  // Retry can sit on screen while the imported draft reaches IndexedDB.
+  // It must still work after the tab and the stored file become one row.
+  await expect.poll(() => page.evaluate(() => new Promise<string | undefined>((resolve, reject) => {
+    const db = indexedDB.open("elaborating")
+    db.onerror = () => reject(db.error)
+    db.onsuccess = () => {
+      const files = db.result.transaction("files").objectStore("files").getAll()
+      db.result.close()
+      files.onerror = () => reject(files.error)
+      files.onsuccess = () => resolve(files.result.find(file => file.path === "Draft.md")?.draft?.content)
+    }
+  }))).toBe("# Unsent")
   expect(await send(page, "files", { action: "retry-link", key })).toMatchObject({ ok: true })
   await expect.poll(catalog).toMatchObject({ key: expect.not.stringContaining(key), failedPath: "Draft.md", openError })
   expect(await send(page, "files", { action: "retry-link", key })).toBeNull()
@@ -629,7 +641,7 @@ test("the Swift Files import writes a new file through the shared store and reje
 })
 
 test("the Swift reading sheet changes the shared appearance and restores it on launch", async ({ page }) => {
-  await fakeSupabase(page, { origin: phoneBackend })
+  await fakeSupabase(page, { origin: phoneBackend, providers: { github: true } })
   await install(page)
   await page.goto(phoneOrigin)
   await expect.poll(() => report(page, "display-state")).toMatchObject({ mode: "system" })
@@ -637,6 +649,8 @@ test("the Swift reading sheet changes the shared appearance and restores it on l
   const input = { mode: "dark", theme: state.theme, reading: { ...state.reading, width: "wide", textSize: "large" } }
   expect(await send(page, "display", input)).toBe(true)
   await expect.poll(() => report(page, "display-state")).toMatchObject(input)
+  // A WebKit reload aborts a provider lookup still in flight.
+  await expect.poll(() => report(page, "library-state")).toMatchObject({ kind: "guest", methods: { providers: ["github"] } })
   await page.reload()
   await expect.poll(() => report(page, "display-state")).toMatchObject(input)
   await expect(page.locator("html")).toHaveAttribute("data-appearance-mode", "dark")

@@ -39,6 +39,11 @@ while IFS= read -r revision; do
     # Use the matching journeys from its preview release. Keep the archived bridge.
     git diff "$revision" 9521eb031130376cb1fe6741afaaa331a60cc330 -- tests/mobile/apple-workbench.spec.ts | git -C "$release_dir" apply
   fi
+  # Builds 6 and 7 read guest sign-in methods on launch. Let that request
+  # finish before WebKit reloads the page in the appearance journey.
+  if [[ "$revision" == 7f515ccbf6ff3a4e7614ea80d0f8fd94c007fc30 || "$revision" == 94cb21bc23e3108efad27211b51692acc01f1505 ]]; then
+    git -C "$release_dir" apply "$root/mobile/compat/reading-provider-ready.patch"
+  fi
   # Builds 3–7 used one group name for both surfaces. Match the current
   # accessible name while keeping the original tool, zoom and focus assertions.
   if [[ -f "$release_dir/tests/mobile/c5-canvas.spec.ts" ]] && grep -Fq 'name: "Drawing tools", exact: true }).getByRole("button", { name: diagram ?' "$release_dir/tests/mobile/c5-canvas.spec.ts"; then

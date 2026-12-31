@@ -313,10 +313,13 @@ test("Duo resize retains the document and clears native controls on either side"
     await page.setViewportSize({ width: 951, height: 669 })
     await page.evaluate(chromeInstallScript(phoneOrigin, capability, wide))
   }
-  await page.setViewportSize({ width: 466, height: 678 })
+  // The host can announce the narrow pane and dispatch Files before
+  // WebKit notifies media-query listeners. Deliver this ordering on purpose.
+  await expect(page.locator(".wb-app")).toHaveAttribute("data-compact", "false")
   await page.evaluate(chromeInstallScript(phoneOrigin, capability, { ...wide, width: 466, height: 678 }))
   await expect(source).toBeVisible()
   await command("files")
+  await page.setViewportSize({ width: 466, height: 678 })
   const files = page.getByRole("region", { name: "Files and projects" })
   await expect(files).toBeVisible()
   const box = (await files.boundingBox())!

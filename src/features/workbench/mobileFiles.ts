@@ -123,7 +123,9 @@ type MobileFiles = Inventory & {
 }
 
 export default function MobileFiles({ enabled, project, projectId, href, visible, drafts, open, title, directories = [], problem, failedPath, failedAttempt, openError, retryLink, create, manage, keepDraft, trackedOpen }: MobileFiles) {
-  const inventoryKey = JSON.stringify([visible, drafts, directories, project?.access])
+  // Persisting a new draft moves it from the tabs to the local file list.
+  // The native browser sees the same path throughout that handoff.
+  const inventoryKey = JSON.stringify([[...visible, ...drafts], directories, project?.access])
   // Repeating a synchronous failure can batch the clear and the identical error.
   // Give the new attempt its own command key without replacing the route.
   // eslint-disable-next-line react-hooks/exhaustive-deps
