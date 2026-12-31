@@ -1,8 +1,8 @@
 @import "tailwindcss";
 /* The chat card's built modules are minified code, not the app's markup. */
 @source not "../public/chat-card";
-/* Nor are the browser tests: their selectors read like class names. */
-@source not "../tests";
+/* Nor are the tests: their selectors read like class names. The pages some of them open (.tsx) do have classes. */
+@source not "../tests/**/*.ts";
 @import "./features/appearance/radii.css";
 /* The design tokens as Tailwind theme values, shared with the chat card. */
 @import "./features/appearance/tailwindTheme.css";

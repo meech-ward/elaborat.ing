@@ -164,8 +164,8 @@ for (const action of ["Canvas", "Save"] as const) {
     await page.keyboard.type("x")
     await (action === "Canvas" ? drawingView(page, "Canvas") : page.getByRole("button", { name: "Save", exact: true })).click()
     await expect(page.getByRole("alert").filter({ hasText: NOT_A_DRAWING })).toBeVisible()
-    // It showed with the click itself, not once the typing had paused.
-    expect(await page.evaluate(() => (window as unknown as { clicks: boolean[] }).clicks)).toEqual([true])
+    // It showed with the click itself, not once the typing had paused. The page notes that a task after the click.
+    await expect.poll(() => page.evaluate(() => (window as unknown as { clicks: boolean[] }).clicks)).toEqual([true])
     // The drawing stays in Code, and nothing was saved.
     await expect(drawingView(page, "Code")).toHaveAttribute("aria-pressed", "true")
     if (action === "Save") await expect(page.locator(".wb-native-view [aria-live]").first()).toContainText("Not saved: the file is not a valid drawing.")
