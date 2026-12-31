@@ -16,6 +16,7 @@ import { editorLanguageForPath, kindForPath } from "@/features/workbench/session
 import type { WorkspaceFileRef } from "@/features/workbench/workspaceStore"
 import { showWords } from "@/lib/onScreen"
 import { cn } from "@/lib/utils"
+import { diagramPath, linkedDiagram } from "./linkedDiagram"
 import type { AgentChangesSurfaceProps } from "./AgentChangesSurface"
 import { revertDiagram } from "./revertDiagram"
 import { DIFF_LIMIT_BYTES, type AgentChange } from "./remote"
@@ -125,7 +126,7 @@ export function AgentChangesView({
   const [diffs, setDiffs] = useState<ReadonlyMap<string, Diff>>(new Map())
   const controller = comments?.controller
   const [verifiedCanvas, setVerifiedCanvas] = useState(false)
-  const currentDiagram = () => focus && store.diagramPath(focus, controller?.getState().target ?? null)
+  const currentDiagram = () => focus && diagramPath(focus, controller?.getState().target ?? null)
   const canvas = useSyncExternalStore(controller?.subscribe ?? (() => () => {}), () => verifiedCanvas ? currentDiagram() : null)
   const [focusMissing, setFocusMissing] = useState(false)
   const scrolled = useRef(false)
@@ -185,7 +186,7 @@ export function AgentChangesView({
             gap = oldest
           } else missing = true
         }
-        const diagram = missing && focus ? await store.linkedCanvas(focus, () => controller?.getState().target ?? null) : null
+        const diagram = missing && focus ? await linkedDiagram(store, focus, () => controller?.getState().target ?? null) : null
         // Revert's state needs this device's copies.
         await listing
         if (!active) return

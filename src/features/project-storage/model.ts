@@ -206,6 +206,9 @@ export const savedToken = (file: Pick<LocalFile, "content" | "kind" | "asset">):
 
 export const isDirty = (file: LocalFile): boolean => fileState(file) !== "clean"
 
+/** A file with changes the server does not have: saved but not synced, unsaved edits, or a conflict. */
+export const hasUnsyncedWork = (file: LocalFile): boolean => isDirty(file) || file.draft !== null || file.conflict !== null
+
 /**
  * A file's paired D2 companions. A `.d2` source pairs with `<name>.excalidraw`
  * (its native scene) and `<name>.d2.json` (its sidecar); the companions pair

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { linkedDiagram } from "./linkedDiagram"
 import { MissingAgentChange, SupabaseAgentChangesRemote, offline, type AgentChangesRemote } from "./remote"
 import { ProjectAgentChanges } from "./store"
 
@@ -17,11 +18,11 @@ test("a shape comment opens its diagram only for the linked agent version of its
     },
   }
   const changes = new ProjectAgentChanges(remote, crypto.randomUUID())
-  expect(await changes.linkedCanvas({fileId, version: 7}, () => target)).toBe("flow.d2")
-  expect(await changes.linkedCanvas({fileId: crypto.randomUUID(), version: 7}, () => target)).toBeNull()
-  expect(await changes.linkedCanvas({fileId, version: 8}, () => target)).toBeNull()
-  expect(await changes.linkedCanvas({fileId, version: 6}, () => target)).toBeNull()
-  await expect(changes.linkedCanvas({fileId, version: 5}, () => target)).rejects.toThrow("connection")
+  expect(await linkedDiagram(changes, {fileId, version: 7}, () => target)).toBe("flow.d2")
+  expect(await linkedDiagram(changes, {fileId: crypto.randomUUID(), version: 7}, () => target)).toBeNull()
+  expect(await linkedDiagram(changes, {fileId, version: 8}, () => target)).toBeNull()
+  expect(await linkedDiagram(changes, {fileId, version: 6}, () => target)).toBeNull()
+  await expect(linkedDiagram(changes, {fileId, version: 5}, () => target)).rejects.toThrow("connection")
 })
 
 test("a diagram can move or disappear while its canvas version loads", async () => {
@@ -34,10 +35,10 @@ test("a diagram can move or disappear while its canvas version loads", async () 
     markSeen() { throw offline() },
     async contents() { return {file_id: fileId, version: 7, content: null, previous: null} },
   }, crypto.randomUUID())
-  const loading = changes.linkedCanvas(focus, () => target)
+  const loading = linkedDiagram(changes, focus, () => target)
   target = { ...target, path: "reviewed.d2", elements: {...target.elements, path: "reviewed.excalidraw"} }
   expect(await loading).toBe("reviewed.d2")
-  const again = changes.linkedCanvas(focus, () => target)
+  const again = linkedDiagram(changes, focus, () => target)
   target = { ...target, elements: {...target.elements, fileId: crypto.randomUUID()} }
   expect(await again).toBeNull()
 })
@@ -50,7 +51,7 @@ test("a timeout while checking the linked canvas stays retryable", async () => {
       rpc: async () => ({ error: { code, message: "Request failed" } }),
     } as unknown as ConstructorParameters<typeof SupabaseAgentChangesRemote>[0])
     const changes = new ProjectAgentChanges(remote, crypto.randomUUID())
-    const result = changes.linkedCanvas({fileId, version: 7}, () => target)
+    const result = linkedDiagram(changes, {fileId, version: 7}, () => target)
     if (code === "22023") expect(await result).toBeNull()
     // A server that is too busy counts as no connection, which is tried again. It never means that there is no such change.
     else await expect(result).rejects.toMatchObject({ kind: "network" })
