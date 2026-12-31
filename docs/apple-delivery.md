@@ -11,8 +11,9 @@ review and the [web handoff](web-handoff.md) for integration with main.
 ## Swift build 7 for internal testing
 
 On 31 December 2026 at 05:12 UTC, App Store Connect accepted **0.3.0 (7)**
-for internal TestFlight and began processing the upload. Tester availability
-still needs confirmation in App Store Connect.
+for internal TestFlight. At 15:25 UTC, App Store Connect showed **Testing**
+for the **Personal devices** internal group. No build 7 install was recorded
+at that check.
 
 | Component | Released source or result |
 | --- | --- |
