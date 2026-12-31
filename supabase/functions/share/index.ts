@@ -27,7 +27,6 @@ const share = withSupabase({ auth: 'user' }, async (req, ctx) => {
     {
       readProject: async (projectId) => await db.from('projects').select('owner_id, title').eq('id', projectId).maybeSingle(),
       prepare: async (args) => await admin.rpc('prepare_email_invitation', args),
-      shareProject: async (args) => await db.rpc('share_project', args),
       inviteUserByEmail: async (email, options) => await admin.auth.admin.inviteUserByEmail(email, options),
       record: async (args) => await admin.rpc('record_email_invitation', args),
       redirectTo: `${applicationOrigin(Deno.env.get('ELABORATING_APP_ORIGIN'))}/`,

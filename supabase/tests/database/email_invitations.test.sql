@@ -7,7 +7,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(28);
+select plan(31);
 
 select function_privs_are('public', 'prepare_email_invitation', array['uuid', 'uuid', 'text'], 'service_role', array['EXECUTE'], 'The service role can prepare an invitation');
 select function_privs_are('public', 'prepare_email_invitation', array['uuid', 'uuid', 'text'], 'authenticated', array[]::text[], 'Signed-in users cannot prepare an invitation');
@@ -82,6 +82,11 @@ select lives_ok(
   'The service role records the invitation for the new account'
 );
 
+select throws_ok(
+  $$ select public.record_email_invitation('11111111-1111-4111-8111-111111111111', 'aaaaaaaa-0000-4000-8000-000000000001', '66666666-6666-4666-8666-666666666666', 'viewer') $$,
+  'PT409', 'Already a member or invited. Change their role in Project access.', 'A second writer cannot downgrade a pending editor'
+);
+
 -- The new account sees it once signed in, has no access yet, and accepts it.
 reset role;
 set local role authenticated;
@@ -96,6 +101,18 @@ select is(
   public.accept_invitation('aaaaaaaa-0000-4000-8000-000000000001') ->> 'role',
   'editor',
   'The invited account accepts and becomes an editor'
+);
+
+reset role;
+set local role service_role;
+select throws_ok(
+  $$ select public.record_email_invitation('11111111-1111-4111-8111-111111111111', 'aaaaaaaa-0000-4000-8000-000000000001', '66666666-6666-4666-8666-666666666666', 'viewer') $$,
+  'PT409', 'Already a member or invited. Change their role in Project access.', 'A second writer cannot downgrade an accepted editor'
+);
+reset role;
+select is(
+  (select role from public.project_members where project_id = 'aaaaaaaa-0000-4000-8000-000000000001' and user_id = '66666666-6666-4666-8666-666666666666'),
+  'editor', 'The accepted editor retains editing rights'
 );
 
 -- The limit: 50 a day per inviter, counted in the shared per-user counters.
