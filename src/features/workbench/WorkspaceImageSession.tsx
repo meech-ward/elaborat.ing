@@ -51,7 +51,7 @@ export function WorkspaceImageSession({ path, file, client, active, navigation, 
     } catch (error) { setNotice(`Image save failed: ${error instanceof Error ? error.message : String(error)}`) }
     finally { inFlight.current = false; setSaving(false) }
   }
-  return <div className="flex h-full min-h-0 flex-col">
+  return <div className="wb-session">
     <FileHeader path={path} active={active} navigation={navigation} fillsScreen
       save={!readOnly && file?.draft && client.saveImages ? { disabled: saving || file.conflict, onSave: () => void save() } : null}
       actions={!readOnly && file?.draft && client.saveImages ? [{ label: 'Save', disabled: saving || file.conflict, onSelect: () => void save() }] : []} />

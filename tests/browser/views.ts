@@ -22,3 +22,20 @@ export async function showView(page: Page, name: string) {
     await button.click()
   }
 }
+
+/**
+ * How many pixels of what the app says about the open file (a notice, an
+ * error, its suggestions) lie under a phone's floating buttons: 0 when all of
+ * it can be read, null when it says nothing.
+ */
+export const coveredNotice = (page: Page) => page.evaluate(() => {
+  const boxes = (selector: string) => [...document.querySelectorAll(selector)]
+    .filter((element) => element.checkVisibility({ visibilityProperty: true }))
+    .map((element) => element.getBoundingClientRect())
+    .filter((box) => box.height > 4)
+  const buttons = boxes('[data-slot="phone-header"] button, .wb-phone-focus')
+  const notices = boxes('.wb-main :is([role="alert"], [role="status"], .local-suggestions):not([data-slot="phone-header"] *)')
+  if (!notices.length) return null
+  return Math.max(0, ...notices.flatMap((notice) => buttons.map((button) =>
+    button.left < notice.right && button.right > notice.left ? Math.min(button.bottom, notice.bottom) - Math.max(button.top, notice.top) : 0)))
+})

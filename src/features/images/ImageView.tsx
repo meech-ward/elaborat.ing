@@ -64,7 +64,7 @@ export function ImageView({ path, asset, readImage, onError }: ImageViewProps) {
     {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}{playing ? "Pause animation" : "Play animation"}
   </Button> : null
   return <section className="flex h-full min-h-0 flex-col gap-3 p-4" aria-label={`Image ${name}`}>
-    <div className="flex flex-wrap items-center gap-3">
+    <div data-slot="image-actions" className="flex flex-wrap items-center gap-3">
       <p className="min-w-0 flex-1 break-all text-sm text-muted-foreground">{name} · {asset.width} × {asset.height} · {(asset.byte_length / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 })} kB</p>
       {playButton}
       <Button variant="outline" disabled={!url} onClick={() => setEnlarged(true)}><Maximize2 aria-hidden="true" />Enlarge</Button>

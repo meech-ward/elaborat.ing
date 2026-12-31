@@ -5,7 +5,7 @@ import { proposedSource } from "../../src/features/suggestions/review.ts"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
 import AxeBuilder from "./axe.ts"
 import { expect, test, type Page } from "./fixtures.ts"
-import { fakeSupabase, person, quiet, signedIn, type FakeSupabase } from "./fake-supabase.ts"
+import { fakeSupabase, liveEverywhere, person, quiet, signedIn, type FakeSupabase } from "./fake-supabase.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
 
@@ -460,7 +460,8 @@ test("returning to a note retries a failed suggestions download", async ({ page,
   if (browserName === "chromium") {
     // Chromium remembers the failed module until reload. Check that the tab
     // retried before using the explicit reload, so no draft is lost silently.
-    await expect(page.locator("html")).toHaveAttribute("data-failed-imports", "2")
+    // A live note also tries by itself, every few seconds.
+    await expect(page.locator("html")).toHaveAttribute("data-failed-imports", liveEverywhere ? /^([2-9]|\d{2,})$/ : "2")
     await Promise.all([page.waitForEvent("domcontentloaded"), error.getByRole("button", { name: "Reload page" }).click()])
   }
   await expect(error).toHaveCount(0)

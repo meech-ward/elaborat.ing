@@ -1181,7 +1181,7 @@ test("retry opening an uncached project rechecks a remembered session after an o
   await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible()
 })
 
-test("undo back to clean takes the waiting save and does not reopen the discarded typing", async ({ page, appErrors }) => {
+test("undo back to clean takes the waiting save and does not reopen the discarded typing", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   const { fake, id } = await openProject(page, { "a.md": "original\n" }, "a.md")
   appErrors.expect("a.md was changed elsewhere while you were editing.")
   await typeAtEnd(page, "x")
