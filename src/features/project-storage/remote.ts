@@ -192,7 +192,9 @@ export interface ProjectRemote {
    * owner only) invitations not yet accepted. Anyone else is refused (42501).
    */
   listMembers(projectId: string): Promise<RemoteMember[]>
-  /** Invite someone, change their role, or remove them or their invitation (role null). Owner only. */
+  /** Only update the membership that the owner saw when confirming. */
+  changeMemberRole(projectId: string, memberId: string, previous: MemberRole, invitedAt: string, role: MemberRole): Promise<void>
+  /** Legacy invitation API. Current clients use it only for removal (role null). */
   shareProject(projectId: string, memberId: string, role: MemberRole | null): Promise<void>
   /**
    * Make a member who has accepted the owner; the caller stays as an editor.
@@ -306,6 +308,14 @@ export class SupabaseProjectRemote implements ProjectRemote {
 
   async listMembers(projectId: string) {
     return z.array(RemoteMember).parse(await this.rpc("list_members", { project_id: projectId }))
+  }
+
+  async changeMemberRole(projectId: string, memberId: string, previous: MemberRole, invitedAt: string, role: MemberRole) {
+    z.object({ project_id: z.literal(projectId), member_id: z.literal(memberId), role: z.literal(role) }).parse(
+      await this.rpc("change_member_role", {
+        project_id: projectId, member_id: memberId, previous_role: previous, invited_at: invitedAt, member_role: role,
+      }),
+    )
   }
 
   async shareProject(projectId: string, memberId: string, role: MemberRole | null) {

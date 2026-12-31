@@ -4,8 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { personName } from "@/features/auth/accountName"
-import { invitationProblem, type Member, type ProjectLibrary } from "@/features/project-storage/library"
+import { invitationProblem, memberLabel, UnconfirmedAccess, type Member, type ProjectLibrary } from "@/features/project-storage/library"
 import type { MemberRole } from "@/features/project-storage/remote"
 import { LazyTransferOwnershipDialog } from "./LazyTransferOwnershipDialog"
 
@@ -43,9 +42,6 @@ function RoleSelect({ label, value, onChange }: { label: string; value: MemberRo
   )
 }
 
-/** Someone by their name, else their email; an account with neither by the start of its id. */
-const nameOf = (member: Member) => personName(member.name, member.email) ?? `Account ${member.userId.slice(0, 8)}`
-
 /**
  * Who a project is shared with. Its owner can invite people by email, change
  * a member's role, and remove a member or an invitation after a confirmation;
@@ -78,11 +74,14 @@ export function MembersDialog({ library, projectId, title, owner: ownedWhenOpene
   // The list says who owns the project now, after a transfer too.
   const owner = members ? members.some((member) => member.role === "owner" && member.userId === you) : ownedWhenOpened
 
+  const nameOf = (member: Member) => memberLabel(member, members ?? [])
+
   const load = async () => {
     try {
       setMembers(await library.members(projectId))
     } catch (cause) {
-      setError(message(cause))
+      setMembers(null)
+      setError(previous => previous ?? message(cause))
     }
   }
   useEffect(() => {
@@ -101,10 +100,11 @@ export function MembersDialog({ library, projectId, title, owner: ownedWhenOpene
     setError(null)
     setNotice(null)
     try {
-      await library.share(projectId, member.userId, role)
+      if (role === null) await library.removeMember(projectId, member.userId)
+      else await library.changeRole(projectId, member, role)
       setNotice(done)
     } catch (cause) {
-      setError(`${failed}: ${message(cause)}`)
+      setError(cause instanceof UnconfirmedAccess ? cause.message : `${failed}: ${message(cause)}`)
     }
     await load()
     setPending(false)
@@ -139,7 +139,7 @@ export function MembersDialog({ library, projectId, title, owner: ownedWhenOpene
       setNotice(`Invited ${address}.`)
       setEmail("")
     } catch (cause) {
-      setError(`Not invited: ${message(cause)}`)
+      setError(cause instanceof UnconfirmedAccess ? cause.message : `Not invited: ${message(cause)}`)
     }
     await load()
     setPending(false)
@@ -228,7 +228,7 @@ export function MembersDialog({ library, projectId, title, owner: ownedWhenOpene
                       {name}
                       {member.userId === you ? " (you)" : ""}
                     </span>
-                    {member.email && member.email !== name ? <span className="text-muted-foreground wrap-anywhere">{member.email}</span> : null}
+                    {member.email && !name.includes(member.email) ? <span className="text-muted-foreground wrap-anywhere">{member.email}</span> : null}
                     {member.invited ? (
                       <span className="text-muted-foreground">Invited, not yet accepted</span>
                     ) : editable ? null : (
@@ -263,6 +263,14 @@ export function MembersDialog({ library, projectId, title, owner: ownedWhenOpene
           <p role="alert" className="text-destructive">
             {error}
           </p>
+        ) : null}
+        {error && !members ? (
+          <Button disabled={pending} onClick={async () => {
+            setError(null)
+            setPending(true)
+            await load()
+            setPending(false)
+          }}>Check access</Button>
         ) : null}
         <DialogFooter>
           <Button ref={close} variant="outline" onClick={onClose}>

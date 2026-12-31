@@ -65,6 +65,29 @@ export type Member = {
   role: Role
   /** Invited and not yet accepted. Only the owner is shown these. */
   invited: boolean
+  invitedAt: string | null
+}
+
+/** Distinguish namesakes in the list, accessibility labels and confirmations. */
+export function memberLabel(member: Member, members: readonly Member[]): string {
+  const id = member.userId.slice(0, 8)
+  const name = member.name ?? member.email
+  if (!name) return "Account " + id
+  if (!members.some(other => other.userId !== member.userId && (other.name ?? other.email) === name)) return name
+  return name + " (" + (member.email && member.email !== name ? member.email : id) + ")"
+}
+
+export class UnconfirmedAccess extends Error {
+  constructor() { super("We couldn’t confirm the change. Check current access before making another change.") }
+}
+
+async function accessWrite(request: Promise<void>) {
+  try {
+    await request
+  } catch (error) {
+    if (error instanceof RemoteError && error.kind !== "network") throw error
+    throw new UnconfirmedAccess()
+  }
 }
 
 export type LibraryState = {
@@ -504,6 +527,7 @@ export class ProjectLibrary {
         name: personName(entry.name, entry.email),
         role: entry.role,
         invited: entry.role !== "owner" && entry.accepted_at === null,
+        invitedAt: entry.invited_at,
       }))
     } catch (error) {
       if (error instanceof RemoteError && error.kind === "network") throw new Error("Seeing who a project is shared with needs a connection. Try again when you are online.")
@@ -527,14 +551,13 @@ export class ProjectLibrary {
     return found
   }
 
-  /** Change a member's role, or remove a member or an invitation (role null). Owner only; needs a connection. */
-  async share(projectId: string, userId: string, role: MemberRole | null): Promise<void> {
-    try {
-      await this.remote.shareProject(projectId, userId, role)
-    } catch (error) {
-      if (error instanceof RemoteError && error.kind === "network") throw new Error("Changing who a project is shared with needs a connection. Try again when you are online.")
-      throw error
-    }
+  async changeRole(projectId: string, member: Member, role: MemberRole): Promise<void> {
+    if (member.role === "owner" || !member.invitedAt) throw new Error("Check the current membership before changing access.")
+    await accessWrite(this.remote.changeMemberRole(projectId, member.userId, member.role, member.invitedAt, role))
+  }
+
+  async removeMember(projectId: string, userId: string): Promise<void> {
+    await accessWrite(this.remote.shareProject(projectId, userId, null))
   }
 
   /**
@@ -559,14 +582,9 @@ export class ProjectLibrary {
    * without one gets an email to join. Owner only; needs a connection.
    */
   async invite(projectId: string, email: string, role: MemberRole): Promise<void> {
-    try {
-      const problem = invitationProblem(await this.members(projectId), email)
-      if (problem) throw new Error(problem)
-      await this.remote.inviteByEmail(projectId, email.trim(), role)
-    } catch (error) {
-      if (error instanceof RemoteError && error.kind === "network") throw new Error("Inviting someone needs a connection. Try again when you are online.")
-      throw error
-    }
+    const problem = invitationProblem(await this.members(projectId), email)
+    if (problem) throw new Error(problem)
+    await accessWrite(this.remote.inviteByEmail(projectId, email.trim(), role))
   }
 
   /** Archive a project: it stays readable, and refuses changes until it is unarchived. */

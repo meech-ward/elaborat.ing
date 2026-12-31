@@ -139,6 +139,18 @@ export class FakeProjectServer {
       acceptInvitation: (projectId) => call("acceptInvitation", [projectId], () => this.accept(user, projectId)),
       leaveProject: (projectId) => call("leaveProject", [projectId], () => this.leave(user, projectId)),
       listMembers: (projectId) => call("listMembers", [projectId], () => this.members(user, projectId)),
+      changeMemberRole: (projectId, memberId, previous, invitedAt, role) =>
+        call("changeMemberRole", [projectId, memberId, previous, invitedAt, role], () => {
+          const project = this.projects.get(projectId)
+          if (!project || project.owner !== user) throw new RemoteError("access", "Only the project owner can change sharing")
+          const member = project.members.get(memberId)
+          if (!member || member.invitedAt !== invitedAt || member.role !== previous) {
+            throw new RemoteError("invalid", "Access has changed. Check the current role before changing it.")
+          }
+          if (role === previous) throw new RemoteError("invalid", "Choose a different role")
+          member.role = role
+          project.revision++
+        }),
       shareProject: (projectId, memberId, role) =>
         call("shareProject", [projectId, memberId, role], () => this.setMember(user, projectId, memberId, role)),
       transferProject: (projectId, newOwnerId) => call("transferProject", [projectId, newOwnerId], () => this.transfer(user, projectId, newOwnerId)),

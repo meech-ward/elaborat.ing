@@ -648,9 +648,12 @@ invites an email with the `share` Edge Function, which refuses agents' tokens
 (people share, agents don't) and checks, as the caller, that they own the
 project. Both paths use the insert-only `record_email_invitation` operation.
 A duplicate returns a conflict and preserves the current role and acceptance.
-Changing the role of a listed member uses a separate, confirmed `share_project`
-operation. An existing account gets no email. For an email without one, the
-function calls Auth's admin invite with its own service key, which creates the
+Changing a listed member’s role calls `change_member_role`. Under the project
+lock it checks the owner and updates only the same member, previous role
+and invitation timestamp. A stale confirmation returns a conflict. It can
+never insert an invitation. Legacy `share_project` remains available to old
+clients and for removal. An existing account gets no email. For an email
+without one, the function calls Auth's admin invite with its own service key, which creates the
 account and sends the invite email (`supabase/templates/invite.html`, naming
 who invited them and the project), then records the invitation for the new
 account. The function answers the same either way. Looking an account up by

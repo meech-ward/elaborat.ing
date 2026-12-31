@@ -444,6 +444,47 @@ test("email invitations preserve pending and accepted roles, including concurren
   ]))
 })
 
+test("a role decision cannot restore, replace or overwrite the membership that changed after the read", async () => {
+  const server = new FakeProjectServer()
+  const { library: here } = library(server)
+  const id = await here.create("Review")
+  await here.syncProject(id)
+  server.share(id, OTHER, "viewer")
+  const member = (await here.members(id))[1]!
+  const otherWindow = server.remote(OWNER)
+  await otherWindow.shareProject(id, OTHER, "commenter")
+  await expect(here.changeRole(id, member, "editor")).rejects.toThrow("Access has changed")
+  expect((await here.members(id))[1]!.role).toBe("commenter")
+  await otherWindow.shareProject(id, OTHER, null)
+  await expect(here.changeRole(id, member, "editor")).rejects.toThrow("Access has changed")
+  expect(await here.members(id)).toHaveLength(1)
+  expect(await server.remote(OTHER).listInvitations()).toEqual([])
+  server.invite(id, OTHER, "viewer")
+  await expect(here.changeRole(id, member, "editor")).rejects.toThrow("Access has changed")
+  expect((await here.members(id))[1]).toMatchObject({ role: "viewer", invited: true })
+})
+
+test("a reply lost after a write leaves the outcome unconfirmed until access is checked", async () => {
+  const server = new FakeProjectServer()
+  const remote = server.remote(OWNER)
+  const here = new ProjectLibrary(new MemoryProjectDatabase(), remote, partition)
+  const id = await here.create("Shared")
+  await here.syncProject(id)
+  const invite = remote.inviteByEmail
+  remote.inviteByEmail = (...args) => {
+    server.loseResponses = 1
+    return invite(...args)
+  }
+  await expect(here.invite(id, "alex@example.com", "viewer")).rejects.toThrow("We couldn’t confirm")
+  const invited = (await here.members(id))[1]!
+  expect(invited).toMatchObject({ email: "alex@example.com", role: "viewer", invited: true })
+  server.loseResponses = 1
+  await expect(here.changeRole(id, invited, "editor")).rejects.toThrow("We couldn’t confirm")
+  expect((await here.members(id))[1]).toMatchObject({ userId: invited.userId, role: "editor", invited: true })
+  expect(server.invitationEmails).toHaveLength(1)
+  expect(server.calls.filter(call => call.method === "changeMemberRole")).toHaveLength(1)
+})
+
 test("members lists who a project is shared with, and the owner changes a role and removes an invitation", async () => {
   const server = new FakeProjectServer()
   const { library: here } = library(server)
@@ -456,18 +497,19 @@ test("members lists who a project is shared with, and the owner changes a role a
   server.share(id, OTHER, "editor")
   server.invite(id, invited, "viewer")
 
-  expect(await here.members(id)).toEqual([
-    { userId: OWNER, email: "owner@example.com", name: "owner@example.com", role: "owner", invited: false },
-    { userId: OTHER, email: "other@example.com", name: "Other Person", role: "editor", invited: false },
-    { userId: invited, email: null, name: null, role: "viewer", invited: true },
+  const members = await here.members(id)
+  expect(members).toEqual([
+    { userId: OWNER, invitedAt: null, email: "owner@example.com", name: "owner@example.com", role: "owner", invited: false },
+    { userId: OTHER, email: "other@example.com", name: "Other Person", role: "editor", invited: false, invitedAt: expect.any(String) },
+    { userId: invited, email: null, name: null, role: "viewer", invited: true, invitedAt: expect.any(String) },
   ])
-  await here.share(id, OTHER, "viewer")
-  await here.share(id, invited, null)
+  await here.changeRole(id, members[1]!, "viewer")
+  await here.removeMember(id, invited)
   expect((await here.members(id)).map((member) => [member.userId, member.role])).toEqual([
     [OWNER, "owner"],
     [OTHER, "viewer"],
   ])
-  await expect(new ProjectLibrary(new MemoryProjectDatabase(), server.remote(OTHER), partition).share(id, OWNER, null)).rejects.toThrow(
+  await expect(new ProjectLibrary(new MemoryProjectDatabase(), server.remote(OTHER), partition).removeMember(id, OWNER)).rejects.toThrow(
     "Only the project owner can change sharing",
   )
 })
@@ -505,7 +547,7 @@ test("members and sharing need a connection, and a project only on this device i
   await here.syncProject(id)
   server.offline = true
   await expect(here.members(id)).rejects.toThrow("Seeing who a project is shared with needs a connection. Try again when you are online.")
-  await expect(here.share(id, OTHER, "viewer")).rejects.toThrow("Changing who a project is shared with needs a connection. Try again when you are online.")
+  await expect(here.removeMember(id, OTHER)).rejects.toThrow("We couldn’t confirm the change")
 })
 
 test("who last changed a project's files, by name, as the server knows it", async () => {

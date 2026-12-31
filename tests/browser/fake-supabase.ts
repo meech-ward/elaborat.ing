@@ -354,6 +354,12 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
       if (FakeProjectCategories.handles(rpc)) return answer(route, async () => fake.categories.call(person.id, rpc, body))
       if (FakeComments.handles(rpc)) return answer(route, async () => fake.comments.call(person.id, rpc, body))
       if (FakeAgentChanges.handles(rpc)) return answer(route, async () => fake.agentChanges.call(person.id, rpc, body))
+      if (rpc === "change_member_role") {
+        return answer(route, async () => {
+          await remote.changeMemberRole(body.project_id, body.member_id, body.previous_role, body.invited_at, body.member_role)
+          return { project_id: body.project_id, member_id: body.member_id, role: body.member_role }
+        })
+      }
       if (rpc === "share_project") {
         return answer(route, async () => (
           await remote.shareProject(body.project_id, body.member_id, body.member_role),
