@@ -1172,6 +1172,19 @@ export class FluidEditor {
         // break there, or takes the break along. Not what is written again, such
         // as a letter that gets an accent.
         beforeinput: (view, event) => {
+          if (event.target === view.dom && view.editable && event.cancelable) {
+            if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
+              event.preventDefault();
+              this.history({ direction: event.inputType === "historyUndo" ? "undo" : "redo" });
+              return true;
+            }
+            if (this.asked?.history && event.inputType === "insertText" && event.data) {
+              event.preventDefault();
+              const text = event.data;
+              this.keep((typed) => typed + text);
+              return true;
+            }
+          }
           // What was pulled from the text and dropped on the page around it, where no
           // line shows a place: Firefox puts it in the text itself, an object as the
           // words it shows or as its source. It stays where it was, and selected.

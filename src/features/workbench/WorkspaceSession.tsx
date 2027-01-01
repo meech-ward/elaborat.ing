@@ -4,6 +4,7 @@ import { EDITING_PAUSE_MS, type OperationSession, type ViewPlace } from "./opera
 import type { DocumentEmbedSessions, EmbeddedDocumentView } from "./documentEmbeds";
 import { Banner, BannerAction, EDITOR_VIEWS, SplitPanes, commandShortcut, confirmAction, isApplePlatform, type EditorView, type MenuEntry } from "@/features/design-system";
 import { FileHeader } from "./FileHeader";
+import { recordFileSave } from "./nativeChrome";
 import { FileStatusContext } from "./fileStatus";
 import { isStaleCleanDraft } from "./draftPersistence";
 import { useMobileSource } from "./useMobileSource";
@@ -153,6 +154,7 @@ export function WorkspaceSession({
   linked = null,
   active,
   workspacePaths,
+  hasOpenFile,
   filesLoading = false,
   onOpen,
   refreshList,
@@ -183,6 +185,7 @@ export function WorkspaceSession({
   linked?: LinkedPlace | null;
   active: boolean;
   workspacePaths: readonly string[];
+  hasOpenFile?: (path: string) => boolean;
   /** More of the project's files are still to come. */
   filesLoading?: boolean;
   /** `id`: what a link names in that file, such as a heading. */
@@ -899,6 +902,7 @@ export function WorkspaceSession({
       setNotice(current => current === 'Finishing edit…' ? null : current);
     }
   }, [holdUnload, showMode]);
+  const handleDiagramPending = useCallback((pending: boolean) => handleViewPending("diagram", pending), [handleViewPending]);
   const handleRenderedPending = useCallback((pending: boolean) => handleViewPending("standalone", pending), [handleViewPending]);
   /** The open file as of the latest render or save: a save that waited for another goes on from the version that one made. */
   const fileNow = useRef(openFile);
@@ -1170,6 +1174,24 @@ export function WorkspaceSession({
   const handleRenderError = useCallback((message: string | null) => {
     setRenderError(message === null ? null : { text: localReview?.snapshot().document?.text ?? (proposal ?? store).snapshot().text, message });
   }, [localReview, proposal, store]);
+
+  const editDiagram = !active || locked || review || !hasOpenFile || !client.keepDiagramDraft ||
+    window.document.documentElement.dataset.nativeCanvas !== "1" ? undefined : async (path: string) => {
+    if (!path.endsWith(".d2") || !workspacePaths.includes(path) || hasOpenFile(path)) {
+      throw new Error("Open this diagram separately to continue an existing session.")
+    }
+    const file = await client.read(path)
+    if (file.conflict || !file.revision || !file.localId || file.savedContent === null) {
+      throw new Error("Open the diagram separately to review its source.")
+    }
+    const before = { ...file, revision: file.revision }
+    return { text: before.content, finish: async (content: string) => {
+      const preview = await diagramSvgForWorkspace(content, path, client, presentDiagram)
+      if (hasOpenFile(path) || !client.keepDiagramDraft) throw new Error("This diagram is already open.")
+      await client.keepDiagramDraft(before, content)
+      return preview
+    } }
+  }
 
   const handleEditResource = useCallback(
     (path: string) => {
@@ -1744,6 +1766,7 @@ export function WorkspaceSession({
         await refreshList();
         setSaveFailure(null);
         setDraftFailure(null);
+        recordFileSave(ok.path)
         const completion = resolveSaveCompletion(captured, store.snapshot());
         if (completion.outcome === "saved-other-file") {
           // Another document is open now: report the save truthfully and
@@ -2087,6 +2110,9 @@ export function WorkspaceSession({
     setNotice(null);
     try {
       const outcome = await saveSourceText(displayName, text);
+      // WebKit hands the download to a system share sheet. The user may
+      // cancel it after the anchor click, so the web layer can't report success.
+      if (outcome.status === "saved" && outcome.method === "download" && document.documentElement.dataset.nativeExport === "1") return;
       if (outcome.status !== "cancelled") {
         setNotice(
           outcome.method === "file-picker"
@@ -2263,7 +2289,7 @@ export function WorkspaceSession({
     ...(onDuplicate ? [{ label: "Duplicate", shortcut: duplicateKey.label, keyShortcuts: duplicateKey.aria, disabled: pendingShown || Boolean(review || proposal), onSelect: onDuplicate }] : []),
     // Read-only, the file follows its saved copy by itself.
     ...(readOnly || binding ? [] : [{ label: "Reload", disabled: pendingShown || Boolean(review) || !openFile.path, onSelect: () => void doReload(openFile) }]),
-    { label: "Export", disabled: pendingShown, onSelect: () => void handleExport() },
+    { id: "export-document", label: "Export", disabled: pendingShown, onSelect: () => void handleExport() },
     ...(isNote ? [
       { label: "Export to Notion", disabled: pendingShown, onSelect: () => void openDocumentExport('notion') },
       { label: "Export to Google Docs", disabled: pendingShown, onSelect: () => void openDocumentExport('google-docs') },
@@ -2290,6 +2316,7 @@ export function WorkspaceSession({
     <div ref={sessionElement} className="wb-session" data-reading={phone && inRendered ? true : undefined}>
       {componentHash && <LazyComponentTargetNotice key={componentHash + ':' + openFile.baseRevision} hash={componentHash} revision={openFile.baseRevision ?? ''} api={renderedApi} />}
       <FileHeader
+        canInsert={isNote && !editorReadOnly}
         path={initial.path}
         active={active}
         navigation={navigation}
@@ -2299,7 +2326,8 @@ export function WorkspaceSession({
           ? fileActions.map(action => ({ ...action, disabled: true }))
           : fileActions}
         live={liveHeader}
-        status={liveShown && !projectReadOnly ? liveStatus(liveShown) : readOnly ? (commenter ? undefined : "View only") : draftFailure || saveFailure ? "Not saved" : conflicted || conflict || openFile.serverChanged ? "Conflict" : openFile.save.stage === "saving" ? "Saving" : undefined}
+        statusDetail={draftFailure ?? saveFailure}
+        status={liveShown && !projectReadOnly ? liveStatus(liveShown) : readOnly ? (commenter ? undefined : "View only") : draftFailure || saveFailure ? "Not saved" : conflicted || conflict || openFile.serverChanged ? "Conflict" : openFile.save.stage === "saving" ? "Saving locally" : pendingShown ? "Finishing edit" : undefined}
       />
       {(draftFailure || saveFailure) && <Banner role="alert" tone="danger" action={<BannerAction disabled={Boolean(readOnly)} onClick={() => {
         if (saveFailure) { void save(); return; }
@@ -2521,6 +2549,8 @@ export function WorkspaceSession({
                 resources={resourcePixels}
                 allowedResourcePaths={allowedResourcePaths}
                 availableResourcePaths={review || proposal ? [] : availableResourcePaths}
+                editDiagram={editDiagram}
+                onDiagramPending={handleDiagramPending}
                 resourcePathsLoading={!review && !proposal && filesLoading}
                 onEditResource={handleEditResource}
                 onOpenLink={handleOpenLink}

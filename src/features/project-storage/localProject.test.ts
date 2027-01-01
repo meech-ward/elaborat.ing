@@ -18,6 +18,20 @@ test("the local project is made once, and asks the browser to keep its storage t
   expect((await local(db).read("a.md")).content).toBe("kept")
 })
 
+test("a change in another window during transfer preserves both the copy and the newer local edit", async () => {
+  const db = new MemoryProjectDatabase()
+  await ensureLocalProject(db)
+  await put(local(db), "a.md", "original")
+  const change = async () => {
+    await put(local(db), "b.md", "new edit")
+    return null
+  }
+  await expect(moveLocalProject(db, "account", undefined, undefined, change, "manual")).rejects.toThrow("A copy was made")
+  expect((await local(db).read("b.md")).content).toBe("new edit")
+  const [copy] = await db.listProjects("account")
+  expect((await new ProjectFileStore(db, "account", copy.id).read("a.md")).content).toBe("original")
+})
+
 test("signing in moves the local project into the account once, and sync uploads it as Local project", async () => {
   const server = new FakeProjectServer()
   const db = new MemoryProjectDatabase()
@@ -43,6 +57,20 @@ test("an empty local project is not uploaded, only cleared", async () => {
   await ensureLocalProject(db, async () => {})
   expect(await moveLocalProject(db, account.partition)).toBeNull()
   expect(await db.listProjects(account.partition)).toEqual([])
+  expect(await db.listProjects(LOCAL_PARTITION)).toEqual([])
+})
+
+test("manual transfer keeps an unused project and moves even an empty folder", async () => {
+  const db = new MemoryProjectDatabase()
+  const account = device(new FakeProjectServer(), undefined, db)
+  await ensureLocalProject(db, async () => {})
+  const transfer = () => moveLocalProject(db, account.partition, undefined, undefined, undefined, "manual")
+  expect(await transfer()).toBeNull()
+  expect(await db.listProjects(LOCAL_PARTITION)).toHaveLength(1)
+  await local(db).createDirectory("Research")
+  const id = await transfer()
+  expect(id).not.toBeNull()
+  expect((await new ProjectFileStore(db, account.partition, id!).listEntries()).folders).toEqual(["Research"])
   expect(await db.listProjects(LOCAL_PARTITION)).toEqual([])
 })
 

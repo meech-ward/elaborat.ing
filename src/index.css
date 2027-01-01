@@ -16,19 +16,39 @@ body {
 }
 /* These routes can be the first screen in the installed shell, before the
    workbench stylesheet has loaded. UIKit reports its actual bar and insets. */
-html[data-native-chrome="1"] .global-search-page {
+html:is([data-native-surface="1"], [data-native-chrome="1"]) .global-search-page {
   padding: var(--native-top, 0px) var(--native-right, 0px) var(--native-bottom, 0px) var(--native-left, 0px);
 }
 /* Standalone pages include full project management, account and legal pages.
    Borders reserve the native bar without replacing each page's own padding.
    The file explorer is already inside the inset workbench. */
-html[data-native-chrome="1"] [data-dotted-page]:not(.wb-app *) {
+html:is([data-native-surface="1"], [data-native-chrome="1"]) [data-dotted-page]:not(.wb-app *) {
   border: solid transparent;
   border-width: var(--native-top, 0px) var(--native-right, 0px) var(--native-bottom, 0px) var(--native-left, 0px);
 }
 html[data-native-chrome="1"] .global-search-web-navigation { display: none; }
-body:has(.wb-exit-focus) .app-update-ready {
-  bottom: calc(max(12px, var(--native-bottom, env(safe-area-inset-bottom))) + 60px);
+/* Center scrolling dialogs between the native bars. The drawing viewer
+   occupies the full window and applies its own insets to the controls. */
+html[data-native-chrome="1"] [data-slot="dialog-content"]:not(.rv-dialog) {
+  top: calc((100dvh + var(--native-top, 0px) - var(--native-bottom, 0px)) / 2);
+  max-height: calc(100dvh - var(--native-top, 0px) - var(--native-bottom, 0px) - 24px);
+}
+/* The Swift navigation item already identifies the sign-in destination.
+   Leave account warnings in the flow, and keep the full entry form scrollable. */
+html[data-native-editor-layout="1"] .auth-page [data-slot="app-bar"] > :first-child { display: none; }
+html[data-native-editor-layout="1"] .auth-page [data-slot="app-bar"] { padding: 0; }
+html[data-native-auth-title="1"] .auth-page [data-slot="card-title"] { display: none; }
+html[data-native-editor-layout="1"] .auth-page > main { padding-top: clamp(8px, 4svh, 32px); }
+html[data-native-editor-layout="1"]:not(:has(.wb-app)),
+html[data-native-editor-layout="1"]:not(:has(.wb-app)) body { height: auto; overflow: auto; }
+/* The floating update button must clear the native fullscreen control,
+   including when the device is rotated with the camera on the right. */
+html[data-native-edge-controls="1"] .app-update-ready {
+  right: max(16px, var(--safe-right, 0px));
+  bottom: calc(80px + var(--safe-bottom, 0px));
+}
+body:has(.wb-app[data-compact="true"][data-focus="true"]) .app-update-ready {
+  display: none;
 }
 
 /* The editor panes scroll internally; the page itself must never overflow

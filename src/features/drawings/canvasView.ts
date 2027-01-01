@@ -58,12 +58,12 @@ export type FitMargin = (typeof FIT_MARGIN)[keyof typeof FIT_MARGIN];
  * each direction it does not fit) at the margin. Null when the area has no
  * room.
  */
-export function fitViewport(bounds: SceneBounds, area: CanvasArea, margin: FitMargin = FIT_MARGIN.default): CanvasViewport | null {
+export function fitViewport(bounds: SceneBounds, area: CanvasArea, margin: FitMargin = FIT_MARGIN.default, minimum = MIN_ZOOM): CanvasViewport | null {
   if (area.width <= 0 || area.height <= 0) return null;
   const [minX, minY, maxX, maxY] = bounds;
   const room = { width: Math.max(1, area.width - 2 * margin.x), height: Math.max(1, area.height - 2 * margin.y) };
   const fit = Math.min(1, room.width / Math.max(1, maxX - minX), room.height / Math.max(1, maxY - minY));
-  const zoom = clampZoom(fit);
+  const zoom = Math.max(minimum, fit);
   const { x, y } = centre(area);
   // Excalidraw draws scene point p at (p + scroll) * zoom.
   const scroll = (start: number, middle: number, min: number, max: number, size: number) =>
@@ -73,6 +73,12 @@ export function fitViewport(bounds: SceneBounds, area: CanvasArea, margin: FitMa
     scrollX: scroll(area.left + margin.x, x, minX, maxX, room.width),
     scrollY: scroll(area.top + margin.y, y, minY, maxY, room.height),
   };
+}
+
+/** A native overview shows the whole drawing, including scenes wider than the normal zoom range. */
+export function overview(bounds: SceneBounds, area: CanvasArea) {
+  if (bounds.some(value => !Number.isFinite(value))) return null;
+  return fitViewport(bounds, area, FIT_MARGIN.touch, 0);
 }
 
 /**

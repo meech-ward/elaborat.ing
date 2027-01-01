@@ -770,7 +770,8 @@ test.describe("in a project", () => {
       test("the actions of a link near an edge of the window are on screen", { tag: touch ? "@mobile-parity" : [] }, async ({ page }) => {
         const { child, link, scrollTo } = await openLong(page)
         const { height } = await boxOf(outer(page))
-        for (const down of [6, 40, 300, height - 90, height - 40]) {
+        // Scroll down the note so the phone's header stays out of the way at the top edge.
+        for (const down of [height - 40, height - 90, 300, 40, 6]) {
           await scrollTo(down)
           await (touch ? link.tap() : link.click())
           await expect(actionsIn(child)).toBeVisible()

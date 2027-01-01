@@ -1,5 +1,5 @@
 import { expect, test } from "../browser/fixtures.ts"
-import { fakeSupabase, person, signedIn } from "../browser/fake-supabase.ts"
+import { fakeSupabase, person, quiet, signedIn } from "../browser/fake-supabase.ts"
 import { APP_URL } from "../browser/urls.ts"
 import { showView } from "../browser/views.ts"
 
@@ -18,7 +18,9 @@ test("global search finds project names, file names and contents across permitte
   await expect(page.getByRole("region", { name: "Matching projects" }).getByText("Tide research")).toBeVisible()
   const releaseContents = Promise.withResolvers<void>()
   await page.route("**/functions/v1/search", async route => { await releaseContents.promise; await route.fallback() })
-  await field.fill("seagrass")
+  await field.clear()
+  await field.pressSequentially("seagrass")
+  await expect(field).toHaveValue("seagrass")
   const documents = page.getByRole("region", { name: "Matching documents" })
   try {
     await expect(documents.getByRole("link", { name: /seagrass-reading.md/ })).toBeVisible()
@@ -27,9 +29,70 @@ test("global search finds project names, file names and contents across permitte
   await expect(documents.getByRole("link", { name: /observations.md/ })).toBeVisible()
   await documents.getByRole("link", { name: /observations.md/ }).click()
   await expect(page.frameLocator('iframe[title="Isolated document preview"]').getByText("Seagrass grows here.")).toBeVisible()
+  await page.goBack()
+  await expect(field).toHaveValue("seagrass")
+  await expect(documents.getByRole("link", { name: /observations.md/ })).toBeVisible()
+  await expect(documents.getByRole("link", { name: /seagrass-reading.md/ })).toBeVisible()
+  await field.fill("tide")
+  await expect(page.getByRole("region", { name: "Matching projects" }).getByText("Tide research")).toBeVisible()
+  // The local project match arrives before the server's file search.
+  // Allow that search to finish before WebKit tears down the page.
+  await quiet(fake)
+  await page.reload()
+  await expect(field).toHaveValue("tide")
 })
 
-test("touch source requires deliberate editing, dismisses input and saves through the shared document", { tag: "@private-draft" }, async ({ page }) => {
+test("rapid search edits coalesce and an immediate project tap preserves the final query", async ({ page }) => {
+  const fake = await fakeSupabase(page)
+  const id = crypto.randomUUID()
+  await fake.server.remote(person.id).createProject(id, "Research trips")
+  await signedIn(page)
+  await page.goto(new URL("search", APP_URL).href)
+  const field = page.getByRole("searchbox", { name: "Search projects and documents" })
+  await expect(field).toBeVisible()
+  const updates: string[] = []
+  page.on("framenavigated", frame => {
+    if (frame === page.mainFrame() && frame.url().includes("/search?q=")) updates.push(frame.url())
+  })
+  await field.pressSequentially("research trips")
+  await expect(page).toHaveURL(/search\?q=research(\+|%20)trips/)
+  expect(updates.length).toBeLessThan(10)
+  await field.fill("trip")
+  await page.getByRole("link", { name: "Research trips" }).tap()
+  await expect(page).toHaveURL(new RegExp("/projects/" + id))
+  await page.goBack()
+  await expect(field).toHaveValue("trip")
+  await quiet(fake)
+})
+
+test("returning from a search result restores the query and result position", async ({ page }) => {
+  const fake = await fakeSupabase(page)
+  const id = crypto.randomUUID(), remote = fake.server.remote(person.id)
+  await remote.createProject(id, "Search return")
+  await remote.saveFiles(id, crypto.randomUUID(), Array.from({ length: 40 }, (_, i) => ({
+    op: "put" as const, path: `note-${String(i).padStart(2, "0")}.md`, content: `# Entry ${i}\n\nSaved passage.\n`,
+  })))
+  await signedIn(page)
+  await page.goto(new URL("search", APP_URL).href)
+  const field = page.getByRole("searchbox", { name: "Search projects and documents" })
+  await field.pressSequentially("note")
+  await expect(field).toHaveValue("note")
+  const result = page.getByRole("region", { name: "Matching documents" }).getByRole("link", { name: /note-25.md/ })
+  await expect(result).toBeAttached()
+  await expect(page.getByText("Searching…", { exact: true })).toHaveCount(0)
+  await result.evaluate(node => node.scrollIntoView({ block: "center" }))
+  const before = await page.evaluate(() => scrollY)
+  expect(before).toBeGreaterThan(500)
+  await result.click()
+  await expect(page.frameLocator('iframe[title="Isolated document preview"]').getByText("Saved passage.")).toBeVisible()
+  await page.goBack()
+  await expect(field).toHaveValue("note")
+  await expect(result).toBeVisible()
+  await expect.poll(async () => Math.abs(await page.evaluate(() => scrollY) - before)).toBeLessThan(3)
+  await expect(field).not.toBeFocused()
+})
+
+test("touch source edits directly, dismisses input without locking and saves through the shared document", { tag: "@private-draft" }, async ({ page }) => {
   const fake = await fakeSupabase(page)
   const id = crypto.randomUUID()
   const remote = fake.server.remote(person.id)
@@ -40,17 +103,17 @@ test("touch source requires deliberate editing, dismisses input and saves throug
   await page.goto(new URL(`projects/${id}/note.md`, APP_URL).href)
   await showView(page, "Source")
   const input = page.getByRole("textbox", { name: "Source text" })
-  await expect(input).toHaveAttribute("contenteditable", "false")
+  await expect(input).toHaveAttribute("contenteditable", "true")
   await expect(input.locator(".cm-line span").first()).toBeVisible()
   await input.click()
-  await expect(input).toHaveAttribute("contenteditable", "false")
-  await page.getByRole("button", { name: "Edit source", exact: true }).click()
+  await expect(input).toHaveAttribute("contenteditable", "true")
+  await expect(page.getByRole("button", { name: "Edit source", exact: true })).toHaveCount(0)
   await expect(input).toHaveAttribute("contenteditable", "true")
   const modifier = test.info().project.name.startsWith("iphone-") ? "Meta" : "ControlOrMeta"
   await input.press(`${modifier}+End`)
   await page.keyboard.insertText("Next café stop.\n")
-  await page.getByRole("button", { name: "Done editing", exact: true }).click()
-  await expect(input).toHaveAttribute("contenteditable", "false")
+  await page.getByRole("button", { name: "Hide keyboard", exact: true }).click()
+  await expect(input).toHaveAttribute("contenteditable", "true")
   await expect(input).not.toBeFocused()
   await page.getByRole("button", { name: "Save, unsaved changes", exact: true }).click()
   await expect.poll(() => fake.server.content(id, "note.md")).toBe(source + "Next café stop.\n")

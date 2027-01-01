@@ -5,15 +5,45 @@ saved file on a phone and a desktop should see the same source, permissions,
 revision and available operations. The layout and input method can differ.
 Local projects and unsynced drafts belong to the device that holds them.
 
+## iOS review for build 6
+
+Use the [C6.3 implementation record](apple-c6.md) for the Swift development
+branch, including screen identifiers, acceptance evidence and outstanding
+device and service checks. See the [build 6 upload](apple-delivery.md#swift-build-6-for-internal-testing)
+and the [web integration handoff](web-handoff.md).
+
 ## Why the iPhone app shares the workbench
 
-**Decision.** Use Expo and React Native for the parts of an installed app
-where iOS improves the interaction. Keep one implementation of what an edit
+**Decision.** Build the iPhone and iPad shell in Swift. Continue supporting
+the existing Expo clients and Android through the same versioned workbench
+operations. Track the replacement in the [Apple acceptance record](apple-delivery.md).
+Keep one implementation of what an edit
 means, who may make it and how it becomes a saved revision. A native text
 field can give someone the iPhone keyboard immediately. Rebuilding rich MDX
 editing would also mean reproducing how an edit beside a custom component
 maps back to Markdown, how undo restores it and where a comment stays
 anchored. Each new editor feature would have to preserve those rules twice.
+
+### Cross-platform return and editing behaviour
+
+| Surface | Behaviour to preserve | Regression coverage |
+|---|---|---|
+| Swift | Projects opens a file list. A document pushes once. Changing Source or Rendered stays in place. Back can keep a local draft after persistence succeeds. | `apple/UITests/Journeys.swift` |
+| Compact web and Android workbench | Back from a file selected in Files returns there. Another Back leaves the project. Forward or reselecting the note restores the editor and its draft. Search and document links keep their own return destinations. | `tests/mobile/workbench.spec.ts`, `chrome.spec.ts`, `accessibility.spec.ts`, `polish.spec.ts` and [Android system Back](../mobile/README.md#android-system-back) |
+| Desktop | Writing in Rendered keeps Focus active. A plain link click shows choices. Command-click or Control-click follows it directly. | `tests/browser/focus.spec.ts` |
+| Shared conflict handling | List retained paths only when a copy exists. Saved versions sync with the project. Unsaved edits remain local. | `tests/browser/conflicts.spec.ts` and `sync.test.ts` |
+| Native comments | A preflight refusal leaves text editable. An uncertain submission keeps its identity and text for retry. | `mobileComments.test.ts` and the native comment journeys |
+
+Browser coverage checks the shared workbench. Run host-specific gestures,
+keyboard and upgrade checks separately on Android and iOS.
+
+On a Pixel 7 emulator running Android 17, a local release build passed
+both edge swipes from a guest note to Files and out of the project.
+Opening the project again showed Files. The document arrow and system
+Back followed the same route. A link reached the note both after a cold
+launch and while the app was running. In fullscreen the first Back restored
+the controls. Leaving the guest start screen returned to the launcher.
+These checks used a local workbench and did not exercise a signed-in account.
 
 For example, the iPhone presents the comment sheet and keyboard. The shared
 editor identifies the selected passage and saved revision, and the shared
@@ -22,8 +52,11 @@ export, the shared exporter creates the editable DOCX. iOS hands those
 bytes to Files or the share sheet. Both are places where a native control
 can improve the experience without changing the document.
 
-The workbench owns the offline save queue. SQLite on iPhone protects typing
-that the workbench has yet to acknowledge. A change to the rich editor can
+The workbench owns the offline save queue. The previous iPhone host used SQLite
+to protect unacknowledged native typing. The Swift host checks for these
+records when a matching file opens. The [simulator recovery test](../apple/README.md#interrupted-source-edits-on-upgrade)
+covers an unconfirmed edit, a newer local edit, deferral and relaunch.
+New typing uses the workbench draft store. A change to the rich editor can
 reach both clients through the web update flow. A new iOS capability ships
 in a binary, with the shared workflow available to older supported builds.
 The [release procedure](#how-a-change-ships) and [validation record](../mobile/README.md#validation-record)
@@ -54,7 +87,14 @@ and WebKit parity checks. `save-continuity.spec.ts` checks the desktop sidebar,
 tabs and preview during local saves and background sync; the library's unit
 checks also cover another browser tab updating the shared local database.
 
-On iPhone, the shell subscribes to incoming URLs before reading both the
+In the Swift app, [the scene delegate](../apple/App/App.swift) checks
+incoming links at launch before considering a restored project path.
+Each window owns a navigation stack. A link to a project open in another
+window goes to [that window](../apple/App/ProjectWindows.swift).
+A running workbench receives the link through the shared router and its
+departure checks. Account callbacks are excluded from scene restoration.
+
+In the older Expo iPhone app, the shell subscribes to incoming URLs before reading both the
 cold launch URL and the one Expo retained while JavaScript was starting.
 A newer live link takes precedence. The trusted destination can replace
 the first loading page, and callbacks from the replaced web view are
@@ -84,51 +124,109 @@ reads the text again when others changed it, and its edits are placed in the
 newest text (`mobileSource.ts`). Installed devices still need their own checks of
 composition, dictation, backgrounding and recovery.
 
-### iPhone comment sheet
+### iOS and Android comment sheet
 
-In the candidate app and web workbench, selecting text in a saved project
-note and choosing Comment opens a React Native sheet. It can post, reply,
+In a saved project note, selecting text and choosing Comment opens the
+[SwiftUI discussion sheet](../apple/App/Comments.swift) in the Swift app.
+UIKit hosts the sheet and the [text field](../apple/App/CommentField.swift).
+The Expo clients use the [React Native sheet](../mobile/src/CommentSheet.tsx).
+The browser keeps its web panel. Each native sheet can post, reply,
 receive changes to the thread and reveal the passage in the existing editor.
 The editor keeps the anchor and saved file revision. It checks the active
 account, route and permissions when it receives a command. The phone reuses
 the same submission ID and text after an uncertain send. Both composers
 use the same Unicode length rule.
-[Shared contract](../shared/commentContract.ts) · [Workbench adapter](../src/features/comments/mobileComments.ts) · [iPhone sheet](../mobile/src/CommentSheet.tsx)
+[Shared contract](../shared/commentContract.ts) · [Workbench adapter](../src/features/comments/mobileComments.ts)
 
 More actions opens the full comments panel. The full panel also handles the
 discussion list, link discussions, resolved threads, discussions already
 over the transfer limit when opened, and editors outside project notes. If
 replies push an open thread over the limit, the phone keeps the draft and
 shows the newest complete messages that fit. An incoming project link waits
-until the discussion closes. Capability detection keeps the web composer
+until the discussion closes. If a thread disappears with an unconfirmed
+reply, Swift cancels that link. Copy reply and Close still work locally.
+Reopening the same thread in the same scene and account can resume the
+original submission. Capability detection keeps the web composer
 working with older installed apps and current Android builds. This change
 ships as a compatible web release and an iPhone binary. The [validation
 record](../mobile/README.md#validation-record) tracks the separate browser,
 installed-app and physical-device results.
 
-### iPhone library, source and sync
+### iPhone and iPad library, source and sync
 
 The native project library reads the same account's project list as Home. It
-shows categories, filters titles and loads more rows while scrolling. Manage
-opens the shared interface for invitations, members and settings. Global
-search matches project titles, file names and document contents through the
-existing access-controlled services; offline search uses cached titles and
+shows categories and filters titles. The Swift app pages through results. The
+first unfiltered page groups pending invitations and deleted projects into
+one row. It opens the same management page as the Projects menu, where a
+person can accept invitations, download unsaved changes or dismiss a deletion
+notice. The row disappears when both counts reach zero. Manage projects also
+provides access to members and account settings. Global search matches
+project titles, file names and document contents through the existing
+access-controlled services. Offline search uses cached titles and
 file names. File search and deep links enter the same guarded router.
+Returning from a search result restores its query and scroll position. Query
+changes replace the search entry without adding back destinations.
 
-UIKit owns the Home/workspace navigation stack, bar, menus and interactive
-back gesture. The persistent workbench remains mounted behind Home so its
+Inline search stays in the Projects or folder list. Swift filters loaded
+project titles locally. Clearing the field or cancelling restores the
+unfiltered rows. Show known matches while reading the rest of the list.
+An incomplete read needs a loading notice or an error with retry. Only
+a complete search can report no matches. All files runs asynchronously.
+When the user switches scopes or repeats a query, only the current
+operation can update the results. Both lists accept 200 Unicode scalars, matching the
+shared search commands. A longer query stays editable and replaces the
+rows with a length notice until the query is shortened or cleared.
+[Search checks](../apple/UITests/Journeys.swift) cover all three actions.
+For the same query, keep previous hits during refresh only while they
+remain accessible. Otherwise show Searching until the new answer arrives.
+Visible Swift windows sharing the same browsing history refresh favourites
+when another window adds or removes one.
+
+Changing access requires a fresh member list after a lost response,
+including a server failure after recording an invitation. A role change
+requires the member, previous role and original invitation time. Missing
+or empty times require a fresh decision.
+See [membership and recovery checks](apple-review-78.md).
+
+In the Swift file browser, Back from a search result keeps the filter
+visible for both a file and a folder. Resetting search returns to the
+same visible row, including on later pages. If a name changed during
+search, reload through the previous page before restoring the position.
+The [large simulator guest](../apple/README.md) includes 150 notes for
+this check.
+
+UIKit owns the Projects navigation stack, bar, menus and interactive
+back gesture. The Swift project folder uses the native Add menu and Files picker.
+A long press on a writable entry offers rename, move, duplicate for files,
+and a deletion review. A folder change keeps the list visible while a new
+or duplicated file opens in its editor. The shared store performs the write.
+The persistent workbench remains mounted behind Projects so its
 bridge and pending edits survive a native transition. Actual navigation-bar
 bounds and safe-area insets reach the workbench through a scoped bridge.
 Full screen hides the bar while keeping its exit available. Native menus
 reject stale document scopes and disabled actions. Older shells retain the
 web controls. Android continues to use the shared compact workbench.
+The Swift host disables WebKit history gestures. UIKit commits a return
+after the pop completes and restores the search entry when applicable.
+Dirty documents disable interactive Back and offer Save and close.
+The Expo client still switches gesture ownership between WebKit and UIKit.
 
 Source opens in place using a lazy CodeMirror view on touch devices. Syntax
 highlighting, wrapping, selection, undo, redo and saves share the existing
-source buffer. Reading mode does not open the keyboard; Edit source enables
-input and Done editing blurs it. More tools transfers text and selection to
-Monaco. D2 Save preserves the layout; Regenerate explicitly rebuilds it.
+source buffer. Tap writable text to start editing. Hide keyboard blurs the
+editor, and More source tools transfers text and selection to Monaco.
+D2 Save preserves the layout. Regenerate explicitly rebuilds it.
 Remote saves preserve the visible source line independently of an old caret.
+
+While touch Source has focus, Markdown and MDX use Command on Apple
+devices and Control on Android with B for bold, I for italic and the
+backtick key for inline code. The toolbar and keyboard apply the same
+patch. Repeating the command on the selected words removes just that
+format. The explorer and panel shortcuts must leave this selection alone.
+Code views for drawing JSON, D2 and plain text omit Markdown formatting.
+Tests in `tests/mobile/c5-documents.spec.ts` check the saved source and
+shared undo. `tests/mobile/c5-canvas.spec.ts` checks that diagram and
+drawing source remain unchanged.
 
 Earlier iOS source sheets used a native multiline input and SQLite recovery
 for unacknowledged edits. Those recovery records remain supported: a pending
@@ -162,6 +260,12 @@ shell routes top-level links. When upgrading the dependency, check its Android
 callback and exercise a rendered note and an external link on a device.
 [Android WebResourceRequest](https://developer.android.com/reference/android/webkit/WebResourceRequest#isForMainFrame()) · [Bun dependency patches](https://bun.com/docs/pm/cli/patch)
 
+The patch also tracks main page loads separately from history changes.
+Otherwise, a preview frame loading during Back can leave the running
+app waiting for a page that has already loaded. Repeat the
+[cold and warm link checks](../mobile/README.md#android-system-back)
+when updating WebView.
+
 The same patch connects the Android WebView to Credential Manager for the
 workbench's passkey actions. It includes AndroidX Credentials 1.6.0 and its
 Play Services provider, and enables app-scoped WebAuthn when the installed
@@ -192,7 +296,11 @@ configuration and a registration and sign-in on a supported Android device.
    the shell, runs its tests and exports both native JS bundles. It runs
    phone-sized touch Chromium and WebKit against the candidate production
    web build. The desktop and server jobs continue to exercise the broader
-   shared feature suites. Changes to the mobile app or its shared contracts also trigger an unsigned
+   shared feature suites. The Swift job checks formatting, decodes sample
+   responses from the web adapter, tests WorkspaceKit in Debug and Release
+   and builds for the simulator and device without signing. Installed
+   journeys and [signed export checks](../apple/README.md) run separately.
+   Changes to the Expo app or its shared contracts also trigger an unsigned
    physical iPhone Release archive and an arm64 Android Release compilation. CI retains its development-signed APK for
    testing for seven days. [CI](../.github/workflows/ci.yml) · [Phone journeys](../tests/mobile/workbench.spec.ts)
 4. **Exercise native changes on installed builds.** For changes to auth,
@@ -203,6 +311,18 @@ configuration and a registration and sign-in on a supported Android device.
    distributed iPhone build, add its public build number and exact source commit
    to [supported builds](../mobile/supported-iphone-builds.json). TestFlight
    0.1.0 (1) was built from `6c820cb7dbcd4a6de9c8313aef6ddfe12c941dd7`.
+   The two 0.2.0 TestFlight releases were build 3 at `6551049` and
+   build 4 at `323a657`. Build 2 was a direct development installation.
+   [Swift 0.3.0 (5)](apple-delivery.md#swift-build-5-for-internal-testing)
+   shipped to internal testers from `66b01716`. Build 6 was uploaded from
+   `7f515ccb`. Its compatibility run uses the test changes through
+   `9521eb03` with the original bridge. Each Swift WebKit suite loads the
+   shipped `apple/App/Workspace.js` with a simulated native receiver. Test
+   the signed app separately for the upgrade, system gestures and sign-in.
+   The build 3 and 4 test copies open More tools to reach Fit after leaving
+   fullscreen. They also wait for the library and search requests to
+   settle before a full navigation tears down their WebKit pages. Their
+   bridges, error reporting and zoom assertions stay unchanged.
    CI runs each recorded revision’s bridge controllers and iPhone WebKit
    journeys against the candidate web assets and mock backend. Build 1’s
    test checkout adds the module marker Playwright needs for the bridge
@@ -237,10 +357,14 @@ against disposable databases and runs the complete database test suite.
 
 ## When to move a screen to native
 
-### Proposed direction for iPhone
+### Current iPhone and iPad implementation
 
-The candidate ships its project list, source input and note discussion sheet
-as React Native screens. The shared workbench owns the rich editors and sync.
+The Swift candidate uses UIKit for Projects, folder lists, search,
+navigation, menus and system presentation. SwiftUI hosts the discussion
+and reading controls. The workbench in WKWebView owns Source, Rendered,
+drawings, diagrams, draft persistence and sync. Switching editor mode
+keeps the same native controller. The [Apple delivery record](apple-delivery.md)
+tracks the current build and which checks still require hardware.
 Moving the sync engine to native storage is a separate decision once a full
 workspace must run independently of WebKit. Web releases can reach the current workbench
 through its existing update flow. A new native screen has its own release
@@ -249,25 +373,27 @@ corresponding web feature.
 
 | Area | Keep one implementation of | Where iPhone can use native UI or storage |
 | --- | --- | --- |
-| Project library and sync | Account partitions, version checks, idempotent saves, retries and conflict resolution | A React Native project list and a SQLite implementation of the existing [transactional storage interface](../src/features/project-storage/database.ts). Inject locking, hashing, file bytes and lifecycle notifications into the [sync engine](../src/features/project-storage/sync.ts). |
+| Project library and sync | Account partitions, version checks, idempotent saves, retries and conflict resolution | [UIKit Projects](../apple/App/Projects.swift) displays the shared library. The [sync engine](../src/features/project-storage/sync.ts) still uses the web store. Swift reads the previous SQLite journal for upgrade recovery. |
 | Comments | Permissions, threading, replies and the mapping from selected text to a saved source revision | Display the thread in a native sheet. The existing controller coordinates selection and reveal. The comment store reads threads and sends mutations. [Controller](../src/features/comments/controller.ts) · [Store](../src/features/comments/store.ts) |
-| Source and rendered editing | Original Markdown/MDX, source ranges, edit transactions, one undo history, embedded-file sessions and custom-code isolation | Trial a phone source editor against the [source buffer](../src/features/source/sourceBuffer.ts). Keep complex rendered MDX and the Excalidraw and D2 surfaces in bounded editor views while validating touch, selection, composition and drawing fidelity. |
+| Source and rendered editing | Original Markdown/MDX, source ranges, edit transactions, one undo history, embedded-file sessions and custom-code isolation | [The native editor controller](../apple/App/Editor.swift) owns chrome, safe areas and keyboard clearance. The workbench edits the [source buffer](../src/features/source/sourceBuffer.ts) in place. |
 | Google Docs export | One validated document snapshot, asset graph and [DOCX exporter](../src/features/exports/googleDocsExport.ts) | Use Files and the system share sheet for delivery. Keep DOM-dependent component rendering in its isolated renderer. Direct publishing to a Google account and simultaneous document editing are separate features. |
 
 Google described sharing business logic in Docs for web, Android and iOS
 using Kotlin Multiplatform. Notion described gradually adopting native Home,
 Search and persistent data access while continuing to render pages with web
 technology. These precedents support choosing a boundary per feature.
-TypeScript fits elaborat.ing's existing models and React Native runtime.
+The shared TypeScript runs in the workbench on all three platforms.
 [Google engineering](https://android-developers.googleblog.com/2024/05/android-support-for-kotlin-multiplatform-to-share-business-logic-across-mobile-web-server-desktop.html)
 · [Notion engineering](https://www.notion.com/blog/notion-on-android-is-now-more-than-twice-as-fast-to-launch)
 
-### Implementation sequence
+### Original implementation sequence
 
-This sequence records the original order and the criteria for each step.
-The local iPhone build includes the native library, source field and comment
-sheet. A physical iPhone launched the signed Release build and opened the
-sign-in form and the guest welcome note through incoming links. iOS also opened a production HTTPS project link in the app, where a native source edit survived a cold restart. The
+This sequence records the earlier Expo work and the criteria for each step.
+The December 2 iPhone build included the native library, source field and
+comment sheet. A physical iPhone launched the signed Release build and
+opened the sign-in form and the guest welcome note through incoming links.
+iOS also opened a production HTTPS project link in the app, where a native
+source edit survived a cold restart. The
 [device record](../mobile/README.md#december-2-production-iphone-acceptance) lists
 the remaining checks. Moving the workbench’s full offline store to SQLite
 is conditional on the need described in step 4.
@@ -325,9 +451,8 @@ would need to pass these same cases before replacing that surface.
 [Rendered edit mapping](../src/features/rendered/fluidProjection.ts) · [Embedded documents](embedded-documents.md)
 
 **4. Revisit sync ownership only if native screens need independent
-offline access.** This is a future option. If adopted, run the shared
-TypeScript engine in React Native and supply SQLite through the existing
-transaction interface. Have one owner
+offline access.** This is a future option. A replacement store must
+implement the existing transaction interface. Have one owner
 per installation for refreshing the session and draining pending saves.
 On reconnect or return to the foreground, recheck access and the server
 revision. A sleeping phone can miss change notifications.

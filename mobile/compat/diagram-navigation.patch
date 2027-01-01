@@ -1,0 +1,7 @@
+diff --git a/tests/mobile/c5-canvas.spec.ts b/tests/mobile/c5-canvas.spec.ts
+index 4fcdbafb..703fb1a8 100644
+--- a/tests/mobile/c5-canvas.spec.ts
++++ b/tests/mobile/c5-canvas.spec.ts
+@@ -58 +58 @@ for (const diagram of [false, true]) test(`${diagram ? "generated diagram" : "dr
+-  const tool = page.getByRole("group", { name: "Drawing tools", exact: true }).getByRole("button", { name: diagram ? "Select" : "Rectangle", exact: true })
++  const tool = page.getByRole("group", { name: diagram ? "Diagram navigation" : "Drawing tools", exact: true }).getByRole("button", { name: diagram ? "Select" : "Rectangle", exact: true })

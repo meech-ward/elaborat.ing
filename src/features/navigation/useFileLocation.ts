@@ -1,6 +1,12 @@
 import { useCallback, useMemo } from "react"
-import { useRouter, useRouterState } from "@tanstack/react-router"
+import { useRouter, useRouterState, type HistoryState } from "@tanstack/react-router"
 import { parseProjectLocation, projectHref } from "./location"
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    fileOpener?: "document" | "search" | "files"
+  }
+}
 
 /** Where the URL points inside a project, as the workbench reads it. */
 export type FileTarget = { kind: "workspace"; projectId: string; path: string | null } | { kind: "invalid"; message: string }
@@ -30,7 +36,18 @@ export function useFileLocation() {
     (projectId: string, path: string | null, replace = false, ignoreBlocker = false, componentHash = "") => {
       const next = projectHref(projectId, path) + componentHash
       if (router.latestLocation.href === next) return Promise.resolve()
-      return router.navigate({ href: next, replace, ignoreBlocker, resetScroll: false })
+      const previous = parseProjectLocation(router.latestLocation.href)
+      // A switch or rename replaces the file, leaving its opener in place.
+      // A direct link has no guaranteed history entry behind it.
+      let opener: HistoryState["fileOpener"]
+      if (path && previous.kind === "project" && previous.projectId === projectId) {
+        if (replace) opener = router.latestLocation.state.fileOpener
+        else opener = previous.path ? "document" : "files"
+      }
+      return router.navigate({
+        href: next, replace, ignoreBlocker, resetScroll: false,
+        state: opener ? { fileOpener: opener } : {},
+      })
     },
     [router],
   )

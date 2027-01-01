@@ -128,6 +128,11 @@ test("source selection stays on unchanged words when a remote save edits both en
   for (let step = 0; step < 150 && !await target.isVisible(); step++) await scrollSource(page, 100)
   const edit = page.getByRole("button", { name: "Edit source", exact: true })
   if (await edit.isVisible()) await edit.click()
+  // Keep the word clear of the floating controls that appear on the first tap.
+  // Both taps must land on the text before testing selection across a remote save.
+  if (await page.locator(".touch-source:visible").count()) {
+    await target.evaluate(line => line.scrollIntoView({ block: "center", behavior: "instant" }))
+  }
   // Select the same word using the input supported by each browser.
   // Android's native text input handles Home; iPhone does not send it to
   // Monaco, so use its direct word selection as on desktop.

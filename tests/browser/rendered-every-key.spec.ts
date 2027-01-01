@@ -26,10 +26,10 @@ async function show(page: Page, text: string) {
   await expect(frameOf(page).locator(".ProseMirror")).toHaveAttribute("contenteditable", "true")
   await expect.poll(() => source(page)).toBe(text)
 }
-/** Click in the blank space far under the note. */
+/** Click under the note, above the phone's centered Insert block button. */
 async function clickUnder(page: Page) {
   const frame = (await page.locator(FRAME).boundingBox())!
-  await page.mouse.click(frame.x + frame.width / 2, frame.y + frame.height - 60)
+  await page.mouse.click(frame.x + frame.width / 2, frame.y + frame.height - 96)
 }
 /** Longer than a cell waits after a key to save itself. */
 const pause = (page: Page) => page.waitForTimeout(700)

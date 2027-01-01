@@ -61,11 +61,13 @@ export function ActionMenu({
   entries,
   choice,
   status,
+  heading,
   trigger,
   contentProps,
   ...root
 }: DropdownRootProps & {
   entries: readonly MenuEntry[]
+  heading?: ReactNode
   /** A choice shown first, as radio items under its label; choosing closes the menu. */
   choice?: MenuChoice
   status?: string
@@ -79,6 +81,7 @@ export function ActionMenu({
       <DropdownMenuTrigger render={trigger} />
       <DropdownMenuContent {...contentProps}>
         {status && <p role="status" className="px-2 py-1.5 text-xs text-muted-foreground">{status}</p>}
+        {heading && <DropdownMenuGroup><DropdownMenuLabel className="max-w-[min(28rem,80vw)] whitespace-normal break-words">{heading}</DropdownMenuLabel></DropdownMenuGroup>}
         {choice && (
           <DropdownMenuGroup>
             <DropdownMenuLabel>{choice.label}</DropdownMenuLabel>

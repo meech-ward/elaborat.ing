@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="elaborating-apple-workbench" content="1">
+<title>Late project list</title>
+<script>
+  history.replaceState({}, "", "/")
+  // The host has a route but no project list until after its 12-second loading hint.
+  addEventListener("elaborating:library-probe:v1", () => {
+    setTimeout(() => {
+      dispatchEvent(new CustomEvent("elaborating:library-state:v1", { detail: {
+        scope: crypto.randomUUID(), identity: crypto.randomUUID(), kind: "guest",
+        offline: false, loaded: true, query: "", offset: 0, total: 0, invitations: 0,
+        deleted: 0, rows: [], error: null,
+      }}))
+    }, 18000)
+  }, { once: true })
+</script>
+</html>

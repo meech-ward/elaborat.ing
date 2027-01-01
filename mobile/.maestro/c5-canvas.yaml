@@ -1,0 +1,49 @@
+appId: ing.elaborat.mobile
+name: C5 canvas immersion and restoration
+---
+- stopApp
+- openLink: elaborating://projects/6c0ca1a0-0000-4000-8000-000000000001/sketch.excalidraw
+- repeat:
+    times: 3
+    commands:
+      - runFlow:
+          when:
+            visible: 'Open in .*elaborat.*'
+          commands:
+            - tapOn: "Open"
+- extendedWaitUntil:
+    visible: "Fit drawing"
+    timeout: 45000
+- runFlow:
+    when:
+      visible: "Got it"
+    commands:
+      - tapOn: "Got it"
+- takeScreenshot: c5-canvas-normal
+- tapOn: "Full screen"
+- runFlow:
+    when:
+      visible: "Got it"
+    commands:
+      - tapOn: "Got it"
+- assertVisible: "Exit full screen"
+- assertNotVisible: "Fit drawing"
+- assertNotVisible: "File actions"
+- assertNotVisible: "More tools"
+- takeScreenshot: c5-canvas-focus
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd:
+    timeout: 5000
+- assertVisible: "Exit full screen"
+- takeScreenshot: c5-canvas-landscape-left
+- setOrientation: LANDSCAPE_RIGHT
+- waitForAnimationToEnd:
+    timeout: 5000
+- assertVisible: "Exit full screen"
+- takeScreenshot: c5-canvas-landscape-right
+- tapOn: "Exit full screen"
+- assertVisible: "Fit drawing"
+- assertVisible: "File actions"
+- setOrientation: PORTRAIT
+- tapOn: "Fit drawing"
+- takeScreenshot: c5-canvas-restored

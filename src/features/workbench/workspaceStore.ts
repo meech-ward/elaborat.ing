@@ -44,6 +44,7 @@ export interface WorkspaceStore {
   createDirectory(path: string): Promise<{ path: string }>
   /** Apply moves and writes on this device as one save that syncs together. */
   save(changes: LocalChange[]): Promise<Array<{ path: string; revision: string; size: number }>>
+  keepDiagramDraft?(before: WorkspaceFile & { revision: string }, content: string): Promise<void>
   /** Null takes a file's draft away, whatever its saved copy is by now. */
   persistDrafts(entries: Array<{ path: string; content: string | null; baseRevision: string | null }>): Promise<void>
   flushLocalDrafts(): Promise<void>
@@ -155,6 +156,7 @@ export function projectWorkspace(
       afterSave()
       return { path }
     },
+    keepDiagramDraft: (before, content) => store.keepDiagramDraft(before, content),
     persistDrafts: (entries) => store.persistDrafts(entries),
     flushLocalDrafts: () => store.flushDrafts(),
     discardLocalDraft: (path) => store.discardDraft(path),

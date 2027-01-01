@@ -268,9 +268,10 @@ test.describe("in a note", () => {
 })
 
 test.describe("in the app", () => {
-  test.describe.configure({ timeout: 90_000 })
-  // In WebKit, requests pass the fake server by once a service worker has the page.
+  // Keep both saves on the mocked transport. WebKit's service worker can take
+  // control between the paste and undo, bypassing the fake Supabase routes.
   test.use({ serviceWorkers: "block" })
+  test.describe.configure({ timeout: 90_000 })
 
   async function open(page: Page, note: string) {
     const fake = await fakeSupabase(page), id = crypto.randomUUID()

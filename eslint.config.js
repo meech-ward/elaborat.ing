@@ -15,6 +15,8 @@ export default defineConfig(
       "test-results/",
       "playwright-report/",
       "node_modules/",
+      // The Expo app has its own SDK-compatible, type-aware configuration.
+      "mobile/**",
       "mobile/.expo/",
       "mobile/android/",
       "mobile/build/",

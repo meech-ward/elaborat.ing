@@ -1,3 +1,5 @@
+import { useWorkbenchPresentation } from "../workbench/WorkbenchPresentation";
+import { pickBlock, type BlockRequest } from "./nativeBlockPicker";
 import { projectForEditor } from './backgroundProjection';
 import {registerComponentSurface, surfaceFor, type ComponentSurface} from '../component-links/reveal';
 /**
@@ -101,7 +103,7 @@ import {
   type ResourcesMessage,
   type ImagesMessage,
 } from "./protocol";
-import { ResourceViewer } from "./ResourceViewer.tsx";
+import { ResourceViewer, type DiagramEdit } from "./ResourceViewer.tsx";
 import {getComponentDefinition} from '../document/componentCatalog';
 import type { DocumentSnapshot, SourcePatch } from "./types";
 import type { IncomingDocument } from "./incoming";
@@ -212,6 +214,8 @@ export type RenderedEditorProps = {
   allowedResourcePaths?: readonly string[];
   /** Listing metadata for insertion, not authority to open/edit a resource. */
   availableResourcePaths?: readonly string[];
+  editDiagram?: (path: string) => Promise<DiagramEdit>;
+  onDiagramPending?: (pending: boolean) => void;
   /** More of the project's files are still to come. */
   resourcePathsLoading?: boolean;
   onEditResource?: (path: string) => void;
@@ -491,7 +495,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     documentEmbedsOff,
     embeddedAncestors,
     onContentHeight,
-    bottomInset = 0,
+    bottomInset: suppliedBottomInset = 0,
     phone,
     onReading,
     minViewportHeight = 320,
@@ -521,6 +525,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     availableResourcePaths: availableResourcePathsProp,
     resourcePathsLoading = false,
     onEditResource,
+    editDiagram,
     onOpenLink,
     sandboxOrigin = SANDBOX_ORIGIN,
     readOnly: noMoreEdits = false,
@@ -577,19 +582,24 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // and what the frame on a port was last sent of them. A frame gets them
   // the moment it has its port, before anything about the note, so the
   // note's first paint is in them whenever its render comes.
-  const presentation = useRef({ appearance, reading, bottomInset, phone });
+  const workbenchPresentation = useWorkbenchPresentation();
+  const topInset = externalFrame ? 0 : workbenchPresentation.topInset;
+  const immersive = workbenchPresentation.focus;
+  const textScale = workbenchPresentation.textScale;
+  const bottomInset = Math.max(suppliedBottomInset, workbenchPresentation.bottomInset);
+  const presentation = useRef({ appearance, reading, bottomInset, topInset, immersive, textScale, phone });
   useLayoutEffect(() => {
-    presentation.current = { appearance, reading, bottomInset, phone };
+    presentation.current = { appearance, reading, bottomInset, topInset, immersive, textScale, phone };
   });
   const presented = useRef<{ port: MessagePort } & typeof presentation.current | null>(null);
   const present = useCallback((port: MessagePort) => {
-    const { appearance, reading, bottomInset, phone } = presentation.current;
+    const { appearance, reading, bottomInset, topInset, immersive, textScale, phone } = presentation.current;
     const sent = presented.current?.port === port ? presented.current : null;
     if (sent?.appearance !== appearance) port.postMessage({ kind: "appearance", session, ...appearance });
-    if (sent?.reading !== reading || sent.bottomInset !== bottomInset || sent.phone !== phone)
-      port.postMessage({ kind: "reading-preferences", session, preferences: reading, bottomInset, phone });
-    presented.current = { port, appearance, reading, bottomInset, phone };
-  }, [session]);
+    if (sent?.reading !== reading || sent.bottomInset !== bottomInset || sent.topInset !== topInset || sent.immersive !== immersive || sent.textScale !== textScale || sent.phone !== phone)
+      port.postMessage({ kind: "reading-preferences", session, installed: workbenchPresentation.installed, nativeControls: window.document.documentElement.dataset.nativeEdgeControls === "1", preferences: reading, bottomInset, topInset, immersive, textScale, phone });
+    presented.current = { port, appearance, reading, bottomInset, topInset, immersive, textScale, phone };
+  }, [session, workbenchPresentation.installed]);
   // The frame's document: the sandbox domain's page, or the `srcdoc`. Each
   // loads once and every render arrives on its port (sent again when the
   // frame says ready and gets one). A new key is a new iframe.
@@ -874,8 +884,14 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   const [viewer, setViewer] = useState<{ path: string; svg: string } | null>(
     null,
   );
-  // Forget the inspection on hide without remounting the document frame.
-  if (!active && viewer !== null) setViewer(null);
+  const [diagramPending, setDiagramPending] = useState(false)
+  const reportDiagramPending = props.onDiagramPending
+  const editingDiagram = useCallback((pending: boolean) => {
+    setDiagramPending(pending)
+    reportDiagramPending?.(pending)
+  }, [reportDiagramPending])
+  // Only a passive inspection can be dismissed without an explicit choice.
+  if (!active && viewer !== null && !diagramPending) setViewer(null);
   // The Comment action by the selection, and Comment on section by the heading under the pointer.
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [selectionAction, setSelectionAction] = useState<CommentAction | null>(null);
@@ -1084,7 +1100,30 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   useEffect(() => {
     const port = portRef.current;
     if (port) present(port);
-  }, [appearance, reading, bottomInset, phone, readyTick, present]);
+  }, [appearance, reading, bottomInset, topInset, immersive, textScale, phone, readyTick, present]);
+
+  const blockRequest = useRef<BlockRequest | null>(null);
+  useEffect(() => {
+    if (!active || externalFrame || displayReadOnly) return;
+    const insert = (event: Event) => {
+      const port = portRef.current;
+      if (!port) return;
+      const pick = event instanceof CustomEvent ? event.detail : null;
+      blockRequest.current = typeof pick === "function" ? { port, pick, request: crypto.randomUUID() } : null;
+      port.postMessage({ kind: "insert-menu", session, request: blockRequest.current?.request });
+    };
+    const historyCommand = (event: Event) => {
+      if (!(event instanceof CustomEvent) || (event.detail !== "undo" && event.detail !== "redo")) return;
+      portRef.current?.postMessage({ kind: "editing-history", session, direction: event.detail });
+    };
+    window.addEventListener("elaborating:editing-history:v1", historyCommand);
+    window.addEventListener("elaborating:insert-block:v1", insert);
+    return () => {
+      blockRequest.current = null;
+      window.removeEventListener("elaborating:editing-history:v1", historyCommand);
+      window.removeEventListener("elaborating:insert-block:v1", insert);
+    };
+  }, [active, externalFrame, displayReadOnly, session]);
 
   // The note's image pixels as of the latest render, whose sizes a whole
   // render carries (below).
@@ -1689,7 +1728,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     // Two port messages can arrive before React paints the first action.
     // Clear it on the next edit without scheduling a render on every key.
     let commentOffered = false;
-    const onMessage = (event: MessageEvent) => {
+    const onMessage = (event: Pick<MessageEvent, "currentTarget" | "data">) => {
       const {
         document, exposed, componentEnvironment, allowedResourcePaths, availableResourcePaths, documentId, documentPath, externalFrame,
         onActivity, onReading, onContentHeight, onEditResource, onError, onHistory, onInsertImage, onPatch, onPendingChange,
@@ -1989,11 +2028,14 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       if (message.kind === "activity") {
         if (message.insertDialog !== undefined) setInsertingBlock(message.insertDialog);
         if (message.reading) onReading?.(message.reading);
-        else {
-          // The isolated frame's key and pointer events cannot reach the page.
+        else if (message.scroll === undefined) {
+          // Scroll positions also change when the agent writes or a view is restored.
+          // Only user input should pause following the agent in the chat panel.
           frameRef.current?.dispatchEvent(new Event("input", { bubbles: true }));
           onActivity?.(message.press);
         }
+        if (!externalFrame && frameRef.current && !frameRef.current.closest("[hidden], [inert]"))
+          window.dispatchEvent(new CustomEvent("elaborating:document-interaction:v1", { detail: message }));
         return;
       }
       if (message.kind === "place") {
@@ -2382,6 +2424,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           snapshot.text === now.text && snapshot.revision === now.revision && snapshot.format === now.format ? { document: now, changed } : null;
       };
       const imageEditCurrent = () => noteNow() !== null;
+      const chooserCurrent = () => authority.current === exposed && imageEditCurrent();
       /** Give the note a patch made for this version of it, with the caret at `focus` after it. False when it cannot take it. */
       const patchNow = (made: SourcePatch, focus: number): boolean => {
         const now = noteNow();
@@ -2390,6 +2433,25 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         pendingFocus.current = {revision: now.document.revision + 1, offset: focus + patch.from - made.from};
         return imageTarget.current.onPatch(now.document.revision, [patch]) !== false;
       };
+      if (message.kind === "insert-position") {
+        const pending = blockRequest.current;
+        if (pending?.request !== message.request || pending.port !== port) return;
+        blockRequest.current = null;
+        if (!chooserCurrent()) return;
+        void pickBlock(pending.pick, message, exposed.instrumentation.boundaries,
+          document.format === "mdx" ? exposed.components.catalog : [], availableResourcePaths ?? [],
+          exposed.instrumentation.blocks,
+        ).then(choice => {
+          if (!choice) return;
+          if (!chooserCurrent() || latest.current.availableResourcePaths !== availableResourcePaths) {
+            setEditNotice("The note or its files changed. Choose a block position again.");
+            return;
+          }
+          // Run the same validation, patch, focus and undo path as the shared picker.
+          onMessage({ currentTarget: port, data: choice });
+        }).catch(() => setEditNotice("Couldn’t insert the block. Choose its type and position again."));
+        return;
+      }
       if (message.kind === 'insert-image') {
         if (!imageEditCurrent() || !onInsertImage) { refuse('This note cannot accept images.'); return; }
         if (!exposed.instrumentation.boundaries.some(boundary => boundary.id === message.boundary)) {
@@ -2680,7 +2742,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       {/* A note on screen stays while its components are made again (another
       version of it came, or a module it imports changed); its next render
       takes its place. */}
-      <div style={{ display: externalFrame || (exposed !== null && (exposed.identity !== documentId || exposed.path !== documentPath) && !retainedSavedBuiltinPresentation) || displayedError ? "none" : "flex", flex: "1 1 auto", width: "100%" }}>
+      <div style={{ display: externalFrame || (exposed !== null && (exposed.identity !== documentId || exposed.path !== documentPath) && !retainedSavedBuiltinPresentation) || displayedError ? "none" : "flex", flex: "1 1 auto", minHeight: 0, width: "100%" }}>
         {!externalFrame && !frameDoc.stopped && (frameDoc.hosted || srcdoc) ? <iframe
           key={frameDoc.key}
           ref={frameRef}
@@ -2776,9 +2838,16 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             : { title: comments.shortcut?.label, "aria-keyshortcuts": comments.shortcut?.aria })}
           className="absolute z-10 -translate-y-1/2 pointer-coarse:h-10 pointer-coarse:px-3.5"
           style={{ top: selectionAction.top, left: selectionAction.left, width: selectionAction.width }}
+          // Only the installed client needs to keep the frame selection for its second read.
+          onMouseDown={workbenchPresentation.installed ? event => event.preventDefault() : undefined}
           onClick={() => {
             setSelectionAction(null);
-            comments.onComment(selectionAction.request, selectionAction.source);
+            if (!workbenchPresentation.installed) {
+              comments.onComment(selectionAction.request, selectionAction.source);
+              return;
+            }
+            const current = authority.current;
+            if (current) portRef.current?.postMessage({ kind: "comment-current-selection", session, revision: current.revision });
           }}
         />
       )}
@@ -2806,17 +2875,18 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         />
       )}
       <Dialog
-        open={active && viewer !== null}
+        open={(active || diagramPending) && viewer !== null}
         onOpenChange={(next) => {
           // Opening and closing the viewer posts no prose mutations and
           // never remounts the document editor above. Closing returns
           // focus to the originating View action inside the frame.
-          if (!next && viewer) closeViewer(viewer.path);
+          if (!next && viewer && !diagramPending) closeViewer(viewer.path);
         }}
       >
           <DialogContent className="rv-dialog translate-x-0 translate-y-0" finalFocus={false} showCloseButton={false}>
             {viewer ? (
-              <ResourceViewer key={viewer.path} path={viewer.path} svg={viewer.svg} />
+              <ResourceViewer editing={editingDiagram} editDiagram={workbenchPresentation.installed && !displayReadOnly && editDiagram && viewer.path.endsWith(".d2") && checkEditResource(allowedResourcePaths ?? [], viewer.path)
+                ? () => editDiagram(viewer.path) : undefined} key={viewer.path} path={viewer.path} svg={viewer.svg} onClose={() => closeViewer(viewer.path)} />
             ) : null}
           </DialogContent>
       </Dialog>

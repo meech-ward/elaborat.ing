@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test ./src",
     "check:deps": "expo install --check",
-    "export": "expo export --platform all"
+    "export": "expo export --platform all",
+    "lint": "eslint ."
   },
   "dependencies": {
     "expo": "58.1.1",
@@ -35,7 +36,10 @@
   "devDependencies": {
     "@types/react": "19.3.0",
     "bun-types": "1.4.2",
-    "typescript": "6.0.3"
+    "eslint": "9.39.5",
+    "eslint-config-expo": "58.0.4",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.69.0"
   },
   "patchedDependencies": {
     "react-native-webview@14.0.1": "patches/react-native-webview@14.0.1.patch"

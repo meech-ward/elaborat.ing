@@ -34,23 +34,28 @@ name: Native navigation, inline source and full screen
 - tapOn: "File actions"
 - tapOn: "Source"
 - extendedWaitUntil:
-    visible: "Edit source"
+    visible: "Source text"
     timeout: 30000
 - takeScreenshot: source-reading
 - swipe:
     start: "50%,70%"
     end: "50%,40%"
-- assertVisible: "Edit source"
-- tapOn: "Edit source"
-- assertVisible: "Done editing"
+- assertVisible: "Source text"
+# WebKit exposes the full scrollable text view; its center may be offscreen.
+- tapOn:
+    point: "45%,22%"
+- assertVisible: "Hide keyboard"
 - runFlow:
     when:
       visible: "Continue"
     commands:
       - tapOn: "Continue"
 - takeScreenshot: source-keyboard
-- tapOn: "Done editing"
-- assertVisible: "Edit source"
+- tapOn: "Hide keyboard"
+- assertVisible: "Source text"
+- swipe:
+    start: "50%,40%"
+    end: "50%,70%"
 - tapOn: "File actions"
 - tapOn: "Rendered"
 - tapOn: "File actions"
@@ -62,7 +67,7 @@ name: Native navigation, inline source and full screen
 - tapOn: "Exit full screen"
 - takeScreenshot: document-landscape
 - setOrientation: PORTRAIT
-- tapOn: "Home"
+- tapOn: "Back"
 - extendedWaitUntil:
     visible: "Start writing"
     timeout: 30000

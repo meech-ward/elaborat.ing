@@ -75,14 +75,38 @@ test.describe("compact reading", () => {
     await actions.click()
     await page.getByRole("menuitemradio", { name: "Source" }).click()
     const source = page.locator(".cm-scroller")
+    // Caret reveals can scroll too. Start the gesture before moving the scroller.
+    await source.locator(".cm-content").dispatchEvent("touchstart")
     await source.evaluate(el => el.scrollTop = 800)
     await expect(actions).toBeHidden()
+    await source.locator(".cm-content").dispatchEvent("touchstart")
     await source.evaluate(el => el.scrollTop = 0)
     await expect(actions).toBeVisible()
     await enter.click()
     await expect(page.getByRole("toolbar", { name: "Source tools" })).toBeHidden()
     await exit.click()
+    if (await page.locator("html[data-mobile-workbench]").count()) {
+      // Installed editors expose formatting on touch, without an Edit step.
+      await expect(actions).toBeVisible()
+      await source.locator(".cm-line").first().tap()
+    }
     await expect(page.getByRole("toolbar", { name: "Source tools" })).toBeVisible()
+  })
+
+  test("the phone browser keeps Source history buttons finger-sized after More tools", async ({ page }) => {
+    await open(page)
+    await button(page, "File actions").click()
+    await page.getByRole("menuitemradio", { name: "Source" }).click()
+    await button(page, "More tools").click()
+    const history = page.getByRole("group", { name: "Source history" })
+    await expect(history).toBeVisible()
+    for (const name of ["Undo", "Redo", "Hide keyboard"]) {
+      const control = history.getByRole("button", { name, exact: true })
+      await expect(control).toBeInViewport({ ratio: 1 })
+      await control.tap({ trial: true })
+      const box = (await control.boundingBox())!
+      expect(Math.min(box.width, box.height), name).toBeGreaterThanOrEqual(44)
+    }
   })
 
   test("Source's line numbers stand beside their lines", { tag: "@mobile-parity" }, async ({ page }) => {
@@ -127,8 +151,12 @@ test.describe("compact reading", () => {
     await expect(button(page, "File actions")).toBeVisible()
     await button(page, "Full screen").click()
     await expect(button(page, "Exit full screen")).toBeVisible()
-    await expect.poll(() => coveredNotice(page)).toBe(0)
+    if (await page.locator("html[data-mobile-workbench]").count()) {
+      await expect(keep).toBeHidden()
+      await expect(page.getByRole("button")).toHaveCount(1)
+    } else await expect.poll(() => coveredNotice(page)).toBe(0)
     await button(page, "Exit full screen").click()
+    await expect.poll(() => coveredNotice(page)).toBe(0)
     await keep.click()
     await expect(keep).toHaveCount(0)
     // Without the notice the note has its old place again. The scroll is part of
@@ -229,6 +257,9 @@ test.describe("compact reading", () => {
     await expect(canvas).toBeVisible()
     expect(await page.evaluate(() => history.length)).toBe(length)
     await exit.click()
+    await expect(enter).toBeVisible()
+    // More tools fit on the wide island. Compare counts at the same width.
+    await page.setViewportSize({ width: 390, height: 844 })
     await expect(page.getByRole("button")).toHaveCount(count)
   })
 })

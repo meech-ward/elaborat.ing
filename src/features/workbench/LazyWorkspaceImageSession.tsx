@@ -11,7 +11,7 @@ export function LazyWorkspaceImageSession(props: ComponentProps<typeof Workspace
   const { module, error, retry } = useModule(imageSession, true);
   if (module) return <module.WorkspaceImageSession {...props} />;
   return <div className="flex h-full min-h-0 flex-col">
-    <FileHeader path={props.path} active={props.active} navigation={props.navigation} save={null} actions={[]} />
+    <FileHeader path={props.path} active={props.active} navigation={props.navigation} save={null} actions={[]} loading={!error} />
     {error ? <Banner tone="danger" className="m-2" action={<BannerAction onClick={retry}>Try again</BannerAction>}>The image could not load.</Banner> : <LoadingLine label="Loading image" />}
   </div>;
 }

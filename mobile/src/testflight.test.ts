@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { cleanRevision, releaseEnvironment, releaseMode, releaseTeam, uploadOptions, verifyApp } from "../scripts/testflight"
+import { hostedAuthOrigin } from "./passkeyDomain"
 
 test("preflight and archive-only require exact flags and never select an upload", () => {
   expect(releaseMode([])).toBe("upload")
@@ -69,4 +70,17 @@ test("release verification checks the signed identity, both links, workbench con
   expect(() => verify({ ...info, CFBundleVersion: "" }, signed)).toThrow("build number")
   expect(() => verifyApp(info, signed, { ...extra, authOrigin: "https://qa.example.org" }, 100, target)).toThrow("embedded workspace or auth")
   expect(() => verifyApp(info, signed, { ...extra, workspaceOrigin: "https://example.org:9000" }, 100, target)).toThrow("embedded workspace or auth")
+})
+
+test("a first-party preview must sign the existing passkey RP as well as its link domain", () => {
+  const host = "mobile-preview.elaborat.ing"
+  const extra = { workspaceOrigin: `https://${host}`, authOrigin: hostedAuthOrigin, passkeyDomain: "elaborat.ing" }
+  const target = { bundle: "ing.elaborat.mobile", team: "7GT6EK8D4J", ...extra }
+  const info = { CFBundleIdentifier: target.bundle, CFBundleVersion: "4", CFBundleShortVersionString: "0.2.0", WKAppBoundDomains: [host] }
+  const signed = { "com.apple.developer.team-identifier": target.team, "application-identifier": `${target.team}.${target.bundle}`,
+    "com.apple.developer.associated-domains": [`applinks:${host}`, `webcredentials:${host}`] }
+  expect(() => verifyApp(info, signed, extra, 100, target)).toThrow("passkey relying-party domain")
+  signed["com.apple.developer.associated-domains"].push("webcredentials:elaborat.ing")
+  expect(verifyApp(info, signed, extra, 100, target).archiveBuild).toBe("4")
+  expect(() => verifyApp(info, signed, { ...extra, passkeyDomain: host }, 100, target)).toThrow("passkey domain")
 })

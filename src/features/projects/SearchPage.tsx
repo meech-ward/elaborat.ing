@@ -110,7 +110,7 @@ function SearchResults({ account }: { account: ProjectAccount }) {
         if (event.key === "Escape") setQuery("")
         if (event.key === "Enter") {
           const target = projects[0] ? projectHref(projects[0].id) : hits[0] ? projectHref(hits[0].projectId, hits[0].path) : null
-          if (target) { event.preventDefault(); beforeOpening(); void navigate({ href: target }) }
+          if (target) { event.preventDefault(); beforeOpening(); void navigate({ href: target, state: projects[0] ? {} : { fileOpener: "search" } }) }
         }
       }} /></div>
     {error && <Banner tone="warn" className="mt-4">{error}</Banner>}
@@ -126,7 +126,7 @@ function SearchResults({ account }: { account: ProjectAccount }) {
       {!answered?.complete && <p role="status" className="p-3 text-sm text-muted-foreground">Searching…</p>}
       {answered?.warning && <p role="status" className="mb-3 text-sm text-muted-foreground">{answered.warning}</p>}
       {answered?.complete && hits.length === 0 && <p role="status" className="p-3 text-muted-foreground">No matching documents.</p>}
-      {hits.map(hit => { const excerpt = snippet(hit.text, trimmed); return <Link key={JSON.stringify([hit.projectId,hit.path])} to={projectHref(hit.projectId, hit.path)} onClick={beforeOpening} className="flex gap-3 rounded-lg px-3 py-4 hover:bg-muted focus-visible:outline-2">
+      {hits.map(hit => { const excerpt = snippet(hit.text, trimmed); return <Link key={JSON.stringify([hit.projectId,hit.path])} to={projectHref(hit.projectId, hit.path)} state={{ fileOpener: "search" }} onClick={beforeOpening} className="flex gap-3 rounded-lg px-3 py-4 hover:bg-muted focus-visible:outline-2">
         <FileText className="mt-0.5 size-5 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1">
           <span className="block break-words font-medium">{hit.path}</span>
           <span className="block text-sm text-muted-foreground">{state.entries.find(project => project.id === hit.projectId)?.title ?? "Shared project"}</span>

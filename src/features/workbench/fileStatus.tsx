@@ -4,7 +4,7 @@ import type { WorkspaceFileRef } from "./workspaceStore"
 import type { PanelSync } from "./SidePanels"
 
 /** `told`: the project says on screen that this person is out of it. */
-export type FileStatusContextValue = { files: readonly WorkspaceFileRef[]; sync?: PanelSync | null; local: boolean; told?: boolean }
+export type FileStatusContextValue = { retrySync?: () => void; manageAccess?: (path: string) => void; files: readonly WorkspaceFileRef[]; sync?: PanelSync | null; local: boolean; told?: boolean }
 export const FileStatusContext = createContext<FileStatusContextValue>({ files: [], local: false })
 
 export function fileStatus(file: Pick<WorkspaceFileRef, "draft" | "unsent" | "conflict" | "unsynced" | "server"> | undefined,
@@ -32,6 +32,6 @@ export function leastSynced<T extends Pick<WorkspaceFileRef, "draft" | "unsent" 
 }
 
 export function useFileStatus(path: string) {
-  const { files, sync, local } = useContext(FileStatusContext)
-  return { storedStatus: fileStatus(leastSynced(documentFiles(files, path)), sync, local), accessNotice: sync?.accessNotice }
+  const { files, sync, local, retrySync, manageAccess } = useContext(FileStatusContext)
+  return { retrySync, manageAccess, syncDetail: sync?.label, storedStatus: fileStatus(leastSynced(documentFiles(files, path)), sync, local), accessNotice: sync?.accessNotice }
 }

@@ -1,0 +1,24 @@
+PRODUCT_BUNDLE_IDENTIFIER = ing.elaborat.mobile
+MARKETING_VERSION = 0.3.0
+CURRENT_PROJECT_VERSION = 7
+GENERATE_INFOPLIST_FILE = NO
+INFOPLIST_FILE = Configuration/Info.plist
+CODE_SIGN_ENTITLEMENTS = Configuration/Elaborating.entitlements
+CODE_SIGN_STYLE = Automatic
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
+TARGETED_DEVICE_FAMILY = 1,2
+SUPPORTS_MACCATALYST = NO
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+SWIFT_VERSION = 6.0
+SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor
+SWIFT_APPROACHABLE_CONCURRENCY = YES
+SWIFT_TREAT_WARNINGS_AS_ERRORS = YES
+// Keep build 4's origin for in-place TestFlight upgrades.
+WORKSPACE_HOST = mobile-preview.elaborat.ing
+// Collaborators open the desktop site. This never selects the app's data store.
+PUBLIC_WORKSPACE_HOST = elaborat.ing
+WORKSPACE_PORT = 443
+AUTH_HOST = njxjkmtvconypwujbiur.supabase.co
+WORKSPACE_SCHEME = elaborating
+// Existing installations can restore the previous scene by module and class name.
+PRODUCT_MODULE_NAME = elaborating

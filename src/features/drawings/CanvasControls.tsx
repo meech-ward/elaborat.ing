@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
 import { Volume2, VolumeX } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useWorkbenchPresentation } from "../workbench/WorkbenchPresentation";
 import { cn } from "@/lib/utils";
 import {
   CanvasIsland,
@@ -80,7 +81,9 @@ export function CanvasControls({
   diagram,
   comment = null,
   sound = null,
+  immersive = false,
 }: {
+  immersive?: boolean;
   store: CanvasUiStore;
   commands: CanvasCommands;
   /** The area element, which the canvas reads to fit and zoom the scene. */
@@ -94,6 +97,12 @@ export function CanvasControls({
   sound?: { store: SketchSoundStore; onToggle: () => void } | null;
 }) {
   const ui = useSyncExternalStore(store.subscribe, store.get, store.get);
+  // The menu portal uses window coordinates, outside the canvas's fold margins.
+  // Keep the whole menu on the same pane as its trigger and clear of the native bar.
+  const { installed, topInset, folds } = useWorkbenchPresentation();
+  const collisionPadding = size === "touch" && topInset ? {
+    top: folds.top + topInset, left: folds.left + 8, right: folds.right + 8, bottom: folds.bottom + 8,
+  } : undefined;
   // Read when More tools opens: undo and redo are Excalidraw's own state.
   const [history, setHistory] = useState({ undo: false, redo: false });
   const apple = isApplePlatform();
@@ -102,17 +111,17 @@ export function CanvasControls({
   const [fit, setFit] = useState<number | null>(null);
   useEffect(() => {
     const area = areaRef.current;
-    if (!area || size !== "default" || viewOnly) return;
+    if (!area || viewOnly || (size === "touch" && !installed)) return;
     // It reports the area's size once it starts watching, and on every change.
-    const observer = new ResizeObserver(() => setFit(islandToolsFitting(area.clientWidth)));
+    const observer = new ResizeObserver(() => setFit(size === "touch" ? Math.max(2, Math.floor((area.clientWidth - 32 - 112 - 8 - 48) / 50)) : islandToolsFitting(area.clientWidth)));
     observer.observe(area);
     return () => observer.disconnect();
-  }, [areaRef, size, viewOnly]);
-  const shown = diagram ? [canvasTools.hand, canvasTools.select]
-    : size === "default" && fit !== null ? islandTools.default.slice(0, fit) : islandTools[size];
+  }, [areaRef, size, viewOnly, installed]);
+  const palette = diagram ? [canvasTools.hand, canvasTools.select] : islandTools[size];
+  const shown = fit === null || (size === "touch" && !installed) ? palette : palette.slice(0, fit);
   // Read here, not when this module loads: the design system's style guide
   // imports this feature, so its exports can still be loading then.
-  const more = (Object.values(canvasTools) as CanvasTool[]).filter((tool) => !shown.includes(tool));
+  const more = (diagram ? [] : Object.values(canvasTools) as CanvasTool[]).filter((tool) => !shown.includes(tool));
   const current = islandTool(ui.tool);
   const pick = (tool: string) => commands.pickTool(nativeTool(tool));
   // Where the keyboard goes once More tools closes: the canvas after a tool
@@ -139,7 +148,7 @@ export function CanvasControls({
           },
         ]
       : []),
-    ...[...more.map((tool) => ({ ...tool, group: "tools" })), ...extraTools].map((tool) => ({
+    ...[...more.map((tool) => ({ ...tool, group: "tools" })), ...(diagram ? [] : extraTools)].map((tool) => ({
       label: tool.label,
       shortcut: tool.shortcut,
       group: tool.group,
@@ -194,15 +203,19 @@ export function CanvasControls({
     <div
       ref={areaRef}
       data-slot="canvas-controls"
+      data-immersive={immersive || undefined}
+      aria-hidden={immersive || undefined}
+      inert={immersive || undefined}
       data-selection={ui.selected || undefined}
       className="pointer-events-none absolute top-[var(--canvas-area-top,0px)] right-[var(--canvas-area-right,0px)] bottom-0 left-[var(--canvas-area-left,0px)] z-[3]"
     >
+      {!immersive && <>
       {!viewOnly && (
         <CanvasIsland
           size={size}
           className={
             size === "touch"
-              ? "pointer-events-auto absolute bottom-[22px] left-1/2 -translate-x-1/2"
+              ? "pointer-events-auto absolute bottom-[max(var(--control-bottom-left,16px),var(--safe-bottom,16px))] left-1/2 -translate-x-1/2"
               : "pointer-events-auto absolute top-4 left-1/2 -translate-x-1/2"
           }
         >
@@ -219,7 +232,7 @@ export function CanvasControls({
               setHistory(commands.history());
               focusAfter(null);
             }}
-            contentProps={{ finalFocus }}
+            contentProps={{ finalFocus, collisionPadding }}
           />
         </CanvasIsland>
       )}
@@ -240,17 +253,19 @@ export function CanvasControls({
         />
       )}
       {sound && <PencilSound store={sound.store} onToggle={sound.onToggle} size={size} />}
+      </>}
     </div>
   );
 }
 
 /**
  * The pencil sound's mute button, as the chat card has it: in an island of
- * its own at the bottom right (the top right on a phone, clear of the tools)
+ * its own at the bottom right, clear of any installed fullscreen control
  * while elements are sketched in, and never otherwise. The icon says whether
  * the sound is on; the choice is remembered for this viewer.
  */
 function PencilSound({ store, onToggle, size }: { store: SketchSoundStore; onToggle: () => void; size: IslandSize }) {
+  const { installed } = useWorkbenchPresentation();
   const { playing, on } = useSyncExternalStore(store.subscribe, store.get, store.get);
   if (!playing) return null;
   const button = (
@@ -266,7 +281,9 @@ function PencilSound({ store, onToggle, size }: { store: SketchSoundStore; onTog
     </Button>
   );
   return (
-    <CanvasIsland size={size} className={size === "touch" ? "pointer-events-auto absolute top-3 right-3" : "pointer-events-auto absolute right-4 bottom-4"}>
+    <CanvasIsland size={size} className={size === "touch"
+      ? "pointer-events-auto absolute top-3 right-3"
+      : cn("pointer-events-auto absolute bottom-4", installed ? "right-[calc(var(--control-right,16px)+60px)]" : "right-4")}>
       {size === "touch" ? button : <Hint label={on ? "Mute the pencil sound" : "Turn the pencil sound on"} side="top">{button}</Hint>}
     </CanvasIsland>
   );

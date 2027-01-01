@@ -1,0 +1,12 @@
+--- a/tests/mobile/apple-workbench.spec.ts
++++ b/tests/mobile/apple-workbench.spec.ts
+@@ -631,3 +631,3 @@
+ test("the Swift reading sheet changes the shared appearance and restores it on launch", async ({ page }) => {
+-  await fakeSupabase(page, { origin: phoneBackend })
++  await fakeSupabase(page, { origin: phoneBackend, providers: { github: true } })
+   await install(page)
+@@ -639,2 +639,4 @@
+   await expect.poll(() => report(page, "display-state")).toMatchObject(input)
++  // A WebKit reload aborts a provider lookup still in flight.
++  await expect.poll(() => report(page, "library-state")).toMatchObject({ kind: "guest", methods: { providers: ["github"] } })
+   await page.reload()

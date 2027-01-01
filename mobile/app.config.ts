@@ -1,5 +1,6 @@
 import type { ExpoConfig } from "expo/config"
 import { AndroidConfig, withAndroidManifest, withStringsXml } from "expo/config-plugins"
+import { hostedAuthOrigin, passkeyDomain } from "./src/passkeyDomain.ts"
 
 const workspace = new URL(process.env.ELABORATING_MOBILE_ORIGIN || "https://elaborat.ing")
 if (workspace.protocol !== "https:" || workspace.href !== workspace.origin + "/") {
@@ -8,10 +9,12 @@ if (workspace.protocol !== "https:" || workspace.href !== workspace.origin + "/"
 const identifier = "ing.elaborat.mobile"
 const linkHost = { scheme: "https", host: workspace.hostname, ...(workspace.port ? { port: workspace.port } : {}) }
 const authOrigin = process.env.ELABORATING_MOBILE_AUTH_ORIGIN ||
-  (workspace.origin === "https://elaborat.ing" ? "https://njxjkmtvconypwujbiur.supabase.co" : undefined)
+  (workspace.origin === "https://elaborat.ing" ? hostedAuthOrigin : undefined)
 if (authOrigin && (new URL(authOrigin).protocol !== "https:" || new URL(authOrigin).origin !== authOrigin)) {
   throw new Error("ELABORATING_MOBILE_AUTH_ORIGIN must be the HTTPS origin of the workbench's Supabase project.")
 }
+const relyingParty = passkeyDomain(workspace.origin, authOrigin)
+const credentialDomains = [...new Set([workspace.hostname, relyingParty])]
 const config: ExpoConfig = {
   name: "elaborat.ing",
   slug: "elaborating-mobile",
@@ -23,7 +26,7 @@ const config: ExpoConfig = {
     bundleIdentifier: identifier,
     userInterfaceStyle: "automatic",
     supportsTablet: true,
-    associatedDomains: [`applinks:${workspace.hostname}`, `webcredentials:${workspace.hostname}`],
+    associatedDomains: [`applinks:${workspace.hostname}`, ...credentialDomains.map(domain => `webcredentials:${domain}`)],
     infoPlist: {
       // The owner's declaration for build 1. Reassess when adding cryptography.
       ITSAppUsesNonExemptEncryption: false,
@@ -44,7 +47,7 @@ const config: ExpoConfig = {
       ],
     }],
   },
-  extra: { workspaceOrigin: workspace.origin, authOrigin },
+  extra: { workspaceOrigin: workspace.origin, authOrigin, passkeyDomain: relyingParty },
 }
 
 // Credential Manager reads the association for this build's relying-party domain.
@@ -54,7 +57,7 @@ const withCredentialManifest = withAndroidManifest(config, mod => {
   return mod
 })
 export default withStringsXml(withCredentialManifest, mod => {
-  const statement = JSON.stringify([{ include: workspace.origin + "/.well-known/assetlinks.json" }])
+  const statement = JSON.stringify([{ include: `https://${relyingParty}/.well-known/assetlinks.json` }])
   mod.modResults = AndroidConfig.Strings.setStringItem([{
     $: { name: "asset_statements", translatable: "false" },
     _: statement.replaceAll('"', '\\"'),

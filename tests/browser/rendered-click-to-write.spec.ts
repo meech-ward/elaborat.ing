@@ -25,10 +25,10 @@ async function show(page: Page, text: string) {
   await expect(frameOf(page).locator(".ProseMirror")).toHaveAttribute("contenteditable", "true")
   await expect.poll(() => source(page)).toBe(text)
 }
-/** A place in the blank space far under the note. */
+/** Blank space under the note, above the phone's centered Insert block button. */
 async function underNote(page: Page) {
   const frame = (await page.locator(FRAME).boundingBox())!
-  return { x: frame.x + frame.width / 2, y: frame.y + frame.height - 60 }
+  return { x: frame.x + frame.width / 2, y: frame.y + frame.height - 96 }
 }
 async function clickUnder(page: Page) {
   const { x, y } = await underNote(page)

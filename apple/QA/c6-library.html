@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="elaborating-apple-workbench" content="1">
+<title>Native library fixture</title>
+<script>
+const holdPage = location.pathname.endsWith("c6-paging.html")
+const failPage = location.pathname.endsWith("c6-failed-page.html")
+const previousHit = location.pathname.match(/c6-refresh-(removed|blocked|available)\.html$/)?.[1]
+const refreshSearch = previousHit || location.pathname.endsWith("c6-refresh.html")
+let releasePage, firstFind, cancelled = false, refreshed, releaseResult
+const refreshReady = new Promise(resolve => { releaseResult = resolve })
+history.replaceState({}, "", "/")
+const scope = crypto.randomUUID()
+const snapshot = crypto.randomUUID()
+const work = { id: crypto.randomUUID(), name: "Work" }
+const projects = Array.from({ length: 77 }, (_, i) => ({
+  id: crypto.randomUUID(), title: i === 0 ? "Field notes" : i === 1 ? "Garden plans" : "Trip " + i,
+  role: "owner", status: "Saved", available: true, archived: false, fileCount: i + 3,
+  categoryIds: i % 2 === 0 ? [work.id] : [], updatedAt: new Date(1700000000000 - i * 1000).toISOString(),
+}))
+const page = {
+  scope, snapshot, profile: crypto.randomUUID(), identity: crypto.randomUUID(), kind: "account",
+  loaded: true, offline: false, invitations: 1, deleted: 0, offset: 0, query: "", total: projects.length,
+  email: "reader@example.com", categories: [work], rows: projects.slice(0, 24),
+  invites: [{projectId: crypto.randomUUID(), title: "Invited project", role: "viewer"}],
+}
+addEventListener("elaborating:library-probe:v1", () => {
+  dispatchEvent(new CustomEvent("elaborating:library-state:v1", {detail: page}))
+})
+addEventListener("elaborating:library-command:v1", event => {
+  const {command, reply} = event.detail
+  if (command.scope !== scope) return reply({ok:false})
+  if (command.action === "read" && command.snapshot === snapshot) {
+    const deliver = () => reply({ok:true, rows:projects.slice(command.offset, command.offset + 24)})
+    if (failPage) return reply({ok:false})
+    if (holdPage && command.offset === 24) releasePage = deliver
+    else deliver()
+    return
+  }
+  if (refreshSearch && command.action === "find") {
+    if (!refreshed) return reply({ok:true, files: previousHit ? [{projectId:projects[0].id, path:"Garden A.md"}] : []})
+    if (previousHit) {
+      // Acknowledge receipt before the test inspects the list with the reply still held.
+      dispatchEvent(new CustomEvent("elaborating:library-state:v1", {detail:{...page, error:"Refresh received"}}))
+    }
+    refreshReady.then(() => reply({ok:true, files:[{projectId:projects[1].id, path:previousHit ? "Garden B.md" : "Garden.md"}]}))
+    return
+  }
+  if (holdPage && command.action === "find" && command.query === "Trip 76") {
+    if (releasePage) {
+      // Seeing Trip 76 in Projects proves that the first file search arrived.
+      firstFind = reply
+      // Only the receiver can publish this temporary message in the list.
+      dispatchEvent(new CustomEvent("elaborating:library-state:v1", {
+        detail: {...page, error:"File search received"},
+      }))
+      releasePage()
+      releasePage = null
+      return
+    }
+    if (!cancelled || !firstFind) return reply({ok:false, error:"Expected cancellation before retry."})
+    const result = path => ({ok:true,files:[{projectId:projects[76].id, path}]})
+    reply(result("current.mdx"))
+    firstFind(result("obsolete.mdx"))
+    firstFind = null
+    return
+  }
+  if (command.action === "find") {
+    return setTimeout(() => reply({ok:true, files:[{projectId:projects[76].id, path:"research/" + command.query + ".mdx"}]}), 450)
+  }
+  if (command.action === "cancel-find") {
+    if (firstFind) {
+      cancelled = true
+      dispatchEvent(new CustomEvent("elaborating:library-state:v1", {detail:page}))
+    }
+    return reply({ok:true})
+  }
+  reply({ok:false,error:"Read-only fixture"})
+})
+if (refreshSearch) addEventListener("elaborating:navigate:v1", event => {
+  event.preventDefault()
+  if (new URL(event.detail.url).pathname === "/s/observed.html") {
+    dispatchEvent(new CustomEvent("elaborating:library-state:v1", {detail:page}))
+    return
+  }
+  if (refreshed) return releaseResult()
+  if (previousHit === "removed") page.rows.shift()
+  if (previousHit === "blocked") page.rows[0].blocked = true
+  refreshed = true
+  page.snapshot = crypto.randomUUID()
+  page.total = page.rows.length
+  dispatchEvent(new CustomEvent("elaborating:library-state:v1", {detail:page}))
+})
+</script>
+</html>

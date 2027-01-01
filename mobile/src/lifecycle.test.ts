@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { runInNewContext } from "node:vm"
 import { MOBILE_FORGET, MOBILE_FORGET_PREFIX } from "../../shared/mobileLifecycle"
-import { cleanupAcknowledgment, cleanupScript, forgottenPartition } from "./lifecycle"
+import { cleanupAcknowledgment, cleanupScript, forgottenPartition, reducedTransparencyScript } from "./lifecycle"
 
 test("a deleted account's cleanup survives an interrupted page and clears only its acknowledged marker", () => {
   const origin = "https://elaborat.ing"
@@ -28,4 +28,19 @@ test("a deleted account's cleanup survives an interrupted page and clears only i
   saved.set(otherMarker, "1")
   runInNewContext(cleanupAcknowledgment(origin, partition), context)
   expect([...saved]).toEqual([["project preference", "keep"], [otherMarker, "1"]])
+})
+
+test("native transparency preference applies and clears only in the trusted top-level workbench", () => {
+  const origin = "https://elaborat.ing"
+  const top = { ReactNativeWebView: {} }
+  const dataset: Record<string, string> = {}
+  const context = { window: top, top, location: { origin }, document: { documentElement: { dataset } } }
+  runInNewContext(reducedTransparencyScript(origin, true), { ...context, top: {} })
+  runInNewContext(reducedTransparencyScript(origin, true), { ...context, location: { origin: "https://preview.example" } })
+  runInNewContext(reducedTransparencyScript(origin, null), context)
+  expect(dataset).toEqual({})
+  runInNewContext(reducedTransparencyScript(origin, true), context)
+  expect(dataset.nativeReduceTransparency).toBe("1")
+  runInNewContext(reducedTransparencyScript(origin, false), context)
+  expect(dataset.nativeReduceTransparency).toBe("0")
 })

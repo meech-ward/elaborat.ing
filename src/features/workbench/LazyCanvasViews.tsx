@@ -21,7 +21,7 @@ type HeaderProps = Pick<ComponentProps<typeof DrawingViewComponent>, "initial" |
 function useLoadedView<T extends object>(loader: ModuleLoader<T>, noun: string, { initial, active, navigation }: HeaderProps): { module: T | null; fallback: ReactNode } {
   const { module, error, retry } = useModule(loader, true);
   if (module) return { module, fallback: null };
-  const header = <FileHeader path={initial.path} active={active} navigation={navigation} save={null} actions={[]} />;
+  const header = <FileHeader path={initial.path} active={active} navigation={navigation} save={null} actions={[]} loading={!error} />;
   if (error)
     return {
       module: null,

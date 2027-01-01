@@ -28,11 +28,81 @@
   white-space: nowrap;
   margin: 0;
 }
-.rv-controls {
+.rv-browser { display: contents; }
+.rv-browser .rv-controls {
   position: absolute;
   z-index: 2;
   bottom: max(16px, env(safe-area-inset-bottom));
   left: 16px;
+}
+.rv-browser .rv-control { min-width: 40px; height: 40px; flex-shrink: 0; }
+
+.rv-dialog[data-slot="dialog-content"]:has(.rv-surface) {
+  inset: 0;
+  width: 100dvw;
+  height: 100dvh;
+  border: 0;
+  border-radius: 0;
+}
+.rv-editor {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: var(--panel);
+  padding: max(14px, var(--native-top, 0px)) max(16px, var(--native-right, 0px)) max(16px, var(--visual-viewport-bottom, 0px)) max(16px, var(--native-left, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.rv-edit-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.rv-edit-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-edit-heading button { min-height: 44px; min-width: 44px; }
+.rv-input { flex: 1; min-height: 0; }
+.rv-source { height: 100%; }
+.rv-editor p { font-size: 14px; }
+.rv-problem { position: absolute; z-index: 3; inset: 80px 20px auto; padding: 12px; background: var(--panel); }
+.rv-surface {
+  position: absolute;
+  inset: var(--fold-top, 0px) var(--fold-right, 0px) var(--fold-bottom, 0px) var(--fold-left, 0px);
+  display: flex;
+}
+.rv-app-header, .rv-footer {
+  position: absolute;
+  z-index: 2;
+  left: var(--control-left, 16px);
+  right: var(--control-right, 16px);
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.rv-app-header {
+  top: 0;
+  flex-direction: row-reverse;
+  align-items: flex-start;
+}
+.rv-app-header > button {
+  margin-top: var(--control-top-right, 16px);
+  pointer-events: auto;
+  background: var(--panel);
+  border-radius: 50%;
+}
+.rv-app-header > button:last-child { margin-top: var(--control-top-left, 16px); }
+/* Wrap the tools only when the actual pane can't fit both groups. The
+   fullscreen button stays in the same corner when the tools disappear. */
+.rv-footer {
+  bottom: 0;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  column-gap: 12px;
+}
+.rv-focus {
+  margin-left: auto;
+  margin-bottom: var(--control-bottom-right, 16px);
+  pointer-events: auto;
+}
+.rv-footer .rv-controls { margin-bottom: var(--control-bottom-left, 16px); }
+.rv-controls {
+  pointer-events: auto;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -43,7 +113,7 @@
   color: var(--text);
   box-shadow: 0 2px 12px var(--shadow);
 }
-.rv-control { min-width: 40px; height: 40px; flex-shrink: 0; }
+.rv-surface .rv-control { width: 48px; min-width: 48px; height: 48px; flex-shrink: 0; }
 .rv-scale { min-width: 48px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
 .rv-divider { height: 20px; width: 1px; margin: 0 4px; background: var(--panel-border); }
 .rv-viewport {
@@ -89,10 +159,13 @@
   font-size: 12px;
   pointer-events: none;
 }
+.rv-surface .rv-hint { right: calc(var(--control-right, 16px) + 64px); }
 @media (max-width: 640px) {
   .rv-dialog[data-slot="dialog-content"] { inset: 0; width: 100dvw; height: 100dvh; border: 0; border-radius: 0; }
   .rv-header { padding-top: env(safe-area-inset-top); flex-basis: calc(52px + env(safe-area-inset-top)); padding-left: 12px; }
-  .rv-controls { left: 50%; transform: translateX(-50%); }
+  .rv-browser .rv-controls { left: 50%; transform: translateX(-50%); }
 }
 @media (max-width: 800px) { .rv-hint { display: none; } }
 @media (prefers-reduced-motion: reduce) { .rv-dialog[data-slot="dialog-content"] { animation: none; transition: none; } }
+.rv-surface[data-focus="true"] :is(.rv-app-header, .rv-controls, .rv-hint) { display: none; }
+.rv-surface[data-focus="true"] .rv-viewport { outline: none; }

@@ -164,11 +164,11 @@ export class CommentsController {
     return this.places.get(fileId) ?? NO_PLACES
   }
 
-  setPanelOpen(open: boolean): void {
+  setPanelOpen(open: boolean, retainDraft = false): void {
     this.set(
       open
         ? { panelOpen: true, request: this.state.request ?? this.begunOn(this.state.target) }
-        : { panelOpen: false, activeThreadId: null, request: null, attaching: null },
+        : retainDraft ? { panelOpen: false } : { panelOpen: false, activeThreadId: null, request: null, attaching: null },
     )
   }
 

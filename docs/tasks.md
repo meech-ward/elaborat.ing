@@ -826,6 +826,29 @@ See the scope for exact evidence and remaining host-specific checks.
   panel, which is a frame of the chat, does not.
 - The phone apps' own Display sheet does not offer full-height drawings or wide
   code blocks, and calls the wide setting "Wide images and diagrams".
+
+- Check double-tapping a word near the bottom of installed Source on iPhone.
+  In the WebKit phone test, tapping paragraph 35 near the bottom brought up
+  the history toolbar and moved the word before the second tap. The result
+  was an empty selection before any remote save, including on `2c60f9fb`.
+  Reproduce on hardware and check that a second tap cannot activate a tool.
+  The remote-save continuity test selects a word clear of the toolbar.
+
+- Apple delivery follow-up. After system eviction, verify two windows
+  with a nested note, a saved draft, a changed account and an incoming
+  link. Repeat the Stage Manager resize with a physical keyboard.
+  The [browser and restoration checks](apple-delivery.md#persistent-ipad-browsing)
+  include a controlled background termination on the simulator.
+  Verify real share extensions on a device. The loopback cancellation
+  and interrupted-export checks live in `apple/QA/test-exports.sh`.
+  Keep build 4's storage origin until a tested in-place upgrade preserves
+  unsynced work. See the [remaining release checks](apple-delivery.md#remaining-release-checks).
+
+- Restore upstream React, ReactNativeDependencies and Hermes dSYMs for iOS
+  distribution. The December 11 TestFlight upload of 0.2.0 (3) succeeded with
+  missing-symbol warnings; verify matching UUIDs and symbol upload so crashes
+  inside these dependencies can be symbolicated. See the
+  [delivery record](c5-implementation.md#internal-testflight-delivery-december-11).
 - Measure hosted supersession/disconnect-to-browser-cleanup timing with
   `enable_request_signal`. Keep the distinction between two database leases
   and actual provider browser overlap explicit.

@@ -629,11 +629,18 @@ export const parentMessageSchema = z.union([
   }),
   z.object({
     kind: z.literal("reading-preferences"),
+    installed: z.optional(z.boolean()),
+    nativeControls: z.optional(z.boolean()),
     session: z.string().check(z.minLength(8)),
     preferences: readingPreferencesSchema,
     bottomInset: z.optional(whole.check(z.maximum(256))),
     phone: z.optional(z.enum(["reading", "focus"])),
+    topInset: z.optional(whole.check(z.maximum(256))),
+    immersive: z.optional(z.boolean()),
+    textScale: z.optional(z.number().check(z.minimum(0.5), z.maximum(4))),
   }),
+  z.object({ kind: z.literal("editing-history"), session: z.string().check(z.minLength(8)), direction: z.enum(["undo", "redo"]) }),
+  z.object({ kind: z.literal("insert-menu"), session: z.string().check(z.minLength(8)), request: z.optional(z.uuid()) }),
   z.object({
     kind: z.literal("authoring-paths"),
     session: z.string().check(z.minLength(8)),
@@ -679,6 +686,11 @@ export const parentMessageSchema = z.union([
     error: z.optional(z.string().check(z.maxLength(2000))),
   }),
   // Show commented text (a document range): scroll to it, flash it, and take the keyboard if asked.
+  z.strictObject({
+    kind: z.literal("comment-current-selection"),
+    session: z.string().check(z.minLength(8)),
+    revision: whole,
+  }),
   z.strictObject({
     kind: z.literal("comment-reveal"),
     session: z.string().check(z.minLength(8)),
@@ -893,6 +905,13 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     value: z.string().check(z.maxLength(100000)),
     caret: whole,
   }),
+  z.strictObject({
+    kind: z.literal("insert-position"),
+    session: z.string().check(z.minLength(8)),
+    request: z.uuid(),
+    revision: whole,
+    boundary: z.string().check(z.minLength(1), z.maxLength(100)),
+  }),
   z.object({
     kind: z.literal("insert-block"),
     session: z.string().check(z.minLength(1)),
@@ -954,6 +973,8 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     kind: z.literal("activity"),
     insertDialog: z.optional(z.boolean()),
     session: z.string().check(z.minLength(1)),
+    scroll: z.optional(z.number().check(z.minimum(0), z.maximum(10000000))),
+    editing: z.optional(z.boolean()),
     press: z.optional(z.literal(true)),
     reading: z.optional(z.enum(["down", "up", "edit"])),
   }),
@@ -1152,6 +1173,7 @@ export function staleChildMessage(kind: ChildMessage["kind"]): "status" | "drop"
     case "view-resource":
     case "view-image":
     case "shortcut":
+    case "insert-position":
     case "comment-selection":
     case "comment-heading":
     case "comment-open":

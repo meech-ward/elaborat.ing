@@ -157,6 +157,59 @@ async function seeded(
   return { fake, id }
 }
 
+test("desktop Focus keeps drawing tools and comments clear of the exit button", async ({ page }) => {
+  await seeded(page)
+  await openPanel(page)
+  const enter = page.getByRole("button", { name: "Focus", exact: true })
+  const exit = page.getByRole("button", { name: "Exit full screen" })
+  const fit = page.getByRole("button", { name: "Fit drawing", exact: true })
+  const zoom = page.getByRole("button", { name: "Zoom in", exact: true })
+  await enter.click()
+  await expect(exit).toBeVisible()
+  await expect(panel(page)).toBeVisible()
+  await expect.poll(async () => {
+    const comments = await panel(page).boundingBox()
+    const button = await exit.boundingBox()
+    return comments && button && button.y + button.height <= comments.y
+  }).toBe(true)
+  await zoom.click()
+  await fit.click()
+  await exit.click()
+  await expect(panel(page)).toBeVisible()
+  await expect(enter).toBeVisible()
+})
+
+test.describe("installed large window", () => {
+  test.use({ userAgent: "ElaboratingMobile/1" })
+
+  test("drawing Focus stays clear of zoom, Fit and open comments", async ({ page }) => {
+    await seeded(page)
+    const enter = page.getByRole("button", { name: "Full screen", exact: true })
+    const exit = page.getByRole("button", { name: "Exit full screen" })
+    const fit = page.getByRole("button", { name: "Fit drawing", exact: true })
+    const zoom = page.getByRole("button", { name: "Zoom in", exact: true })
+    const original = await enter.boundingBox()
+    await enter.click()
+    await expect(exit).toBeVisible()
+    await expect(fit).toBeHidden()
+    await expect(zoom).toBeHidden()
+    await expect.poll(() => exit.boundingBox()).toEqual(original)
+    await exit.click()
+    await openPanel(page)
+    const left = (await zoom.boundingBox())!
+    const middle = (await fit.boundingBox())!
+    const right = (await enter.boundingBox())!
+    expect(left.x + left.width).toBeLessThan(middle.x)
+    expect(middle.x + middle.width).toBeLessThan(right.x)
+    expect(right.x + right.width).toBeLessThanOrEqual((await panel(page).boundingBox())!.x)
+    await fit.click()
+    await enter.click()
+    await expect(panel(page)).toBeHidden()
+    await exit.click()
+    await expect(panel(page)).toBeVisible()
+  })
+})
+
 test("a shape is commented on from More tools, its pin sits outside its top-right corner and opens the thread, and Go to shows the shape", async ({ page }) => {
   const { fake } = await seeded(page)
   await openPanel(page)
