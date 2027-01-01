@@ -756,6 +756,30 @@ export class ProjectFileStore {
     return this.nextDraftWrite
   }
 
+  /** A sheet can outlive a sync or another window's edit. Compare the
+   * saved copy and the draft in the transaction that updates the draft. */
+  async keepDiagramDraft(before: Pick<StoredFile, "path" | "localId" | "revision" | "content" | "savedContent">, content: string) {
+    const { path } = before
+    checkPath(path)
+    checkSize(path, content)
+    if (!path.endsWith(".d2") || !before.localId || before.savedContent === null || !before.revision) {
+      throw new FileStoreError("Open the diagram separately to review its source.")
+    }
+    await this.flushDrafts()
+    await this.db.transaction(this.partition, "readwrite", async tx => {
+      await this.editableProject(tx)
+      const file = await tx.getFile(this.projectId, path)
+      if (!file || file.localId !== before.localId || file.kind === "image" || file.conflict ||
+        file.content !== before.savedContent || (file.draft?.content ?? file.content) !== before.content ||
+        file.draft && file.draft.token !== before.revision) {
+        throw new FileStoreError("The diagram changed. Copy your edits and reopen it to compare.")
+      }
+      const draft = content === file.content ? null : { content, token: before.revision }
+      await tx.putFile({ ...file, draft })
+    })
+    this.emit("unsaved")
+  }
+
   /** Wait for queued drafts; throws if the last one could not be kept. */
   async flushDrafts(): Promise<void> {
     await this.draftQueue

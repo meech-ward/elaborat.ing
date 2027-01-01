@@ -1,7 +1,9 @@
+import { useWorkbenchPresentation } from "./WorkbenchPresentation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Banner, BannerAction, PhoneHeader, commandShortcut, confirmAction, isApplePlatform, type MenuEntry } from "@/features/design-system";
 // Excalidraw's own layout, for the generated canvas.
 import "@excalidraw/excalidraw/index.css";
+import "./canvasOverrides.css";
 import { DrawingCanvas, exportDrawingPng, exportDrawingSvg, scenesEqual, type DrawingCanvasApi, type DrawingScene } from "@/features/drawings/index.ts";
 import { useCanvasComments } from "@/features/comments";
 import { parseDrawingFile } from "@/features/drawings/parse.ts";
@@ -34,6 +36,7 @@ import { readProjectView, writeProjectView } from "./projectViews";
 import { baseRevisionOf, type TabFile } from "./tabs";
 import { useCanvasPresentation, useCanvasTheme } from "./viewTheme";
 import { FileHeader } from "./FileHeader";
+import { recordFileSave } from "./nativeChrome";
 import { isStaleCleanDraft } from "./draftPersistence";
 import { useMobileSource } from "./useMobileSource";
 import { useCanvasStage } from "./canvasStage";
@@ -531,6 +534,7 @@ export function DiagramView({
       setPersistenceFailure(null);
       // What was kept of the person's is what is saved now.
       setConflicts([]);
+      recordFileSave(path)
       setNotice(`Saved ${path} and its generated files.`);
       return true;
     } catch (error) {
@@ -744,6 +748,7 @@ export function DiagramView({
   }, [scene, baseName, settle]);
 
   const fullBleed = desktop && active && view !== "source" && booted && !bootError && scene !== null;
+  const { focus } = useWorkbenchPresentation();
   const [stageRef, onStageScroll] = useCanvasStage(fullBleed);
 
   // Comments on the generated canvas's elements (they hang on its file, so a
@@ -817,7 +822,7 @@ export function DiagramView({
         navigation={navigation}
         view={viewHeader}
         fillsScreen={view !== "source"}
-        status={readOnly ? "View only" : persistenceFailure ? "Not saved" : saving ? "Saving" : undefined}
+        status={readOnly ? "View only" : persistenceFailure ? "Not saved" : saving ? "Saving locally" : undefined}
         save={!readOnly && dirty && !savingAtOpen ? { disabled: saving, onSave: () => void save() } : null}
         actions={[
           ...(readOnly ? [] : [{ label: regenerating ? "Regenerating…" : "Regenerate", disabled: regenerating, onSelect: () => void regenerate() }]),
@@ -841,7 +846,7 @@ export function DiagramView({
         {pendingLabels.length > 0 && <span role={labelError ? "alert" : "status"}>{labelError ?? "Updating the code with the canvas label…"}</span>}
       </div>
 
-      {persistenceFailure && <Banner role="alert" tone="danger" className="mt-2" action={<BannerAction onClick={() => {
+      {persistenceFailure && <Banner role="alert" tone="danger" className="mt-2 canvas-save-failure" action={<BannerAction onClick={() => {
         if (persistenceFailure.retry === "save") void save();
         else void persistDraft().then(() => setPersistenceFailure(null), error => setPersistenceFailure({ message: message(error), retry: "draft" }));
       }}>Retry local save</BannerAction>}>Your edits are still open. {persistenceFailure.message}</Banner>}
@@ -935,6 +940,7 @@ export function DiagramView({
       <div hidden={view === "source"} className="wb-native-stage" data-canvas-stage="" ref={stageRef}>
         <DrawingCanvas
           diagram
+          immersive={focus}
           scene={scene}
           onChange={changeCanvas}
           theme={theme}

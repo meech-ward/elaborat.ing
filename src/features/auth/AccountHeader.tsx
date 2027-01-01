@@ -26,8 +26,9 @@ export function AccountHeader() {
   const home = <Link to="/" />
   if (state.status === "unconfigured") return <AppBar home={home} />
 
+  // Keep the same touch target at the right edge as the session resolves.
   const settings = (
-    <IconButton label="Settings" onClick={openSettings}>
+    <IconButton key="settings" label="Settings" className="max-sm:order-last" onClick={openSettings}>
       <Settings />
     </IconButton>
   )

@@ -26,7 +26,7 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null && git diff --quiet "$BASE" HEAD -- mobile shared .github/workflows/ci.yml; then
+          if git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null && git diff --quiet "$BASE" HEAD -- apple mobile shared .github/workflows/ci.yml; then
             echo "build=false" >> "$GITHUB_OUTPUT"
           else
             echo "build=true" >> "$GITHUB_OUTPUT"
@@ -60,6 +60,34 @@ jobs:
           path: mobile/android/app/build/outputs/apk/release/*.apk
           retention-days: 7
           if-no-files-found: error
+
+  swift-apple:
+    needs: mobile-changes
+    if: needs.mobile-changes.outputs.build == 'true'
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - name: Check Swift style, web compatibility and package behaviour
+        working-directory: apple
+        run: |
+          swift format lint -s -r --configuration .swift-format App UITests/Journeys.swift QA/BridgeSample.swift QA/GuestServer.swift \
+            WorkspaceKit/Sources WorkspaceKit/Tests \
+            ../mobile/modules/workspace-navigation/ios/Workspace{ProjectController,EdgeControls}.swift
+          bash QA/test-bridge.sh
+          bun test QA/verify-release.test.ts
+          swift test --package-path WorkspaceKit -Xswiftc -warnings-as-errors
+          swift test --package-path WorkspaceKit -c release -Xswiftc -warnings-as-errors
+      - name: Build the Swift app without signing
+        working-directory: apple
+        run: |
+          xcodebuild -quiet -project Elaborating.xcodeproj -scheme Elaborating \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' build
+          xcodebuild -quiet -project Elaborating.xcodeproj -scheme Elaborating \
+            -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 
   mobile-ios:
     needs: mobile-changes
@@ -100,7 +128,7 @@ jobs:
       - run: bun install --frozen-lockfile
         working-directory: mobile
       - run: bun mobile/scripts/check-parity.ts
-      - run: bun run typecheck && bun run test && bun run export
+      - run: bun run lint && bun run typecheck && bun run test && bun run export
         working-directory: mobile
       - run: bun run build:browser-test
       - run: npx playwright install --with-deps chromium webkit

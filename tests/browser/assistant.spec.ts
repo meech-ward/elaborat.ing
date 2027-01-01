@@ -101,6 +101,9 @@ test("the assistant writes a note live, and its version waits as unsaved changes
   await expect(panel.getByRole("link", { name: "Manage usage" })).toHaveAttribute("href", "https://chatgpt.com/settings/usage")
   expect(liveChunk(chunks)).toBe(false)
   await panel.getByRole("textbox", { name: "Message the assistant" }).fill("Rewrite the plan")
+  const focus = await page.getByRole("button", { name: "Focus", exact: true }).boundingBox()
+  const assistant = await panel.boundingBox()
+  expect(focus && assistant && focus.x + focus.width <= assistant.x).toBe(true)
   await panel.getByRole("button", { name: "Send" }).click()
 
   // While the write streams, the live view covers the editor with the note so far.

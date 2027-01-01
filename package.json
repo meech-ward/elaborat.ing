@@ -21,7 +21,8 @@
     "package:plugin": "bun scripts/package-plugin.ts",
     "test:browser": "playwright test",
     "try:chatgpt": "sh scripts/try-chatgpt.sh",
-    "deploy": "bun run build && wrangler deploy"
+    "deploy": "bun run build && wrangler deploy",
+    "lint:mobile": "bun run --cwd mobile lint"
   },
   "dependencies": {
     "@base-ui/react": "1.8.0",

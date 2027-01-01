@@ -628,7 +628,7 @@ export function BlockPicker({ blockPositionAt, follow = (position) => () => posi
   /** Where the block at a position is from now on, while others write. */
   follow?: (position: number) => () => number | null;
   /** Selection when editing, otherwise the block in the middle of the viewport. */
-  insertionPosition?: () => number | null;
+  insertionPosition?: (native: boolean) => number | null;
   /** Put the caret on an empty line after the block at `position`, or above the note for -1. False when it cannot. */
   openLine?: (position: number) => boolean;
 }): ReactNode {
@@ -662,11 +662,13 @@ export function BlockPicker({ blockPositionAt, follow = (position) => () => posi
     return () => { post({ kind: "activity", session, insertDialog: false }); };
   }, [open, menuOpen, session, readOnly]);
   const stale = open && openedAt !== null && (openedAt.session !== session || openedAt.revision !== revision);
-  const capturePosition = () => {
+  const capturePosition = (native = false) => {
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : trigger.current;
-    const position = insertionPosition?.();
+    const position = insertionPosition?.(native);
     const at = position == null ? null : position < 0 ? "start" : metadata?.blockBoundaries?.find(entry => entry.position === position)?.boundary;
-    setBoundary(at ?? metadata?.boundaries.at(-1)?.id ?? "start");
+    const boundary = at ?? metadata?.boundaries.at(-1)?.id ?? "start";
+    setBoundary(boundary);
+    return boundary;
   };
   useEffect(() => {
     const ingest = (event: ClipboardEvent | DragEvent) => {
@@ -736,6 +738,29 @@ export function BlockPicker({ blockPositionAt, follow = (position) => () => posi
       dismiss();
     };
   }, [blockPositionAt, metadata, readOnly, revision, session]);
+  useEffect(() => {
+    if (readOnly) return;
+    const show = (event: Event) => {
+      const native = event instanceof CustomEvent && typeof event.detail === "string";
+      const boundary = capturePosition(native);
+      if (native) {
+        post({ kind: "insert-position", session, revision, request: event.detail, boundary });
+        return;
+      }
+      setOpenedAt({ session, revision });
+      setOpen(true);
+      // Older shells still invoke this dialog. Focusing the first select
+      // automatically opens a second system menu in mobile WebKit.
+      if (dialog.current) {
+        dialog.current.autofocus = true;
+        dialog.current.showModal();
+        dialog.current.focus({ preventScroll: true });
+        dialog.current.autofocus = false;
+      }
+    };
+    window.addEventListener("elaborating:insert-block:v1", show);
+    return () => window.removeEventListener("elaborating:insert-block:v1", show);
+  });
   const selectedBoundary = metadata?.boundaries.some(
     (entry) => entry.id === boundary,
   )
@@ -831,7 +856,8 @@ export function BlockPicker({ blockPositionAt, follow = (position) => () => posi
       <button
         ref={trigger}
         type="button"
-        onPointerDown={capturePosition}
+        aria-label="+ Insert block"
+        onPointerDown={() => capturePosition()}
         onKeyDown={event => { if (event.key === "Enter" || event.key === " ") capturePosition(); }}
         onClick={() => {
           setOpenedAt({ session, revision });
@@ -839,7 +865,7 @@ export function BlockPicker({ blockPositionAt, follow = (position) => () => posi
           dialog.current?.showModal();
         }}
       >
-        + Insert block
+        <span aria-hidden="true" className="insert-block-icon">+</span><span className="insert-block-label"> Insert block</span>
       </button>
       <dialog
         ref={dialog}

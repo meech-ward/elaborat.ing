@@ -7,7 +7,80 @@ are in [platform notes](platform-notes.md).
 
 ## Shape
 
-The [React Native iPhone app](../mobile/README.md) hosts the same deployed
+**Apple host decision.** The [Swift application](apple-delivery.md) under
+`apple/` is the iPhone and iPad replacement in development. UIKit owns
+navigation, search, sheets and device-edge controls. One persistent
+`WKWebView` keeps the trusted workbench alive between native destinations.
+The web editor retains ownership of text, drawing, revision and sync state.
+The Swift app reads legacy SQLite drafts only during recovery and requests
+a durable write through the existing revision-checked source adapter.
+A native folder retains the pages it displayed while the file inventory
+version is unchanged. Every command still requires the latest scope.
+The `nativeEditorLayout` capability lets the tablet use native navigation
+without also presenting a desktop file explorer. The project browser offers
+file operations only when the shared inventory advertises `canManage`.
+Rename and move use the same planner as the explorer. A delete preview
+keeps its revision and affected paths in the workbench. The phone receives
+counts and a single-use confirmation ID. A new inventory or a changed
+plan requires another review. A local import copies UTF-8 text from the
+system Files picker and requests a new file with no previous revision.
+
+The Swift host keeps a search result's return destination in UIKit.
+The corresponding router history index and query stay inside WebKit.
+A completed Back restores that entry. A cancelled gesture leaves the
+editor and history untouched. The appearance sheet applies changes through
+the existing appearance provider so it shares persistence and palettes.
+
+Each Apple scene can restore its last committed project path on the same
+workspace origin. A new incoming link takes precedence. Sign-in responses,
+shared invitations, query strings, fragments and unsaved contents have no
+place in the restoration activity. The workspace origin still owns WebKit
+storage, authentication and recovery. Public content links use the desktop
+host. Opening one in the app maps only its content path back to the installed
+origin. Changing either host requires separate upgrade and link checks.
+
+On a web content process exit, a clean editor may reopen automatically
+once in a minute. Wait for foreground if the scene is in the background.
+Preserve recovery choices for unfinished work. A request to leave with
+a draft must receive a matching local persistence acknowledgement before
+popping. Downloaded shares use per-operation folders under a per-launch
+directory. All windows share that launch identity. Sweep only abandoned
+exports and leave unrelated temporary files alone.
+
+**iPad navigation.** Keep one Projects and folder hierarchy per scene.
+In a regular window at least 820 points wide with standard text sizes,
+put that hierarchy in the primary column. The detail starts with an empty
+selection. A file replaces the selection, a link adds a visit and Back
+returns to the previous visit or clears the selection. Focus and drawing
+temporarily hide the primary column. Narrow windows and accessibility
+text use one stack. Move the same browsing controllers on resize so each
+query and scroll position has one owner. Keep the live editor in its
+navigation controller throughout. A resize must never issue a route
+change, resolve a draft or open a second copy of a document.
+
+A native Insert tap asks the editor for the current block boundary before
+dismissing the keyboard. The isolated preview can report a position for a
+pending request. Only the trusted top document can offer choices to Swift.
+It builds them from the current projection and project files and validates
+the selected indices against the same document before applying the existing
+edit. Clients without this capability keep the editor's own picker.
+
+Retain the previous scene configuration and delegate name. An upgrade can
+restore a scene without asking the application delegate for a new one.
+The scrollable document lives inside a WebKit element, so UIKit cannot
+infer its offset from the outer scroll view. A UIKit material protects
+status symbols when scrolling hides the navigation bar. Earlier systems
+also use it under the transparent navigation bar. Full screen and canvas
+remove the material entirely. The workbench sends scroll direction changes
+and UIKit animates the navigation bar.
+
+The canvas fills the window even while a drawing menu is open. Menus
+reserve the workbench’s measured top inset for their scrollable list.
+A modal temporarily clears available commands. UIKit keeps the current
+surface until the editor reports a new one, so withdrawing commands
+cannot bring the document header back over the canvas.
+
+**Installed clients.** The [React Native iPhone app](../mobile/README.md) hosts the same deployed
 workbench as the web app. The native library, file finder, source input and
 comment sheet use versioned operations exposed by the trusted top document.
 The workbench owns authentication, access checks, document history, sync
@@ -21,9 +94,22 @@ explains how native input and shared document operations work together.
 The [Mac proposal](macos-plan.md) applies that principle to SwiftUI windows
 and a shared editor pane. It is an option for future work.
 
-**Native navigation and source (December 2026 decision).**
-The iPhone shell uses UIKit's `UINavigationController` for the library
-and workspace, through a small local Expo view module. UIKit owns the bar,
+**Android history.** React Native WebView 14.0.1 emits its load-start
+notification from `doUpdateVisitedHistory`, including a file switch within
+the same page. While a preview frame loads, WebView progress can drop below
+100 percent. Treating that as a document load stranded the next incoming
+link waiting for a load completion. The [Android patch](../mobile/patches/react-native-webview@14.0.1.patch)
+keeps those history reports and derives their loading flag from
+[main frame callbacks](https://developer.android.com/reference/android/webkit/WebViewClient#onPageStarted(android.webkit.WebView,%20java.lang.String,%20android.graphics.Bitmap)).
+An incoming link can also add a router entry while the Android WebView
+still reports that it cannot go back. In that case the app follows one
+history entry when the bridge has seen the previous path and the current
+page still matches. Recheck the [running app and cold launch](../mobile/README.md#android-system-back)
+before removing the patch on an upgrade.
+
+**Native navigation and source in the Expo client.**
+The iPhone shell uses UIKit's `UINavigationController` for Projects, project
+files, folders and the open document, through a local Expo view module. UIKit owns the bar,
 push/pop animation and interactive back gesture. The adapter retains the
 existing React children and WebView when the workspace is behind the library.
 This is deliberate: a conventional navigation stack that unmounts its WebView
@@ -31,10 +117,42 @@ on pop would discard its live bridge, pending edits and document view state.
 The workbench remains attached to the window while hidden, as required by
 the native edit acknowledgement flow. Dirty or busy editors disable the
 interactive pop; explicit navigation still runs the shared departure guards.
+The iOS adapter disables WebKit back/forward gestures and retains UIKit's own
+gesture delegates. Document Back returns to project contents, followed by
+Projects. Rendered/Source changes stay inside that document destination.
+Project files use a paged native table fed by the existing workbench inventory;
+the adapter transports names and routes, never a second document store.
+The first page for the current folder and filter travels with each new
+workbench scope. This keeps Back independent of a second message to a
+WebView that UIKit is moving offscreen. The native creation menu uses the
+same validation, writable-project checks and save path as the web explorer.
+Projects and project files use `UISearchController` to search in place, with
+the integrated magnifier on iOS 26 and later. Root actions and category filters
+use `UIMenu`. Device-edge buttons are UIKit siblings of the retained WebView,
+independent of its reading width or scrolling containers. Canvas uses these
+floating buttons with system bars hidden; its drawing tools remain shared
+editor UI. New capability flags retain the older shell's shared controls.
+Native Projects retains its account-scoped view identity, query, category and
+loaded pages across workbench visits. Presentation identity is separate from
+the command capability: departed scopes are inactive, returning Projects receives
+a fresh scope, and account changes discard the retained presentation.
 Native chrome is capability-detected, so older shells retain the web controls.
+The iOS WebView keeps its injected startup scripts stable. Changes to bar
+geometry and accessibility preferences travel over its live bridge so a
+transition does not reinstall the native message handler.
+On Swift, the file key and the navigation transition can finish in either
+order. Draft recovery checks the visible editor on both source changes and
+`UINavigationControllerDelegate.didShow`. A queued route must settle first.
+Only the [disposable upgrade test](../apple/README.md#interrupted-source-edits-on-upgrade)
+reads the WebKit guest database directly, after terminating the fixture.
+It needs the random identifier to seed a matching legacy journal without
+adding an identifier export or a test-only identity to the shipping app.
+The December 11–12 corrections are subject to the installed acceptance checks in
+[the native correction record](c5-native-corrections.md).
 Touch source uses a lazy CodeMirror view of the same source buffer, history
-and revision-checked saves. It opens in reading mode with an explicit editing
-action; desktop keeps Monaco. Its read-only view preserves the reading position
+and revision-checked saves. Editable source accepts input directly; focusing
+the text opens the keyboard and Hide keyboard dismisses it without saving.
+Desktop keeps Monaco. The source view preserves the reading position
 across incoming edits and rendered/source switches. Native menu commands are
 scoped to the current file and yield while a dialog or the file manager owns
 input. See the [validation record](../mobile/README.md#validation-record) for
@@ -42,6 +160,69 @@ simulator evidence and the remaining physical-device checks.
 [UIKit navigation](https://developer.apple.com/documentation/uikit/uinavigationcontroller) ·
 [Expo native views](https://docs.expo.dev/modules/native-view-tutorial/) ·
 [CodeMirror editing and read-only facets](https://codemirror.net/docs/ref/)
+
+**C5 presentation (December 10, 2026 decision).** Rendered/Source and Focus
+are states of the same open file, with one source buffer and history. Following
+an internal document link records a return destination; changing its view does
+not. Normal documents scroll under translucent top controls. Reading scroll
+collapses only those controls. Explicit fullscreen hides all application
+controls except the same-position exit button and asks the native shell to
+hide system bars. Canvas is full bleed normally, with its name in File actions;
+canvas Focus also retains only the exit button. Neither mode disables system
+navigation. The OS decides when its home indicator and transient bars appear.
+
+Geometry comes from the current native window, its per-edge safe areas and
+reserved regions, including Android separating folds. Canvas viewport state
+survives resize and Focus; Fit is a separate explicit action. The expanded
+sidebar and compact Files destination retain separate visibility, so folding
+does not cover the open document. Compact document content clears native bars
+on either side while the canvas background fills the window. During a partial
+fold, the usable pane selects compact/expanded presentation even when the
+overall window size is unchanged; overlapping fold and bar clearances are not
+added twice. Older shells keep
+the shared web controls. Editable links offer explicit Open/Edit actions;
+destination changes preserve the label's Markdown and use the shared undo
+history. The native comment composer runs on both iOS and Android; older shells
+keep the web composer. Dismissal retains text and caret, and an uncertain post
+retains its submission ID when reopened. Conflict resolution retains the alternative and any unsaved draft
+before completing its atomic write. See [C5 implementation and acceptance](c5-implementation.md)
+for the evidence and outstanding native acceptance checks.
+
+Search updates its controlled input synchronously and retains that value until
+the matching URL replacement completes. A previous navigation completion cannot
+replace newer keystrokes. The URL still owns restored queries, so returning from
+a result or reopening the page restores the same search. This follows React's
+[controlled input contract](https://react.dev/reference/react-dom/components/input).
+
+Shared dialog zoom and transition effects opt out when
+[Reduce Motion](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/@media/prefers-reduced-motion)
+is enabled. The dialog's focus and dismissal behavior stays the same.
+The native shell also reports iOS Reduce Transparency to the shared document
+edge. iOS 18.6 can report this preference through UIKit while its WebView CSS
+media query remains false. The origin-bound bridge supplements the CSS query,
+updates when the system setting changes and leaves older shells on their CSS
+fallback. Fullscreen still removes the edge entirely.
+
+The iOS WebView also receives the shell's adaptive native background. UIKit's
+scroll-edge material samples that native scroll-view surface, independently
+of the document's CSS palette. Leaving it transparent produced a pale header
+over a correctly dark document. The standard material and native controls stay
+in place; Dark, Light and System mode changes update their backing surface.
+
+The iOS document title and save status form one accessible heading, without
+duplicate child announcements. At enlarged native text sizes, comment sheets
+use short visible action labels with complete accessibility labels and place
+actions below the composer in portrait or beside it in short landscape. The
+quote explicitly shrinks to leave room for Done. Content and buttons stay within the sheet width without capping the
+system font scale.
+The native comment sheet uses keyboard-avoidance padding on both platforms;
+only iOS adds its page-sheet presentation offset. The previous Android height
+wrapper retained its first landscape height when the thread returned to
+portrait, collapsing the next keyboard-open layout. The edge-to-edge Android
+modal still needs keyboard avoidance even though it requests `adjustResize`.
+Android comment input uses the documented
+[`disableFullscreenUI`](https://reactnative.dev/docs/0.88/textinput#disablefullscreenui)
+option so its quote and posting controls remain available while editing.
 
 **D2 on iPhone WebKit.** The pinned Go/Wasm compiler can overflow the worker's
 stack during initialization. On that specific startup failure the workbench
@@ -531,13 +712,14 @@ a dialog naming the new owner.
 **Decision: sharing by email goes through one Edge Function.** The owner
 invites an email with the `share` Edge Function, which refuses agents' tokens
 (people share, agents don't) and checks, as the caller, that they own the
-project. Either way `record_email_invitation` records the invitation, and it
-only adds: someone who is already a member or invited keeps their role, and
-the function answers with a conflict. The website changes a member's role with
-`share_project`. `change_member_role` does the same for clients that want a
-conflict when the role or the invitation changed since they read it. An
-address that has an account is sent nothing. For one without, the function
-calls Auth's admin invite with its own service key, which creates the
+project. Both paths use the insert-only `record_email_invitation` operation.
+A duplicate returns a conflict and preserves the current role and acceptance.
+Changing a listed member’s role calls `change_member_role`. Under the project
+lock it checks the owner and updates only the same member, previous role
+and invitation timestamp. A stale confirmation returns a conflict. It can
+never insert an invitation. Legacy `share_project` remains available to old
+clients and for removal. An existing account gets no email. For an email
+without one, the function calls Auth's admin invite with its own service key, which creates the
 account and sends the invite email (`supabase/templates/invite.html`, naming
 who invited them and the project), then records the invitation for the new
 account. The function answers the same either way. Looking an account up by
@@ -1124,6 +1306,18 @@ longer than 12 lines shows folded, with Show more.
   passkey" needs no email. Both show only while Auth reports passkeys on.
   `[auth.webauthn]` names `elaborat.ing` as the relying party; changing it
   makes every existing passkey stop working.
+  Native acceptance previews use `mobile-preview.elaborat.ing`, served by the
+  separate Worker in `wrangler.mobile-preview.jsonc`. Its exact origin is
+  included in Auth's RP origins and redirect allowlist. The iOS signature
+  includes `webcredentials:elaborat.ing` as well as the preview's universal
+  link domain. Build configuration and archive verification reject unrelated
+  preview hosts paired with the hosted Auth project. A `workers.dev` preview
+  cannot exercise these production passkeys.
+  Magic-link and confirmation emails target the validated `RedirectTo`
+  sign-in URL, falling back to the production sign-in page when absent.
+  Tokens remain in the URL fragment, and the requested continuation stays
+  in the sign-in URL's query. This lets the originating preview app receive
+  the universal link without changing the production Site URL or RP ID.
 - **Phone codes:** only with an SMS provider, rate limits and CAPTCHA, because
   SMS costs money per message and attracts abuse.
 - **CAPTCHA:** planned and off. The plan is Cloudflare Turnstile on sign-up,

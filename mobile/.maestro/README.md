@@ -9,14 +9,74 @@ interactive back gestures. `native-gestures.yaml` edits the local starter note,
 so use a disposable QA installation.
 
 ```sh
+xcrun simctl ui "$DEVICE_ID" appearance light
 maestro --device "$DEVICE_ID" test mobile/.maestro/native-polish.yaml
-maestro --device "$DEVICE_ID" test mobile/.maestro/native-gestures.yaml
+mobile/scripts/check-native-navigation.sh "$DEVICE_ID"
 maestro --device "$DEVICE_ID" test -e NOTE_BASENAME=PhoneSourceTrial01 mobile/.maestro/source-workspace.yaml
 ```
 
 The source flow creates a note through **Manage files**, edits and saves in
 the inline source view, terminates the app, and checks the reopened text and
 **More tools** handoff. Use a fresh basename each time.
+
+The navigation script uses public XCTest drag APIs to check cancelled and
+completed UIKit transitions, dirty-draft protection, and one-step return after
+Source/Rendered switches. It also checks the Projects → project files → document
+hierarchy, retained project search, native menus, fixed device-edge controls,
+and repeated vertical drags without opening the keyboard. Use a clean,
+disposable guest welcome note: the test
+edits and saves it. The result directory contains an `.xcresult` bundle.
+Each XCTest journey opens its own cold navigation session in portrait. The
+runner uses local ad-hoc simulator signing; it does not need a development
+team or alter app distribution signing. Document and canvas Focus checks
+capture normal/fullscreen states in portrait and both landscape directions,
+verify the exit stays in the same position, and check hidden controls are
+absent from the accessibility tree.
+The appearance journey changes Dark, Light and System through the real
+Settings controls, checks the native header's rendered brightness, then
+checks each mode again after a cold launch. The standard run expects the
+simulator's system appearance to be Light. To verify the opposite system
+setting, select Dark on the simulator and set `C5_SYSTEM_APPEARANCE=dark`
+in the XCTest scheme's test environment before running
+`GestureTests/testDocumentAppearance`. Restore the simulator setting afterward.
+The XCTest suite also audits the document and a filled native comment sheet
+with Apple's accessibility audit API, checks that comment controls fit above
+the keyboard, and reopens the retained reply. Serve `fixtures/c5-comments.html`
+at `/s/c5-comments.html` on the same local HTTPS origin before running the suite.
+Serve `fixtures/c5-library.html` at `/s/c5-library.html` for the isolated native
+Projects search/category/menu journey. It publishes synthetic project names
+through the real library interface; it does not validate account access or sync.
+One narrowly matched Dynamic Type warning for `comment-composer` is retained
+as an attachment rather than failing the audit: React Native scales its font
+directly, and the installed SE was measured at 17pt normally and 60.707pt at
+the largest accessibility size. Actual large-text layout still has its own
+bounds and screenshot checks; this exception does not certify VoiceOver.
+Newer WebKit runtimes expose `aria-pressed` controls as switches; XCTest looks
+up these controls by label across element types. When changing the hosted
+candidate, accept **Update ready** or refresh the disposable installation's
+service worker before checking it. Relaunching alone may still load the
+previous cached workbench; verify the loaded entry asset against the build.
+Maestro's coordinate swipes also failed in Apple Settings on the iOS 18.6
+simulator, so `native-gestures.yaml` is a diagnostic alternative, not the
+acceptance gate.
+
+The C5 installed checks use the matching candidate workbench:
+
+```sh
+maestro --device "$DEVICE_ID" test mobile/.maestro/c5-presentation.yaml mobile/.maestro/c5-canvas.yaml
+maestro --device "$DEVICE_ID" test mobile/.maestro/c5-warm-links.yaml
+maestro --device "$DEVICE_ID" test mobile/.maestro/c5-keyboard.yaml
+maestro --device "$DEVICE_ID" test mobile/.maestro/c5-comments.yaml
+```
+
+The comment check serves `fixtures/c5-comments.html` at `/s/c5-comments.html`
+on a local HTTPS test origin. It exercises real native keyboard, dismissal,
+rotation, exact draft retention and retry; it does not establish server-side
+authorization. Unlock foldable emulators after changing their closed/open state.
+The comment journey reopens the keyboard in both landscape directions before
+posting, then returns to portrait to type and retry a reply. Run it at normal
+and largest system text sizes. Inspect the screenshots as well as the result:
+a partially clipped button can still satisfy an accessibility visibility check.
 
 ## Earlier shell compatibility
 

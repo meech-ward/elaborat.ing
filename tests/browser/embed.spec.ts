@@ -253,6 +253,21 @@ async function keepPressing(page: Page, key: string) {
   }
 }
 
+test("the panel follows the next save after the agent scrolls the current note", async ({ page }) => {
+  const path = "notes/plan.md"
+  const { fake, id, app } = await followingPanel(page, { [path]: PLAN }, path)
+  await app.getByRole("button", { name: "Rendered", exact: true }).click()
+  const frame = app.frameLocator('iframe[title="Isolated document preview"]')
+  await expect(frame.getByText("What ships on day one.")).toBeVisible()
+  // Let the real click leave the panel's three-second quiet period.
+  await page.waitForTimeout(3_200)
+  const paragraphs = Array.from({ length: 30 }, (_, index) => "Step " + index + ".").join("\n\n")
+  await agentSaves(fake, id, path, PLAN + "\n" + paragraphs + "\n")
+  await expect.poll(() => frame.locator("html").evaluate(el => el.scrollTop), { timeout: 15_000 }).toBeGreaterThan(100)
+  await agentSaves(fake, id, "notes/next.md", "# Next\n")
+  await expect(app.getByRole("tab", { name: "notes/next.md" })).toHaveAttribute("aria-selected", "true", { timeout: 15_000 })
+})
+
 test("a hidden editor dialog does not prevent following the next saved note", async ({ page }) => {
   const { fake, id, app, html } = await followingPanel(page, { "notes/plan.md": PLAN }, "notes/plan.md")
   await html.evaluate(() => {

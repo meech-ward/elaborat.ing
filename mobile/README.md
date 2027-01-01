@@ -6,6 +6,8 @@ comment sheet, deep links and iOS sharing. The workbench supplies rich editing,
 Excalidraw, D2, account permissions, offline sync and the Google Docs exporter.
 The candidate native features require the matching HTTPS workbench.
 [Architecture and parity checks](../docs/mobile-parity.md)
+ · [C5 implementation and current acceptance](../docs/c5-implementation.md)
+ · [Open native interaction corrections](../docs/c5-native-corrections.md)
 
 ### Try the library and source editor
 
@@ -14,23 +16,29 @@ for the device-local workspace. The library loads more projects as you scroll.
 The magnifying glass searches project titles, file names and document contents.
 
 Open a note and choose **Source** in **File actions**. Source stays in the same
-page with highlighted, wrapped code. **Edit source** enables typing; **Done
-editing** dismisses the keyboard. **Save** uses the shared document and sync
-queue. **More tools** opens the desktop editor with the same text and selection.
+page with highlighted, wrapped code. Tap the text to edit; **Hide keyboard**
+dismisses the keyboard. **Save** uses the shared document and sync
+queue. **More source tools** opens the desktop editor with the same text and selection.
 An older native editor with an unacknowledged SQLite draft opens its recovery
 flow before switching to the new inline editor.
 
-Use **Home** or the native back gesture to return to the library. Dirty or busy
+Use **Back** or the native back gesture to return to the opener. Search keeps
+its query and result position. Dirty or busy
 documents use the explicit departure guard before leaving. **Full screen**
-hides the navigation bar; the floating exit button restores it. The rendered
-page keeps **Insert block** within reach while reading.
+hides app controls and requests immersive system bars, leaving one exit icon
+in the same position. The exit restores normal controls. Reading scroll hides
+only the top bar and keeps its frosted edge and bottom controls. Canvases fill
+the window by default; their fullscreen mode leaves only the exit icon. System
+navigation remains available through the platform gesture.
 
 ### Try the native comments candidate
 
-Use an iPhone build and an HTTPS workbench from this checkout. Sign in, open
+Use an iOS or Android build and an HTTPS workbench from this checkout. Sign in, open
 a saved project note and select a sentence in the rendered editor. Choose
 **Comment** and post from the native sheet. Open the same note on desktop,
-click the marked sentence and reply. On the phone, use **Show in document**
+click the marked sentence and reply. Dismissing the native sheet retains its
+draft and caret; an uncertain post retries with the same submission ID. On the
+phone, use **Show in document**
 to reveal the passage, or **More actions** for the full web discussion.
 Posting requires an online account with commenting access. Older shells
 and workbenches use the existing web composer.
@@ -259,6 +267,32 @@ bunx --no-install vite preview --host 127.0.0.1 --port 8468 --outDir mobile/buil
 Open `http://127.0.0.1:8468` and choose **Start writing**. The installed
 iPhone app uses a trusted HTTPS workbench as described below.
 
+### Android system Back
+
+Use a signed-out, disposable emulator with the Android app and matching
+workbench. The shared browser tests exercise history traversal. Use the
+system Back button or gesture on Android to check the installed app.
+
+1. Choose **Start writing**, then `welcome.mdx`. Back should show the
+   project's files and a second Back should show **Start writing**.
+2. Visit the same project and note again. Tap the document's arrow,
+   then use system Back. The list should appear once.
+3. With the app still running on **Start writing**, open
+   `elaborating://projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx`.
+   The editor must appear without a reload. Use Back twice and check
+   that you see Files, then **Start writing**.
+4. With the app stopped, open the same link in a new task.
+   Use Back to open Files, close it with the cross, then use Back twice.
+   The final screen should offer **Start writing**. Back from there
+   must not reopen the link.
+5. On a phone, Back in fullscreen first restores the document controls.
+   Back from a search result returns to Search. On a wide screen the
+   sidebar is part of the workspace and costs no extra Back step.
+
+The direct-link step requires the app and workbench to support the
+optional `filesDestination` field on the active editor. Older installations
+keep their existing system Back behaviour. UIKit owns the Swift stack.
+
 ### Test the installed candidate
 
 Run the [Maestro flows](.maestro/README.md) on a dedicated device with the
@@ -283,6 +317,19 @@ domain and a signed device. A cold install contacts the workbench before it
 can prepare offline content.
 
 ## Validation record
+
+December 11 C5 follow-up: the iOS WebView now supplies an adaptive native
+background so UIKit's frosted header stays dark above a dark document. The
+rendered-header regression fails before the correction and passes afterward
+in Dark, Light and System modes, with both system appearances and cold
+launches. Document/canvas full screen and both landscapes pass. Version
+0.2.0 (3) is uploaded, processed and available in the internal **Personal
+devices** TestFlight group. It uses the same C5 preview as the directly
+installed build 2; production web is unchanged. The uploaded IPA's signature,
+distribution profile, version and bundled JavaScript were verified. The
+corrected header still needs the owner's physical-phone acceptance.
+Back-swipe code is unchanged following the owner's report that it works.
+See the [C5 record](../docs/c5-implementation.md) for remaining acceptance.
 
 ### December 5 mobile polish candidate
 
@@ -381,3 +428,17 @@ The production association endpoint first returned verified JSON at 07:07:55 UTC
 After deployment, XCTest asked iOS to open the production HTTPS project URL with the app terminated. The app came to the foreground and displayed both the welcome heading and its callout within 2.262 seconds. Selecting **File actions → Source** on the new guest note exposed the native source editor. It accepted keyboard input, displayed “Draft on this device,” saved the text and displayed “Saved file.” A cold HTTPS reopen showed the saved phrase within 1.510 seconds. A second edit appeared in the native field within 4.713 seconds of opening the URL and also saved successfully.
 
 Each timing is a single observation on the connected phone and includes the test interactions and checks. The physical sequence used iOS system URL dispatch and a device-local guest project. A Messages tap, desktop synchronization, airplane-mode editing, a deliberately slow unrelated asset and installing a later TestFlight build with an unsaved draft are still pending.
+
+### Native interaction corrections and engineering checks
+
+The December 11 owner feedback is tracked in
+[the native corrections record](../docs/c5-native-corrections.md). The new
+project destination and device controls must pass installed iPhone journeys
+before that record is closed.
+
+`bun run lint` in `mobile/` (or `bun run lint:mobile` at the repository root)
+uses Expo SDK 58's ESLint configuration plus typed `no-floating-promises` and
+`no-misused-promises` against the app's strict TypeScript project. CI runs it
+in the mobile job after the pinned install. The web job retains its own
+configuration. ESLint 9.39.5 and typescript-eslint 8.69.0 match the repository
+toolchain; the latter declares support for TypeScript 6.0.3.

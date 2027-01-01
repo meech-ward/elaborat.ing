@@ -1,0 +1,39 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="elaborating-apple-workbench" content="1"><title>Native project library fixture</title>
+<p>Synthetic project names for installed UIKit search and menu checks. No account or server requests.</p>
+<script>
+history.replaceState({}, '', '/');
+const scope = crypto.randomUUID(), identity = crypto.randomUUID();
+const categories = [{id:'70a879d9-c36d-4dcc-a3fb-082f656f8f4b',name:'Work'}, {id:'03b78b70-cc0f-4711-9797-6eead24b78f5',name:'Personal'}];
+const rows = [
+ {id:'993cff64-3260-4ebd-b36b-a5d47708288f',title:'Field notes',categories:['Work']},
+ {id:'6eb43157-d14b-4995-9023-73546172c900',title:'Garden plans',categories:['Personal']},
+].map(row => ({...row,role:'owner',archived:false,status:'Saved',available:true}));
+let query = '', category = null, delayed;
+function publish() {
+ const selected = categories.find(item => item.id === category)?.name;
+ const found = rows.filter(row => row.title.toLowerCase().includes(query.toLowerCase()) && (!selected || row.categories.includes(selected)));
+ dispatchEvent(new CustomEvent('elaborating:library-state:v1',{detail:{scope,identity,kind:'account',offline:false,loaded:true,invitations:0,deleted:0,query,category,categories,offset:0,total:found.length,rows:found,error:null}}));
+}
+addEventListener('elaborating:library-probe:v1',publish);
+addEventListener('elaborating:library-command:v1',event => {
+ const {command,reply} = event.detail;
+ if(command.scope !== scope) return reply({ok:false,error:'Expired fixture scope.'});
+ if(command.action === 'search') {
+  // Keep the previous list on screen during a slow first keystroke.
+  // The status lets the UI test clear the field after the request arrives.
+  const waiting = command.query.toLowerCase() === 'g';
+  if(waiting) {
+   rows[1].status = 'Updating';
+   publish();
+   rows[1].status = 'Saved';
+  }
+  query = command.query;
+  category = command.category;
+  clearTimeout(delayed);
+  if(waiting) delayed = setTimeout(publish, 5000);
+  else publish();
+  reply({ok:true});
+ }
+ else reply({ok:false,error:'This fixture tests presentation only.'});
+});
+</script></html>

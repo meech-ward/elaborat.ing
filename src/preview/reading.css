@@ -40,7 +40,7 @@ body {
   max-width: var(--reading-width);
   margin-inline: auto;
 }
-/* Insert block and its dialog are native controls (the sandboxed frame loads
+/* Insert block and its dialog are browser controls (the sandboxed frame loads
    none of the app's components), drawn as the component library draws an
    outline and a primary button, a dialog, a select field and a menu, from
    the same tokens and sizes. The browser keeps their keyboard use: the
@@ -52,6 +52,7 @@ body {
   padding-top: 16px;
   border-top: 1px solid var(--panel-border);
 }
+.authoring-insert > button { column-gap: 0.3em; }
 .authoring-insert button {
   display: inline-flex;
   align-items: center;
@@ -255,6 +256,8 @@ html[data-embedded-document] .component-popup { max-height: 320px; }
 }
 @media (pointer: coarse) {
   .document-link-actions button { min-height: 40px; padding: 0 14px; }
+  /* A system tap highlight can outlive the dismissed panel in a native Back swipe. */
+  html[data-installed="true"] .document-link-actions button { min-height: 48px; -webkit-tap-highlight-color: transparent; }
 }
 .document-link-editor {
   width: min(420px, calc(100vw - 32px));
@@ -317,6 +320,7 @@ html[data-embedded-document] .document-link-editor { position: absolute; max-hei
   /* And above Insert block, which floats at the bottom there. */
   html[data-embedded-document] .document-link-editor { scroll-margin-bottom: 72px; }
   .document-link-editor :is(button, input) { height: 40px; }
+  html[data-installed="true"] .document-link-editor :is(button, input) { height: 48px; }
 }
 .authoring-actions {
   display: flex;
@@ -465,6 +469,15 @@ html[data-embedded-document] .document-link-editor { position: absolute; max-hei
     color: var(--text);
     box-shadow: 0 2px 12px #0002;
   }
+  html[data-installed="true"] #root > .authoring-insert > button {
+    bottom: max(16px, env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    width: 48px;
+    min-height: 48px;
+  }
+  html[data-installed="true"] #root > .authoring-insert > button .insert-block-label { display: none; }
+  html[data-installed="true"] #root > .authoring-insert > button .insert-block-icon { font-size: 26px; line-height: 1; }
 }
 
 /* A callout's controls (its title and tone) float on its top edge at the
@@ -677,3 +690,13 @@ figure[data-resource][data-pixels="false"] > figcaption {
 .project-image-description > button { margin: .5rem .5rem 0 0; }
 .project-image-description textarea { width: 100%; min-width: 0; }
 .reading-document figcaption { font-size: .9em; color: var(--muted-foreground); margin-top: .5rem; }
+
+/* Scroll behind the native bar without clipping the document viewport. */
+html[data-installed="true"] body { padding-top: max(var(--reading-top-inset, 0px), 30px); }
+@media (max-width: 500px) { html[data-installed="true"] body { padding-top: max(var(--reading-top-inset, 0px), 4px); } }
+html[data-immersive="true"] :is(.authoring-insert, .callout-controls, [data-document-actions], .fluid-toolbar) { display: none !important; }
+html[data-immersive="true"] body { padding-top: max(var(--reading-top-inset, 0px), 16px); }
+/* Editable text uses a caret and selection, not a rectangular focus ring. */
+:where([contenteditable="true"][data-authoring-from], .ProseMirror):focus-visible { outline: none; box-shadow: none; }
+
+html[data-native-controls="true"] .authoring-insert > button { display: none; }

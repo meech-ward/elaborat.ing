@@ -24,9 +24,9 @@ class FakeFile {
     files.set(this.uri, Buffer.concat([files.get(this.uri)!, Buffer.from(value, "base64")]))
   }
 }
-mock.module("expo-file-system", () => ({ Directory, File: FakeFile, Paths: { cache: "file:///cache" } }))
-mock.module("expo-sharing", () => ({ shareAsync: shared }))
-mock.module("react-native", () => ({ Platform: { OS: "ios" } }))
+await mock.module("expo-file-system", () => ({ Directory, File: FakeFile, Paths: { cache: "file:///cache" } }))
+await mock.module("expo-sharing", () => ({ shareAsync: shared }))
+await mock.module("react-native", () => ({ Platform: { OS: "ios" } }))
 const { createDownloads } = await import("./downloads")
 const origin = "https://elaborat.ing"
 const capability = crypto.randomUUID()

@@ -46,15 +46,19 @@ function PendingPage() {
 // input from the start (routes/__root.tsx), and the loading state replaces it
 // once the wait passes 100 ms, for at least 300 ms, so a page whose code has
 // loaded never flashes it and a slow one never flickers.
+const mobileWorkbench = !embedded && window === window.top && navigator.userAgent.includes("ElaboratingMobile/1")
 const router = createRouter({
   routeTree,
   basepath: embedded ? EMBED_BASE : undefined,
   defaultPendingComponent: PendingPage,
   defaultPendingMs: 100,
   defaultPendingMinMs: 300,
+  scrollRestoration: mobileWorkbench,
 })
 
-if (!embedded && window === window.top && navigator.userAgent.includes("ElaboratingMobile/1")) {
+if (mobileWorkbench) {
+  document.documentElement.dataset.mobileWorkbench = "1"
+  void import("./features/workbench/installed.css")
   void import("./lib/mobileNavigation").then(({ installMobileNavigation }) => {
     installMobileNavigation(router)
   })

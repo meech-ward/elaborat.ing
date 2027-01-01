@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process"
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { passkeyDomain } from "../src/passkeyDomain"
 
 export function releaseMode(args: string[]) {
   if (args.length === 0) return "upload"
@@ -47,16 +48,19 @@ type Target = { bundle: string, team: string, workspaceOrigin: string, authOrigi
 export function verifyApp(info: Record<string, unknown>, entitlements: Record<string, unknown>, extra: Record<string, unknown>, jsBytes: number, target: Target) {
   const { bundle, team, workspaceOrigin, authOrigin } = target
   const host = new URL(workspaceOrigin).hostname
+  const relyingParty = passkeyDomain(workspaceOrigin, authOrigin)
   for (const value of [workspaceOrigin, authOrigin]) {
     if (value !== null && (new URL(value).protocol !== "https:" || new URL(value).origin !== value)) throw new Error("Expected a public HTTPS origin.")
   }
   if (extra.workspaceOrigin !== workspaceOrigin || (extra.authOrigin ?? null) !== authOrigin) throw new Error("The embedded workspace or auth origin does not match.")
+  if (extra.passkeyDomain !== undefined && extra.passkeyDomain !== relyingParty) throw new Error("The embedded passkey domain does not match Auth.")
   if (info.CFBundleIdentifier !== bundle || entitlements["com.apple.developer.team-identifier"] !== team ||
       entitlements["application-identifier"] !== `${team}.${bundle}`) throw new Error("The archived bundle or signing team does not match.")
   const domains = entitlements["com.apple.developer.associated-domains"]
   if (!Array.isArray(domains) || !["applinks", "webcredentials"].every(kind => domains.includes(`${kind}:${host}`))) {
     throw new Error("The signed app is missing its associated domains.")
   }
+  if (!domains.includes(`webcredentials:${relyingParty}`)) throw new Error("The signed app is missing its passkey relying-party domain.")
   if (!Array.isArray(info.WKAppBoundDomains) || !info.WKAppBoundDomains.includes(host)) throw new Error("The app lacks its workbench domain.")
   if (jsBytes <= 0) throw new Error("The Release app has no bundled JavaScript.")
   if (typeof info.CFBundleShortVersionString !== "string" || !info.CFBundleShortVersionString ||

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="elaborating-apple-workbench" content="1">
+<title>Native history fixture</title>
+<p style="padding-top:10rem" role="status">Field notes</p>
+<script>
+const projectId = crypto.randomUUID(), fileId = crypto.randomUUID(), scope = crypto.randomUUID()
+const path = "Field notes.md"
+const route = "/projects/" + projectId + "/" + encodeURIComponent(path)
+history.replaceState({}, "", route)
+const catalog = { projectId, route, key:crypto.randomUUID(), lifetime:crypto.randomUUID(), title:"Travel",
+  access:{ owner:true, online:true, prepared:true } }
+const emit = (name, detail) => dispatchEvent(new CustomEvent("elaborating:" + name + ":v1", {detail}))
+const publish = () => emit("chrome-state", {scope, path, title:path, surface:"document", dirty:false, saveEnabled:false,
+  actions:[{id:"versions", label:"Version history"}]})
+addEventListener("elaborating:chrome-probe:v1", publish)
+addEventListener("elaborating:file-request:v1", ({detail:q}) => {
+  if (q.action === "probe") return q.reply(catalog)
+  if (q.key !== catalog.key) return
+  if (q.action === "project" && q.command?.kind === "versions" && q.command.path === path) {
+    const number = q.command.before ? 1 : 2
+    q.reply({versions:[{fileId, path, number, author:"Alex", deleted:false, timestamp:1738008000 + number * 86400}],
+      before:number === 1 ? null : "2025-01-29"})
+  } else if (q.action === "browse") q.reply({items:[], total:0})
+})
+addEventListener("elaborating:chrome-command:v1", ({detail:q}) => {
+  if (q.id === "versions" && q.scope === scope && q.fileId === fileId && q.version === 1) {
+    document.querySelector("p").textContent = "Compare requested for version 1"
+  }
+})
+</script>
+</html>

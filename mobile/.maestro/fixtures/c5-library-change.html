@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="elaborating-apple-workbench" content="1">
+<title>Project updates during search</title>
+<button id="review">Review invitations</button>
+<button id="dismiss">Dismiss deletion notice</button>
+<script>
+  history.replaceState({}, "", "/")
+  const project = title => ({ id: crypto.randomUUID(), title, role: "owner", archived: false, status: "Saved", available: true })
+  const garden = project("Garden plans")
+  const field = project("Field notes")
+  let state = {
+    identity: crypto.randomUUID(), scope: crypto.randomUUID(), kind: "account", offline: false,
+    loaded: true, invitations: 2, deleted: 1, error: null, query: "", category: null,
+    categories: [{ id: crypto.randomUUID(), name: "Work" }], offset: 0, rows: [field, garden],
+  }
+
+  function publish() {
+    dispatchEvent(new CustomEvent("elaborating:library-state:v1", { detail: { ...state, total: state.rows.length } }))
+  }
+  document.getElementById("review").onclick = () => { state.invitations = 0; publish() }
+  document.getElementById("dismiss").onclick = () => { state.deleted = 0; publish() }
+  addEventListener("elaborating:library-probe:v1", publish)
+  addEventListener("elaborating:library-command:v1", event => {
+    const { command, reply } = event.detail
+    if (command.scope !== state.scope) return reply({ ok: false, error: "Expired library." })
+    if (command.action === "search") {
+      state.query = command.query
+      // Both rows contain the search term. Their order changes after the first result.
+      publish()
+      reply({ ok: true })
+      if (command.query) {
+        state.rows = [garden, field]
+        publish()
+      }
+    } else if (command.action === "open" && command.projectId === garden.id) {
+      // Account replacement wins over the outstanding open command.
+      state = {
+        ...state, identity: crypto.randomUUID(), scope: crypto.randomUUID(),
+        query: "", invitations: 0, deleted: 0, categories: [], rows: [project("Sunny coast")],
+      }
+      publish()
+      setTimeout(() => reply({ ok: false, error: "Old account response." }), 200)
+    } else reply({ ok: false, error: "Unexpected project selection." })
+  })
+</script>
+</html>

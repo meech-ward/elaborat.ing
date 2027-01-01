@@ -182,14 +182,14 @@ function CompareDialog({ name, path, missing, copies, compareAs, noun, unsaved, 
           <Button ref={close} variant="outline" disabled={resolving} onClick={onClose}>
             Close
           </Button>
+          <Button disabled={resolving} onClick={() => onChoose("both")}>
+            Keep both
+          </Button>
           <Button variant="secondary" disabled={resolving} onClick={() => onChoose("mine")}>
             Keep mine
           </Button>
           <Button variant="secondary" disabled={resolving} onClick={() => onChoose("theirs")}>
             Keep theirs
-          </Button>
-          <Button variant="secondary" disabled={resolving} onClick={() => onChoose("both")}>
-            Keep both
           </Button>
         </DialogFooter>
       </DialogContent>

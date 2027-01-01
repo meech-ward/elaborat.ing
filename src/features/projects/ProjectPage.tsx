@@ -84,6 +84,17 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   const entry = state.entries.find((candidate) => candidate.id === projectId)
   const syncing = state.syncing.includes(projectId)
   const accessNotice = entry?.stopped === "access-lost" ? stoppedSyncMessage(entry.stopped) : null
+  useEffect(() => {
+    const report = () => window.dispatchEvent(new CustomEvent("elaborating:project-status:v1", { detail: {
+      projectId, title: account.local ? "Local project" : entry?.title ?? "Project",
+      loading: opened === "opening" && !error,
+      error: deleted ? "This project has been deleted." : opened === "missing" ? "This project is unavailable." : error ?? accessNotice,
+    } }));
+    window.addEventListener("elaborating:project-status-probe:v1", report);
+    report();
+    return () => window.removeEventListener("elaborating:project-status-probe:v1", report);
+  }, [projectId, account.local, entry?.title, opened, error, deleted, accessNotice]);
+
   const [syncRequests] = useState(() => new SyncRequests())
 
   const [quietPulls] = useState(() => new QuietPulls())
@@ -434,6 +445,10 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
           client={workspace}
           projectId={projectId}
           projectName={projectName}
+          projectServices={!account.local && entry && !accessNotice && !embedded ? { library, profile: account.userId, access: {
+            owner: entry.role === "owner", online: !offline, prepared: !entry.preparation && entry.status !== "not-downloaded",
+            count: entry.fileCount,
+          } } : undefined}
           projectMenu={projectMenu}
           onShare={entry?.role === "owner" && account.online && !embedded ? () => setSharing(true) : undefined}
           onShareFile={entry?.role === "owner" && !offline && !account.local && !embedded ? file => {

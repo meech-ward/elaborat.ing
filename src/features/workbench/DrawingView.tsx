@@ -1,7 +1,9 @@
+import { useWorkbenchPresentation } from "./WorkbenchPresentation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 // Excalidraw's own layout. Without it the canvas sizes itself to its content,
 // which grows without limit.
 import "@excalidraw/excalidraw/index.css";
+import "./canvasOverrides.css";
 import { Banner, BannerAction, commandShortcut, confirmAction, isApplePlatform, type MenuEntry } from "@/features/design-system";
 import {
   DrawingCanvas,
@@ -31,6 +33,7 @@ import { readProjectView, writeProjectView } from "./projectViews";
 import { ARRIVAL_WAIT_MS, ARRIVING_REVISION, type TabFile } from "./tabs";
 import { useCanvasPresentation, useCanvasTheme } from "./viewTheme";
 import { FileHeader } from "./FileHeader";
+import { recordFileSave } from "./nativeChrome";
 import { isStaleCleanDraft } from "./draftPersistence";
 import { useCanvasStage } from "./canvasStage";
 import { canvasViewFrom, useCanvasViews, type CanvasView } from "./canvasViews";
@@ -362,6 +365,7 @@ export function DrawingView({
       setConflict(null);
       setChangedElsewhere(null);
       setPersistenceFailure(null);
+      recordFileSave(path)
       setNotice(`Saved ${path}.`);
     } catch (error) {
       if (error instanceof LocalConflictError) {
@@ -617,6 +621,7 @@ export function DrawingView({
   const waiting = embedded && savedRevision != null && !changedElsewhere && isStaleCleanDraft(dirty, baseRevision, savedRevision);
   const duplicateKey = commandShortcut("D", isApplePlatform());
   const fullBleed = desktop && active && view !== "source" && scene !== null;
+  const { focus } = useWorkbenchPresentation();
   const [stageRef, onStageScroll] = useCanvasStage(fullBleed);
   // In Split the canvas is view-only while the source does not parse.
   const canvasViewOnly = Boolean(readOnly) || (view === "split" && sourceError !== null);
@@ -629,7 +634,7 @@ export function DrawingView({
         navigation={navigation}
         view={viewHeader}
         fillsScreen={view !== "source"}
-        status={readOnly ? "View only" : persistenceFailure ? "Not saved" : saving ? "Saving" : undefined}
+        status={readOnly ? "View only" : persistenceFailure ? "Not saved" : saving ? "Saving locally" : undefined}
         save={!readOnly && dirty ? { disabled: saving, onSave: () => void save() } : null}
         actions={[
           ...(readOnly ? [] : [{ label: "Save", disabled: waiting || saving, onSelect: () => void save() }]),
@@ -665,7 +670,7 @@ export function DrawingView({
         {notice && <span>{notice}</span>}
       </div>
 
-      {persistenceFailure && <Banner role="alert" tone="danger" className="mt-2" action={<BannerAction onClick={() => {
+      {persistenceFailure && <Banner role="alert" tone="danger" className="mt-2 canvas-save-failure" action={<BannerAction onClick={() => {
         if (persistenceFailure.retry === "save") void save();
         else void persistDraft().then(() => setPersistenceFailure(null), error => setPersistenceFailure({ message: message(error), retry: "draft" }));
       }}>Retry local save</BannerAction>}>Your edits are still open. {persistenceFailure.message}</Banner>}
@@ -736,6 +741,7 @@ export function DrawingView({
       {scene && (
         <div hidden={view === "source"} className="wb-native-stage" data-canvas-stage="" ref={stageRef}>
           <DrawingCanvas
+          immersive={focus}
             scene={scene}
             onChange={(next) => {
               if (frozen.current || canvasViewOnly) return;

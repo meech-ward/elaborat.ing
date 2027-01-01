@@ -680,4 +680,3 @@ export function addsOnlyEmptyLines(base: PMNode, doc: PMNode): boolean {
   }
   return kept === base.childCount;
 }
-

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { COMMENT_SHEET_LIMIT, type CommentCommand, type CommentResult, type CommentSheetState } from "../../../shared/commentContract"
+import { COMMENT_MAX_LENGTH, COMMENT_SHEET_LIMIT, type CommentCommand, type CommentResult, type CommentSheetState } from "../../../shared/commentContract"
 import { CommentsController } from "./controller"
 import { CommentSubmissions } from "./commentSubmissions"
 import { installMobileComments } from "./mobileComments"
@@ -91,6 +91,9 @@ test("uses the saved source range and reuses the thread id after a lost acknowle
     return thread
   }
   expect(await env.send(command)).toEqual({ ok: false, error: "Connection lost" })
+  Object.assign(env.account, { online: false, writeBlocked: "Offline" })
+  expect(await env.send(command)).toEqual({ ok: false, error: "Offline" })
+  Object.assign(env.account, { online: true, writeBlocked: null })
   expect((await env.send({ ...command, body: "different" })).ok).toBe(false)
   expect(await Promise.all([env.send(command), env.send(command)])).toEqual([{ ok: true }, { ok: true }])
   expect(env.calls).toEqual([0, 1].map(() => ({ threadId: draftId, fileId: file.fileId, fileVersion: 4, anchor: selected.anchor, body: command.body })))
@@ -136,6 +139,26 @@ test("old sheet actions cannot write across a changed selection, account or rout
   expect((await env.send({ ...command, scope: newScope })).ok).toBe(false)
 })
 
+test("reattaching requires current permission and cancellation preserves the quote", async () => {
+  const env = setup()
+  const thread = discussion({ threadId: crypto.randomUUID(), fileId: file.fileId, fileVersion: 4, anchor: request().anchor, body: "First" })
+  const original = structuredClone(thread.anchor)
+  env.threads.push(thread)
+  env.account.editor = true
+  env.controller.place(file.fileId, new Map([[thread.id, { attached: false }]]))
+  env.controller.openThread(thread.id)
+  env.support()
+  expect(env.state.sheet?.canAttach).toBe(true)
+  const command = { scope: env.state.sheet!.scope, action: "attach", id: crypto.randomUUID() } as const
+  env.account.canWrite = false
+  expect((await env.send(command)).ok).toBe(false)
+  env.account.canWrite = true
+  expect((await env.send(command)).ok).toBe(true)
+  expect(env.controller.getState().attaching).toBe(thread.id)
+  env.controller.stopAttach()
+  expect(thread.anchor).toEqual(original)
+})
+
 test("offline and read-only sessions block writes, and unsupported or private threads stay in the full panel", async () => {
   const env = setup()
   const thread = discussion({ threadId: crypto.randomUUID(), fileId: file.fileId, fileVersion: 4, anchor: request().anchor, body: "First" })
@@ -144,7 +167,7 @@ test("offline and read-only sessions block writes, and unsupported or private th
   env.support()
   const command = { scope: env.state.sheet!.scope, action: "send", id: crypto.randomUUID(), body: "Blocked" } as const
   Object.assign(env.account, { online: false, canWrite: false, writeBlocked: "Comments need a connection." })
-  expect((await env.send(command)).ok).toBe(false)
+  expect(await env.send(command)).toEqual({ ok: false, notSubmitted: true, error: "Comments need a connection." })
   env.refresh()
   expect(env.state.sheet).toMatchObject({ canWrite: false, writeBlocked: "Comments need a connection." })
   Object.assign(env.account, { online: true, viewer: true, writeBlocked: null })
@@ -166,7 +189,7 @@ test("offline and read-only sessions block writes, and unsupported or private th
 })
 
 for (const mode of ["compose", "reply"] as const) {
-  test(`discarding an uncertain native ${mode} before opening web gives the next operation a fresh mutation ID`, async () => {
+  test(`keeping an uncertain native ${mode} while opening web reuses its mutation ID`, async () => {
     const env = setup()
     const selected = request()
     const existing = discussion({ threadId: crypto.randomUUID(), fileId: file.fileId, fileVersion: 4, anchor: selected.anchor, body: "Original" })
@@ -185,10 +208,10 @@ for (const mode of ["compose", "reply"] as const) {
     env.writes.add = async input => { const thread = await add(input); await lost; return thread }
     env.writes.reply = async (id, commentId, body) => { const row = await reply(id, commentId, body); await lost; return row }
     const pending = env.send({ id: crypto.randomUUID(), scope, action: "send", body: "First" })
-    // The server committed; the phone timed out and the person confirmed discard.
+    // The server committed; the phone timed out and the person continued in the full panel.
     expect(await env.send({ id: crypto.randomUUID(), scope, action: "web" })).toEqual({ ok: true })
     const next = env.ids.begin(target, "First")
-    expect(next.id).not.toBe(old.id)
+    expect(next.id).toBe(old.id)
     const replacement = env.ids.begin(target, "Different message")
     expect(replacement.id).not.toBe(next.id)
     acknowledge()
@@ -237,4 +260,39 @@ test("a live discussion growing over budget preserves the native composer scope,
   expect(await env.send({ id: crypto.randomUUID(), scope, action: "web" })).toEqual({ ok: true })
   expect(env.state.sheet).toBeNull()
   expect(env.controller.getState()).toMatchObject({ panelOpen: true, activeThreadId: thread.id })
+})
+
+
+test("closing a native draft retains its text, anchor and stable key for reopening", async () => {
+  const env = setup(), selected = request()
+  env.controller.requestComment(selected)
+  env.support()
+  const initial = env.state.sheet!
+  expect(await env.send({ scope: initial.scope, id: crypto.randomUUID(), action: "close", draft: "Unfinished comment" })).toEqual({ ok: true })
+  expect(env.controller.getState().request).toBe(selected)
+  env.controller.setPanelOpen(true)
+  env.refresh()
+  expect(env.state.sheet).toMatchObject({ draftKey: initial.draftKey, draft: "Unfinished comment", quote: initial.quote })
+  expect(env.state.sheet?.scope).not.toBe(initial.scope)
+  env.dispose()
+})
+
+test("a native composer can close without transferring an oversized draft or clearing the last shared text", async () => {
+  const env = setup(), selected = request()
+  const draft = "🌍" + "a".repeat(COMMENT_MAX_LENGTH * 2 - 1)
+  env.controller.requestComment(selected)
+  env.support()
+  expect(await env.send({ scope: env.state.sheet!.scope, id: crypto.randomUUID(), action: "close", draft })).toEqual({ ok: true })
+  env.controller.setPanelOpen(true)
+  env.refresh()
+  const { scope, draftKey } = env.state.sheet!
+  expect((await env.send({ scope, id: crypto.randomUUID(), action: "close", draft: draft + "!" })).ok).toBe(false)
+  expect(env.controller.getState().panelOpen).toBe(true)
+  expect(await env.send({ scope, id: crypto.randomUUID(), action: "close" })).toEqual({ ok: true })
+  expect(env.state.sheet).toBeNull()
+  env.controller.setPanelOpen(true)
+  env.refresh()
+  expect(env.state.sheet?.draftKey).toBe(draftKey)
+  expect(env.state.sheet?.draft === draft).toBe(true)
+  env.dispose()
 })

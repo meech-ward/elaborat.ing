@@ -1,0 +1,54 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="elaborating-apple-workbench" content="1"><title>C5 native comment fixture</title>
+<style>body{max-width:440px;margin:auto;font:18px system-ui;padding:140px 24px 40px}button{font:inherit;padding:16px;margin:12px 0}p{overflow-wrap:anywhere}</style>
+<h1>Native comment acceptance fixture</h1><p>Synthetic discussion data for testing the installed native sheet. No server requests or real comments.</p>
+<button id="open">Comment on passage</button><p id="receipt" role="status"></p>
+<button id="discard" hidden>Discard full discussion draft</button>
+<button id="long">Open long draft</button>
+<script>
+let scope, draft = '', messages = [], failedReply = false;
+let interrupted = false;
+const sent = new Map();
+const emit = state => window.dispatchEvent(new CustomEvent('elaborating:comment-state:v1', {detail:state}));
+function open() {
+ scope = crypto.randomUUID();
+ show(true);
+}
+function show(canWrite) {
+ emit({scope, draftKey:'c5-fixture:account:project:note:' + (messages.length ? 'thread' : 'compose'), draft,
+  mode:messages.length?'thread':'compose', fileName:'Field notes.md', quote:'A café by the sea 🌊',
+  attached:true, canReveal:true, canWrite, writeBlocked:canWrite ? null : 'Comments need a connection.', messages});
+}
+document.querySelector('#open').onclick = open;
+document.querySelector('#long').onclick = () => {
+ draft = 'A'.repeat(200000);
+ open();
+};
+const discard = document.querySelector('#discard');
+discard.onclick = () => {
+ draft = '';
+ discard.hidden = true;
+ document.querySelector('#receipt').textContent = 'Draft discarded.';
+};
+window.addEventListener('elaborating:comment-command:v1', event => {
+ const {command, reply} = event.detail;
+ if (command.scope !== scope) return reply({ok:false,error:'Discussion changed.'});
+ if (command.action === 'send') {
+  if (command.body === 'Offline draft' && !interrupted) {
+   interrupted = true;
+   show(false);
+   return reply({ok:false,notSubmitted:true,error:'Could not send while offline.'});
+  }
+  if (command.body === 'Too long') return reply({ok:false,notSubmitted:true,error:'Shorten the comment.'});
+  if (messages.length && !failedReply) { failedReply = true; reply({ok:false,error:'Synthetic interrupted reply. Retry the same post.'}); return; }
+  if (!sent.has(command.id)) { sent.set(command.id,command.body); messages.push({id:command.id,author:'Test reader',body:command.body}); }
+  reply({ok:true}); draft='';
+  setTimeout(open,0);
+ } else {
+  if (command.draft && Array.from(command.draft).length > 200000) return reply({ok:false,error:'This discussion has changed. Open it again.'});
+  if (command.draft !== undefined) draft=command.draft;
+  discard.hidden = command.action !== 'web' || !draft;
+  reply({ok:true}); emit(null);
+  document.querySelector('#receipt').textContent = command.action === 'web' ? `Full discussion has ${messages.length} posts. Draft: ${draft}` : 'Draft retained. Reopen the passage.';
+ }
+});
+</script></html>

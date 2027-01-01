@@ -35,9 +35,9 @@ export function Counter(props: { initial?: number; step?: number }): ReactNode {
 /**
  * A callout as the app's library draws one (Callout in the design system):
  * the tone's soft fill with its own text colour (its paragraphs too, not the
- * note's body colour), radius 10, padding 12 by
- * 14, 15px at 1.55, the tone's icon first (not on a phone). Info is the
- * accentSoft note; warn and error take the warning and danger colours.
+ * note's body colour), radius 10 and padding 12 by 14. Text starts at 15px
+ * with a 1.55 line height and follows the reader's system text scale.
+ * The tone's icon comes first on wider screens.
  */
 export function Callout(props: {
   tone?: 'info' | 'warn' | 'error';
@@ -53,7 +53,7 @@ export function Callout(props: {
   const Icon = { info: Info, warn: TriangleAlert, error: CircleAlert }[tone];
   return (
     <aside
-      className={cn('not-prose m-0 flex gap-3 rounded-tile px-3.5 py-3 text-[15px] leading-[1.55]', toneClasses)}
+      className={cn('not-prose m-0 flex gap-3 rounded-tile px-3.5 py-3 text-[0.9375rem] leading-[1.55]', toneClasses)}
       data-component="Callout"
       data-tone={tone}
     >

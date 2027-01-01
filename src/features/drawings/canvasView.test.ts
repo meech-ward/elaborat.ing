@@ -16,6 +16,7 @@ import {
   followArea,
   islandTool,
   nativeTool,
+  overview,
   pinScenePoint,
   sceneToCanvas,
   zoomViewport,
@@ -29,6 +30,15 @@ const onScreen = (view: CanvasViewport, x: number, y: number) => ({ x: (x + view
 
 // A 1440 by 900 canvas with the side panel's 280 and the top line's 60 covering it.
 const area: CanvasArea = { left: 280, top: 60, width: 1160, height: 840 };
+
+test("overview fits very wide drawings even after rotating to portrait", () => {
+  for (const [width, height] of [[390, 844], [844, 390]]) {
+    const view = overview([-1000, 0, 4100, 380], { left: 0, top: 0, width, height })!
+    expect(onScreen(view, -1000, 0).x).toBeCloseTo(16)
+    expect(onScreen(view, 4100, 380).x).toBeCloseTo(width - 16)
+    expect(onScreen(view, 1550, 190).y).toBeCloseTo(height / 2)
+  }
+})
 
 describe("fitViewport", () => {
   test("centres a small scene in the visible area at 100%", () => {
@@ -67,6 +77,25 @@ describe("fitViewport", () => {
     expect(onScreen(view, 1000, 2000).x).toBeCloseTo(area.left + FIT_MARGIN.default.x);
     // It fits from top to bottom, so it stays in the middle that way.
     expect(onScreen(view, 1000, 2200).y).toBeCloseTo(480);
+  });
+
+  test("the three boxes of the starter sketch fit at opening on phones", () => {
+    for (const width of [360, 390, 393, 420, 440]) {
+      const phone = { left: 0, top: 0, width, height: 852 };
+      const view = fitViewport([0, 0, 800, 90], phone, FIT_MARGIN.touch)!;
+      expect(view.zoom).toBeGreaterThanOrEqual(0.4);
+      expect(onScreen(view, 0, 0).x).toBeCloseTo(16);
+      expect(onScreen(view, 800, 90).x).toBeCloseTo(width - 16);
+      expect(onScreen(view, 400, 45).y).toBeCloseTo(426);
+    }
+  });
+
+  test("explicit Fit shows both ends of a wide drawing on a phone", () => {
+    const phone = { left: 0, top: 0, width: 390, height: 844 };
+    const view = fitViewport([120, 170, 1420, 740], phone, FIT_MARGIN.touch)!;
+    expect(view.zoom).toBeLessThan(READABLE_ZOOM);
+    expect(onScreen(view, 120, 170).x).toBeCloseTo(16);
+    expect(onScreen(view, 1420, 740).x).toBeCloseTo(374);
   });
 
   test("has nothing to open into when the canvas is hidden", () => {

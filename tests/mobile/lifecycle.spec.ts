@@ -54,6 +54,8 @@ test("returning to the phone detects lost membership without a signal and leaves
   await expect.poll(() => fake.left).toContain(topic)
   await expect(preview.getByRole("heading", { name: title })).toBeVisible()
   await expect(preview.getByRole("heading", { name: newTitle })).toHaveCount(0)
+  await expect(page.getByText("On device only", { exact: true }).first()).toBeVisible()
+  await expect(page.locator(".wb-notice").filter({ hasText: "Your work stays on this device" })).toBeVisible()
   await page.getByRole("button", { name: "Back to files and projects" }).tap()
   await expect(page.getByText("You can no longer change this project. Your work stays on this device.").first()).toBeVisible()
 })

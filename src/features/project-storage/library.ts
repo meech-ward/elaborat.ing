@@ -33,6 +33,8 @@ export type ProjectEntry = {
   role: LocalProject["role"]
   status: ProjectStatus
   stopped: LocalProject["syncError"]
+  updatedAt?: string
+  fileCount?: number
   stoppedDetail?: string | null
   archived: boolean
   preparation?: { initial: boolean; metadata: boolean; images: number; total: number; error?: string }
@@ -48,6 +50,14 @@ export type DeletedProject = { id: string; title: string; unsaved: number }
 /** A project someone shared with this account, waiting for it to accept. */
 export type Invitation = { projectId: string; title: string; role: RemoteInvitation["role"] }
 
+export function invitationProblem(members: readonly Member[], address: string): string | null {
+  const email = address.trim().toLowerCase()
+  const existing = members.find(member => member.email?.trim().toLowerCase() === email)
+  if (!existing) return null
+  const status = existing.invited ? "is already invited" : "already has access"
+  return `${address.trim()} ${status}. Change their role in the list.`
+}
+
 /** Someone with access to a project, or invited to it. */
 export type Member = {
   userId: string
@@ -58,6 +68,29 @@ export type Member = {
   role: Role
   /** Invited and not yet accepted. Only the owner is shown these. */
   invited: boolean
+  invitedAt: string | null
+}
+
+/** Distinguish namesakes in the list, accessibility labels and confirmations. */
+export function memberLabel(member: Member, members: readonly Member[]): string {
+  const id = member.userId.slice(0, 8)
+  const name = member.name ?? member.email
+  if (!name) return "Account " + id
+  if (!members.some(other => other.userId !== member.userId && (other.name ?? other.email) === name)) return name
+  return name + " (" + (member.email && member.email !== name ? member.email : id) + ")"
+}
+
+export class UnconfirmedAccess extends Error {
+  constructor() { super("We couldn’t confirm the change. Check current access before making another change.") }
+}
+
+async function accessWrite(request: Promise<void>) {
+  try {
+    await request
+  } catch (error) {
+    if (error instanceof RemoteError && error.kind !== "network") throw error
+    throw new UnconfirmedAccess()
+  }
 }
 
 export type LibraryState = {
@@ -187,6 +220,7 @@ export class ProjectLibrary {
   }
 
   private async read(): Promise<void> {
+    const modified = new Map(this.catalog.map(project => [project.id, project.updated_at]))
     const local = await this.db.listProjects(this.partition)
     const entries: ProjectEntry[] = []
     const deleted: DeletedProject[] = []
@@ -232,6 +266,8 @@ export class ProjectLibrary {
       entries.push({
         id: project.id,
         title: project.pendingTitle ?? project.title,
+        updatedAt: modified.get(project.id),
+        fileCount: project.partial ? undefined : files.filter(file => file.content !== null).length,
         role: project.role,
         status: project.syncError ? "stopped" : conflict ? "conflict" : unsynced ? "unsynced" : project.partial ? "preparing" : "synced",
         stopped: project.syncError,
@@ -244,7 +280,7 @@ export class ProjectLibrary {
     const known = new Set([...entries, ...deleted].map((entry) => entry.id))
     for (const remote of this.catalog) {
       if (known.has(remote.id)) continue
-      entries.push({ id: remote.id, title: remote.title, role: remote.role, status: "not-downloaded", stopped: null, archived: remote.archived_at !== null })
+      entries.push({ id: remote.id, title: remote.title, updatedAt: remote.updated_at, role: remote.role, status: "not-downloaded", stopped: null, archived: remote.archived_at !== null })
     }
     entries.sort((a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1))
     this.set({ entries, deleted, loaded: true })
@@ -460,6 +496,27 @@ export class ProjectLibrary {
     await this.loading
   }
 
+  /** Measure only on request. Blob sizes are available without decoding
+   * image data. The result describes saved content, drafts and cached
+   * images on this device, not the remote transfer size or database cost. */
+  async offlineContents(projectId: string) {
+    const { files, assets } = await this.db.transaction(this.partition, "readonly", async tx => ({
+      files: await tx.listFiles(projectId),
+      assets: await tx.listAssets(projectId),
+    }))
+    const utf8 = new TextEncoder()
+    let bytes = assets.reduce((sum, image) => sum + image.bytes.size + (image.preview?.size ?? 0), 0)
+    let drafts = 0
+    for (const file of files) {
+      if (file.content !== null) bytes += utf8.encode(file.content).byteLength
+      if (file.draft) {
+        bytes += utf8.encode(file.draft.content).byteLength
+        drafts++
+      }
+    }
+    return { bytes, drafts, images: assets.length }
+  }
+
   /** Explicit complete-package actions wait for every file and verified image. */
   async openComplete(projectId: string): Promise<boolean> {
     if (!await this.open(projectId)) return false
@@ -541,6 +598,7 @@ export class ProjectLibrary {
         name: personName(entry.name, entry.email),
         role: entry.role,
         invited: entry.role !== "owner" && entry.accepted_at === null,
+        invitedAt: entry.invited_at,
       }))
     } catch (error) {
       if (error instanceof RemoteError && error.kind === "network") throw new Error("Seeing who a project is shared with needs a connection. Try again when you are online.")
@@ -564,14 +622,13 @@ export class ProjectLibrary {
     return found
   }
 
-  /** Change a member's role, or remove a member or an invitation (role null). Owner only; needs a connection. */
-  async share(projectId: string, userId: string, role: MemberRole | null): Promise<void> {
-    try {
-      await this.remote.shareProject(projectId, userId, role)
-    } catch (error) {
-      if (error instanceof RemoteError && error.kind === "network") throw new Error("Changing who a project is shared with needs a connection. Try again when you are online.")
-      throw error
-    }
+  async changeRole(projectId: string, member: Member, role: MemberRole): Promise<void> {
+    if (member.role === "owner" || !member.invitedAt) throw new Error("Check the current membership before changing access.")
+    await accessWrite(this.remote.changeMemberRole(projectId, member.userId, member.role, member.invitedAt, role))
+  }
+
+  async removeMember(projectId: string, userId: string): Promise<void> {
+    await accessWrite(this.remote.shareProject(projectId, userId, null))
   }
 
   /**
@@ -596,12 +653,9 @@ export class ProjectLibrary {
    * without one gets an email to join. Owner only; needs a connection.
    */
   async invite(projectId: string, email: string, role: MemberRole): Promise<void> {
-    try {
-      await this.remote.inviteByEmail(projectId, email, role)
-    } catch (error) {
-      if (error instanceof RemoteError && error.kind === "network") throw new Error("Inviting someone needs a connection. Try again when you are online.")
-      throw error
-    }
+    const problem = invitationProblem(await this.members(projectId), email)
+    if (problem) throw new Error(problem)
+    await accessWrite(this.remote.inviteByEmail(projectId, email.trim(), role))
   }
 
   /** Archive a project: it stays readable, and refuses changes until it is unarchived. */

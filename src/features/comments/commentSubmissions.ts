@@ -77,12 +77,12 @@ export class CommentSubmissions {
     }
   }
 
-  begin(target: Target, body: string, askAgent = false): Submission {
+  begin(target: Target, body: string, askAgent = false, id?: string): Submission {
     const slot = this.slot(target)
     slot.sending = true
     const pending = slot.pending
     if (pending && pending.body === body && pending.askAgent === askAgent) return pending
-    return slot.pending = { id: crypto.randomUUID(), body, askAgent }
+    return slot.pending = { id: id ?? crypto.randomUUID(), body, askAgent }
   }
   /** It was not sent, or nobody knows: it can be sent again, or go along to other text. */
   failed(target: Target): void { this.slot(target).sending = false }

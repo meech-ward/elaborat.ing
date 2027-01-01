@@ -29,8 +29,8 @@
     "name": "File explorer, commands, search and source editing",
     "delivery": "shared",
     "surfaces": ["src/features/workbench", "src/features/workspace", "src/features/source", "src/features/navigation", "src/routes/projects.$projectId.$.tsx"],
-    "checks": ["tests/mobile/file-actions.spec.ts", "tests/browser/workbench.spec.ts", "tests/browser/concurrent-updates.spec.ts", "tests/browser/source-update-continuity.spec.ts", "tests/browser/save-continuity.spec.ts", "tests/browser/side-panels.spec.ts", "tests/browser/new-files.spec.ts", "tests/browser/moves.spec.ts", "tests/browser/deletes.spec.ts", "tests/browser/followed-files.spec.ts", "tests/browser/duplicate.spec.ts", "tests/browser/focus.spec.ts", "tests/browser/navigation.spec.ts"],
-    "deviceCheck": "Locate a nested file, type with the software keyboard, save, and return to it through Back and Forward. Verify that changing apps while typing preserves the draft."
+    "checks": ["tests/mobile/file-actions.spec.ts", "tests/mobile/workbench.spec.ts", "tests/mobile/accessibility.spec.ts", "tests/mobile/chrome.spec.ts", "src/features/workbench/navigationTabs.test.ts", "src/lib/mobileNavigation.test.ts", "tests/browser/workbench.spec.ts", "tests/browser/followed-files.spec.ts", "tests/browser/concurrent-updates.spec.ts", "tests/browser/source-update-continuity.spec.ts", "tests/browser/save-continuity.spec.ts", "tests/browser/side-panels.spec.ts", "tests/browser/new-files.spec.ts", "tests/browser/moves.spec.ts", "tests/browser/deletes.spec.ts", "tests/browser/duplicate.spec.ts", "tests/browser/focus.spec.ts", "tests/browser/navigation.spec.ts"],
+    "deviceCheck": "Locate a nested file, type with the software keyboard, save, and return to it through Back and Forward. Verify that changing apps while typing preserves the draft. On Android, check system Back after a second visit and after opening links in both a stopped and a running app."
   },
   {
     "name": "File version history and revision-checked restore",
@@ -57,8 +57,8 @@
     "name": "Excalidraw, D2 diagrams and drawing playback",
     "delivery": "shared",
     "surfaces": ["src/features/drawings", "src/features/structured", "src/features/sketch"],
-    "checks": ["tests/mobile/editor-exports.spec.ts", "tests/browser/drawing-editing.spec.ts", "tests/browser/drawing-images.spec.ts", "tests/browser/diagram-editing.spec.ts", "tests/browser/canvas-split.spec.ts", "tests/browser/embed.spec.ts"],
-    "deviceCheck": "Draw with touch, pan and zoom, regenerate a D2 diagram and reopen the saved canvas."
+    "checks": ["tests/mobile/apple-workbench.spec.ts", "tests/mobile/c5-canvas.spec.ts", "tests/mobile/editor-exports.spec.ts", "tests/browser/drawing-editing.spec.ts", "tests/browser/drawing-images.spec.ts", "tests/browser/diagram-editing.spec.ts", "tests/browser/canvas-split.spec.ts", "tests/browser/embed.spec.ts"],
+    "deviceCheck": "Draw with touch, pan and zoom, regenerate a D2 diagram and reopen the saved canvas. On iOS run testDrawingFit and testEmbeddedDrawing. Fit must sit below the navigation bar and respond to a tap in portrait and landscape. On a folding device, leave More tools open while changing the active pane. Its full scroll area and Fit drawing must stay on the drawing side of the hinge."
   },
   {
     "name": "Project images",
@@ -70,16 +70,16 @@
   {
     "name": "File sharing and comments",
     "delivery": "shared",
-    "surfaces": ["src/features/file-sharing", "src/routes/s.$token.tsx", "src/features/comments"],
+    "surfaces": ["apple/App/Comments.swift", "src/features/file-sharing", "src/routes/s.$token.tsx", "src/features/comments"],
     "checks": ["tests/browser/file-sharing-owner.spec.ts", "tests/browser/file-sharing-public.spec.ts", "tests/browser/file-sharing-display.spec.ts", "tests/browser/comments.spec.ts", "tests/browser/comments-notes.spec.ts", "tests/browser/comments-drawings.spec.ts", "tests/mobile/comments.spec.ts", "src/features/comments/mobileComments.test.ts", "mobile/src/commentSession.test.ts"],
     "deviceCheck": "Open an unlisted link, change its Display settings and reopen it, then confirm disabling it stops access. In a signed-in project select text on an iPhone, post in the native sheet, reply on desktop and reveal the same passage on the phone. Check dictation, VoiceOver, More actions and a lost acknowledgement."
   },
   {
     "name": "Durable drafts, sync, conflict recovery and offline restart",
     "delivery": "shared",
-    "surfaces": ["src/features/project-storage", "src/features/updates", "src/routes/__root.tsx"],
-    "checks": ["tests/mobile/sync-conflicts.spec.ts", "tests/mobile/lifecycle.spec.ts", "tests/mobile/source.spec.ts", "tests/browser/save.spec.ts", "tests/browser/conflicts.spec.ts", "tests/browser/image-conflicts.spec.ts", "tests/browser/offline.spec.ts"],
-    "deviceCheck": "After initial preparation, disable networking, force-close the app and reopen a project and unsaved edit. Reconnect, reconcile a conflict and accept an available workbench update."
+    "surfaces": ["src/features/project-storage", "src/features/updates", "src/routes/__root.tsx", "src/features/projects/ProjectPage.tsx", "src/features/workbench/fileStatus.tsx", "src/features/workbench/nativeChrome.ts"],
+    "checks": ["src/features/workbench/fileStatus.test.ts", "tests/mobile/apple-workbench.spec.ts", "tests/mobile/sync-conflicts.spec.ts", "tests/mobile/lifecycle.spec.ts", "tests/mobile/source.spec.ts", "tests/browser/save.spec.ts", "tests/browser/conflicts.spec.ts", "tests/browser/image-conflicts.spec.ts", "tests/browser/offline.spec.ts"],
+    "deviceCheck": "After initial preparation, disable networking, force-close the app and reopen a project and unsaved edit. Reconnect, reconcile a conflict and accept an available workbench update. Remove a member while their phone sleeps. On return, verify the local copy remains, the warning clears the header, and the file no longer claims to be synced."
   },
   {
     "name": "Open the original component from an exported document",
@@ -98,8 +98,8 @@
   {
     "name": "Appearance, settings and account management",
     "delivery": "shared",
-    "surfaces": ["src/features/appearance", "src/features/design-system", "src/features/settings", "src/routes/style-guide.tsx"],
-    "checks": ["tests/browser/settings.spec.ts", "tests/browser/account-deletion.spec.ts", "tests/browser/style-guide.spec.ts", "tests/browser/dialogs.spec.ts"],
+    "surfaces": ["apple/App/DisplaySettings.swift", "src/features/appearance", "src/features/design-system", "src/features/settings", "src/routes/style-guide.tsx"],
+    "checks": ["src/features/appearance/mobilePreferences.test.ts", "tests/browser/settings.spec.ts", "tests/browser/account-deletion.spec.ts", "tests/browser/style-guide.spec.ts", "tests/browser/dialogs.spec.ts"],
     "deviceCheck": "Open Settings in portrait and landscape with large text and a screen reader. Check that focused fields, actions and dismissal remain reachable."
   },
   {
@@ -132,36 +132,36 @@
   {
     "name": "Native navigation, clipboard, deep links and browser handoff",
     "delivery": "native",
-    "surfaces": ["mobile/modules/workspace-navigation", "mobile/src/NativeNavigation.tsx", "mobile/src/chromeBridge.ts", "shared/mobileChrome.ts", "src/features/workbench/nativeChrome.ts", "mobile/App.tsx", "mobile/src/WorkspaceControls.tsx", "mobile/src/links.ts", "mobile/src/incomingLinks.ts", "mobile/src/navigation.ts", "src/lib/mobileNavigation.ts"],
-    "checks": ["tests/mobile/chrome.spec.ts", "mobile/src/chromeBridge.test.ts", "mobile/src/incomingLinks.test.ts", "tests/mobile/sync-conflicts.spec.ts", "mobile/src/links.test.ts", "mobile/src/associations.test.ts", "mobile/src/navigation.test.ts", "worker/appLinks.test.ts", "tests/browser/navigation.spec.ts", "tests/mobile/workbench.spec.ts"],
+    "surfaces": ["apple/App/Navigation.swift", "apple/App/Workbench.swift", "apple/WorkspaceKit/Sources/WorkspaceKit/WorkspaceSite.swift", "mobile/modules/workspace-navigation", "mobile/src/NativeNavigation.tsx", "mobile/src/chromeBridge.ts", "shared/mobileChrome.ts", "src/features/workbench/nativeChrome.ts", "mobile/App.tsx", "mobile/src/WorkspaceControls.tsx", "mobile/src/links.ts", "mobile/src/incomingLinks.ts", "mobile/src/navigation.ts", "src/lib/mobileNavigation.ts"],
+    "checks": ["mobile/src/swiftHost.test.ts", "tests/mobile/chrome.spec.ts", "mobile/src/chromeBridge.test.ts", "mobile/src/incomingLinks.test.ts", "tests/mobile/sync-conflicts.spec.ts", "mobile/src/links.test.ts", "mobile/src/associations.test.ts", "mobile/src/navigation.test.ts", "worker/appLinks.test.ts", "tests/browser/navigation.spec.ts", "tests/mobile/workbench.spec.ts"],
     "deviceCheck": "Open a project link with the app closed, immediately after a normal launch, and while the app is already running. Edit a note, then go back, open a pasted link and reload. Complete and cancel UIKit back gestures, exercise the draft guard, and check full screen in portrait and landscape. Copy, share and open the canonical project link in the system browser."
   },
   {
     "name": "Native file handoff",
     "delivery": "native",
-    "surfaces": ["mobile/src/downloads.ts", "src/features/workbench/nativeDownload.ts"],
+    "surfaces": ["apple/App/Exports.swift", "mobile/src/downloads.ts", "src/features/workbench/nativeDownload.ts"],
     "checks": ["tests/mobile/project-transfer.spec.ts", "tests/mobile/editor-exports.spec.ts", "mobile/src/downloads.test.ts", "src/features/workbench/nativeDownload.test.ts", "tests/browser/export.spec.ts", "tests/browser/notion-export.spec.ts"],
     "deviceCheck": "Save a note, drawing, ZIP and DOCX to another app on iOS and Android. Verify their names and bytes, and cancel a share without losing the workspace."
   },
   {
     "name": "Native file switcher",
     "delivery": "native",
-    "surfaces": ["mobile/src/FileSwitcher.tsx", "mobile/src/fileList.ts", "src/features/workbench/mobileFiles.ts", "src/features/workbench/mobileWorkspaceInput.ts"],
-    "checks": ["tests/mobile/source.spec.ts", "mobile/src/fileList.test.ts", "src/features/workbench/mobileFiles.test.ts", "tests/browser/focus.spec.ts"],
-    "deviceCheck": "From a project, open Files, filter by a nested path, and select a match. Confirm the shared editor opens the selected file while preserving the previous tab's draft."
+    "surfaces": ["apple/App/Folder.swift", "apple/App/FolderActions.swift", "apple/App/MoveLocation.swift", "src/features/workbench/mobileFileActions.ts", "mobile/src/FileSwitcher.tsx", "mobile/src/fileList.ts", "src/features/workbench/mobileFiles.ts", "src/features/workbench/mobileWorkspaceInput.ts"],
+    "checks": ["tests/mobile/apple-workbench.spec.ts", "src/features/workbench/mobileFileActions.test.ts", "tests/mobile/source.spec.ts", "mobile/src/fileList.test.ts", "src/features/workbench/mobileFiles.test.ts", "tests/browser/focus.spec.ts"],
+    "deviceCheck": "On the Swift host run testFileManagement and testFileSearchLimit in apple/UITests/Journeys.swift. Run testFilteredFileBack, testFilteredFolderBack and testRenameWhileFiltering on a compact screen. Back should retain the visible query. Clearing it must keep a rename. Use the large simulator guest for testSecondPageInFolder to check the scroll position after search. Verify import from Files, collision refusal and cancelled deletion. From a project, open Files, filter by a nested path, and select a match. Confirm the shared editor opens the selected file while preserving the previous tab's draft."
   },
   {
     "name": "iPhone project library",
     "delivery": "native",
-    "surfaces": ["shared/libraryContract.ts", "mobile/src/LibraryScreen.tsx", "src/features/projects/mobileLibrary.ts"],
+    "surfaces": ["apple/App/Projects.swift", "shared/libraryContract.ts", "mobile/src/LibraryScreen.tsx", "src/features/projects/mobileLibrary.ts"],
     "checks": ["mobile/src/libraryPages.test.ts", "tests/browser/project-categories.spec.ts", "tests/mobile/library.spec.ts", "src/features/projects/mobileLibrary.test.ts", "mobile/src/librarySession.test.ts"],
-    "deviceCheck": "Open the local project signed out. Sign in, create and open a project, scroll to load more projects, filter a category, then use Manage to edit its members and categories. Verify the library after returning from another app."
+    "deviceCheck": "Run testLateLibraryStaysOnProjects with the Swift guest fixtures. Verify a delayed list replaces the inline retry. Run testDeletingProjectFilter, testCancellingProjectFilter and testProjectSearchLimit. Clear and Cancel restore the list. Run testProjectPagingAndRepeatedFileSearch and testPartialLibraryFailureKeepsMatches for paging, cancellation, late file replies and incomplete results. Rotate during testLibraryControls on iPad mini. Open the local project signed out. Sign in, create and open a project, scroll to load more projects, filter a category, then use Manage to edit its members and categories. Verify the library after returning from another app."
   },
   {
     "name": "iPhone source editor and typing recovery",
     "delivery": "native",
-    "surfaces": ["shared/sourceContract.ts", "mobile/src/SourceEditorSheet.tsx", "mobile/src/sourceRecovery.ts", "mobile/src/sourceJournal.ts", "src/features/workbench/mobileSource.ts", "src/features/source/TouchSourceEditor.tsx", "shared/sourceText.ts"],
-    "checks": ["tests/mobile/source.spec.ts", "mobile/src/sourceSession.test.ts", "mobile/src/sourceJournal.test.ts", "src/features/source/touchText.test.ts", "src/features/workbench/mobileSource.test.ts"],
-    "deviceCheck": "Edit Markdown and D2 with the iPhone keyboard. Dictate, enter marked text, accept a completion, undo and save. Interrupt typing, restart and recover the draft; confirm a desktop change is preserved."
+    "surfaces": ["apple/App/Editor.swift", "apple/App/DraftRecovery.swift", "apple/WorkspaceKit/Sources/WorkspaceKit/RecoveryJournal.swift", "shared/sourceContract.ts", "mobile/src/SourceEditorSheet.tsx", "mobile/src/sourceRecovery.ts", "mobile/src/sourceJournal.ts", "src/features/workbench/mobileSource.ts", "src/features/source/TouchSourceEditor.tsx", "shared/sourceText.ts"],
+    "checks": ["tests/mobile/source.spec.ts", "tests/mobile/apple-workbench.spec.ts", "tests/mobile/chrome.spec.ts", "mobile/src/sourceSession.test.ts", "mobile/src/sourceJournal.test.ts", "src/features/source/touchText.test.ts", "src/features/workbench/mobileSource.test.ts"],
+    "deviceCheck": "Open a short Source note. Keep the first line number beside the text when entering and exiting fullscreen or resizing an iPad window. Run testSourceFormattingAndRotation with the software keyboard to verify the selected Markdown through undo, redo, both landscape orientations and relaunch. Check that Undo remains visible above the keyboard after the window finishes rotating. Edit Markdown and D2 with the iPhone keyboard. Dictate, enter marked text, accept a completion, undo and save. Interrupt typing, restart and recover the draft; confirm a desktop change is preserved."
   }
 ]

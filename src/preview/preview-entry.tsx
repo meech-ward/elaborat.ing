@@ -45,6 +45,7 @@ import { keepClicks } from "./keepClicks";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
 import { componentPopup } from "./componentPopup";
 import { TextSelection } from "prosemirror-state";
+import { readingScroll } from "../lib/readingScroll";
 import { mapThroughDoc } from "../features/document/writeIn";
 import { Note, Warning, Important, Instruction, SideBySide, SideBySideBlock, ExampleCard, Tabs, Tab, type SideBySideProps } from '../features/rendered/documentBlocks';
 import { InlineLiteral } from './InlineLiteral';
@@ -426,6 +427,26 @@ for (const type of ["pointerdown", "pointerup"] as const)
     if (activeSession && (event.pointerType === "mouse") === (type === "pointerdown"))
       postToParent({ kind: "activity", session: activeSession, press: true });
   }, { capture: true, passive: true });
+
+// Presentation events carry no document operation or navigation authority.
+let chromeScrollFrame = 0;
+let suppressedChromeScroll: number | null = null;
+window.addEventListener("scroll", () => {
+  if (chromeScrollFrame) return;
+  chromeScrollFrame = requestAnimationFrame(() => {
+    chromeScrollFrame = 0;
+    if (suppressedChromeScroll !== null && Math.abs(window.scrollY - suppressedChromeScroll) < 2) {
+      suppressedChromeScroll = null;
+      return;
+    }
+    if (activeSession && document.documentElement.dataset.immersive !== "true")
+      postToParent({ kind: "activity", session: activeSession, scroll: readingScroll(document.scrollingElement ?? document.documentElement) });
+  });
+}, { passive: true });
+// Restoring focus after a menu closes or a resize is not an edit.
+document.addEventListener("beforeinput", () => {
+  if (activeSession) postToParent({ kind: "activity", session: activeSession, editing: true });
+}, true);
 
 // The page never zooms on phones and tablets (docs/architecture.md): a pinch
 // over the frame must not zoom the app's page either. iOS Safari ignores the
@@ -847,13 +868,13 @@ function openLineAfter(position: number): boolean {
   return position < 0 ? fluidEditor.openLine(0) : node !== null && fluidEditor.openLine(position + node.nodeSize);
 }
 
-function insertionPosition(): number | null {
-  const position = shownInsertionPosition();
+function insertionPosition(native = false): number | null {
+  const position = shownInsertionPosition(native);
   return position === null || position < 0 ? position : fluidEditor!.blockInNote(position);
 }
-function shownInsertionPosition(): number | null {
+function shownInsertionPosition(native = false): number | null {
   // The desktop end-of-document button retains its existing insertion point.
-  if (!matchMedia("(pointer: coarse)").matches) return null;
+  if (!native && !matchMedia("(pointer: coarse)").matches) return null;
   const view = fluidEditor?.view;
   if (!view || fluidEditor?.hasPendingEdits) return null;
   const selection = window.getSelection();
@@ -1595,11 +1616,41 @@ function onParentMessage(event: MessageEvent): void {
     receiveFrameModule(message);
     return;
   }
+  if (message.kind === "editing-history") {
+    if (message.direction === "undo") fluidEditor?.undo();
+    else fluidEditor?.redo();
+    return;
+  }
+  if (message.kind === "insert-menu") {
+    // An in-flight edit has no source boundary yet. Never substitute the
+    // last block in the note for the user's current line.
+    if (fluidEditor?.hasPendingEdits) {
+      postToParent({ kind: "edit-rejected", session: message.session, revision: fluidEditor.shownRevision,
+        message: "Still applying your last edit. Try inserting the block again." });
+      return;
+    }
+    window.dispatchEvent(new CustomEvent("elaborating:insert-block:v1", { detail: message.request }));
+    return;
+  }
   if (message.kind === "reading-preferences") {
+    document.documentElement.dataset.installed = String(Boolean(message.installed));
+    document.documentElement.dataset.nativeControls = String(Boolean(message.nativeControls));
+    const previousTop = Number.parseFloat(getComputedStyle(document.body).paddingTop);
+    const previousScroll = window.scrollY;
     // What is being read stays where it is while the note's size changes
     // around it. Browsers do this only for some changes, and Safari for fewer.
     const restore = fluidEditor && holdReadingPlace(fluidEditor.view);
     document.documentElement.style.setProperty('--reading-bottom-inset', `${message.bottomInset ?? 0}px`);
+    document.documentElement.style.setProperty('--reading-top-inset', `${message.topInset ?? 0}px`);
+    document.documentElement.dataset.immersive = String(Boolean(message.immersive));
+    // Preserve the browser's preferred root size when scaling the preview.
+    document.documentElement.style.fontSize = `${100 * (message.textScale ?? 1)}%`;
+    const nextTop = Number.parseFloat(getComputedStyle(document.body).paddingTop);
+    if (nextTop !== previousTop) scheduleCaretCheck();
+    if (previousScroll > previousTop) {
+      window.scrollTo({ top: previousScroll + nextTop - previousTop, behavior: "instant" });
+      suppressedChromeScroll = window.scrollY;
+    }
     for (const [property, value] of Object.entries(
       readingStyle(message.preferences),
     ))
@@ -1651,6 +1702,13 @@ function onParentMessage(event: MessageEvent): void {
   if (message.kind === "comment-reveal") {
     // Ranges are for the revision on screen; one for another is dropped.
     if (fluidEditor?.shownRevision === message.revision) fluidEditor.revealCommentRange(message.from, message.to, message.focus);
+    return;
+  }
+  if (message.kind === "comment-current-selection") {
+    // The floating action can be clicked before the debounced geometry
+    // report arrives. Read the actual selection at the moment of the action.
+    const selected = canComment() && fluidEditor?.shownRevision === message.revision ? selectedText() : null;
+    if (selected) postToParent({ kind: "comment-shortcut", session: activeSession, revision: activeRevision, ...selected.range });
     return;
   }
   if (message.kind === "outside-changes") {
@@ -1998,6 +2056,51 @@ function answerPlace(): void {
   postToParent({ kind: "place", session: activeSession, revision: editor.shownRevision, selection: visible ? { anchor, head } : null, top });
 }
 
+function revealCaret(view: FluidEditor["view"], scroller: Element): void {
+  const height = scroller.clientHeight;
+  if (!height) return;
+  const caret = view.coordsAtPos(view.state.selection.head);
+  const style = getComputedStyle(document.documentElement);
+  const inset = (edge: string) => Math.max(FOLLOW_MARGIN, Number.parseFloat(style.getPropertyValue(`--reading-${edge}-inset`)) || 0);
+  // A docked keyboard can leave just one line below the navigation bar.
+  // Give the bar priority over the lower tools, which move to the sides.
+  const native = document.documentElement.dataset.nativeControls === "true";
+  // A compact native keyboard can leave a single line of visible space.
+  // Centre the line itself here, without charging either reading inset.
+  if (native && height <= 60) {
+    const delta = (caret.top + caret.bottom - height) / 2;
+    if (Math.abs(delta) > 0.5) {
+      scroller.scrollTop += delta;
+      suppressedChromeScroll = scroller.scrollTop;
+    }
+    return;
+  }
+  const room = Math.max(0, height - (caret.bottom - caret.top));
+  const top = Math.min(inset("top"), native ? room : height / 3);
+  const bottom = height - Math.min(inset("bottom"), native ? (room - top) / 2 : height / 3);
+  if (caret.top < top || caret.bottom > bottom) {
+    scroller.scrollTop += (caret.top + caret.bottom - top - bottom) / 2;
+    if (native) suppressedChromeScroll = scroller.scrollTop;
+  }
+}
+
+// Only the isolated document knows the selection. Recheck it after both
+// window resize and inset changes, which can arrive in either order.
+let caretFrame = 0;
+function scheduleCaretCheck(): void {
+  if (caretFrame || document.documentElement.dataset.nativeControls !== "true") return;
+  caretFrame = requestAnimationFrame(() => {
+    caretFrame = 0;
+    const view = fluidEditor?.view;
+    const scroller = document.scrollingElement;
+    if (scroller && view?.hasFocus() && view.state.selection.empty) revealCaret(view, scroller);
+  });
+}
+// WebKit can pan the selection after its resize event while handing off
+// between the keyboard and viewport. Use the final visual viewport too.
+window.addEventListener("resize", scheduleCaretCheck);
+window.visualViewport?.addEventListener("resize", scheduleCaretCheck);
+
 function showPlace(): void {
   const place = placeToShow;
   const editor = fluidEditor;
@@ -2013,10 +2116,7 @@ function showPlace(): void {
     view.dispatch(view.state.tr.setSelection(selection));
     view.focus();
     placed = true;
-    // Its middle in the middle, when it is out of view.
-    const caret = view.coordsAtPos(selection.head);
-    const height = scroller.clientHeight;
-    if (caret.top < 0 || caret.bottom > height) scroller.scrollTop += (caret.top + caret.bottom - height) / 2;
+    revealCaret(view, scroller);
   } else if (place.top !== undefined) {
     placed = false;
     scroller.scrollTop += view.coordsAtPos(Math.min(place.top, size)).top - FOLLOW_MARGIN;

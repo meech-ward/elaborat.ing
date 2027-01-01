@@ -144,7 +144,7 @@ export function classify(error: PostgrestLikeError): RemoteError {
 }
 
 /** A refusal from an Edge Function, whose body is `{ error }`, in the same terms as the database's. */
-async function classifyFunctionError(error: unknown): Promise<RemoteError> {
+async function classifyFunctionError(error: unknown, operation: "images" | "share"): Promise<RemoteError> {
   // Already loaded: the client that made the request came from it. A static
   // import would put supabase-js in every page's first paint.
   const { FunctionsHttpError } = await import("@supabase/supabase-js")
@@ -153,6 +153,9 @@ async function classifyFunctionError(error: unknown): Promise<RemoteError> {
   const body: unknown = await response.json().catch(() => null)
   const parsed = z.object({ error: z.string() }).safeParse(body)
   const message = parsed.success ? parsed.data.error : error.message
+  // The recorder can commit and lose its reply inside the share service.
+  // Treat a server failure like a lost response, even with older error text.
+  if (operation === "share" && response.status >= 500) return new RemoteError("network", message)
   if (response.status === 401 || response.status === 403) return new RemoteError("access", message)
   if (response.status === 410) return new RemoteError("image-expired", message)
   if (response.status === 429) return new RemoteError("account-limit", message)
@@ -204,7 +207,9 @@ export interface ProjectRemote {
    * owner only) invitations not yet accepted. Anyone else is refused (42501).
    */
   listMembers(projectId: string): Promise<RemoteMember[]>
-  /** Invite someone, change their role, or remove them or their invitation (role null). Owner only. */
+  /** Only update the membership that the owner saw when confirming. */
+  changeMemberRole(projectId: string, memberId: string, previous: MemberRole, invitedAt: string, role: MemberRole): Promise<void>
+  /** Legacy invitation API. Current clients use it only for removal (role null). */
   shareProject(projectId: string, memberId: string, role: MemberRole | null): Promise<void>
   /**
    * Make a member who has accepted the owner; the caller stays as an editor.
@@ -288,7 +293,7 @@ export class SupabaseProjectRemote implements ProjectRemote {
       // The gateway, or the function itself when it could not reach the storage: the same request can work in a moment.
       const status = "context" in response.error && response.error.context instanceof Response ? response.error.context.status : 0
       if (status >= 502 && status <= 504) throw new RemoteError("network", "The image service did not answer.", BUSY)
-      throw await classifyFunctionError(response.error)
+      throw await classifyFunctionError(response.error, "images")
     }
     const verified = z.object({ asset: ImageAssetSchema }).parse(response.data).asset
     if (verified.id !== asset.id || verified.sha256 !== asset.sha256 || verified.byte_length !== bytes.size || verified.media_type !== asset.media_type || verified.width !== asset.width || verified.height !== asset.height) throw new RemoteError("invalid", "The uploaded image does not match the local image.")
@@ -325,6 +330,14 @@ export class SupabaseProjectRemote implements ProjectRemote {
     return z.array(RemoteMember).parse(await this.rpc("list_members", { project_id: projectId }))
   }
 
+  async changeMemberRole(projectId: string, memberId: string, previous: MemberRole, invitedAt: string, role: MemberRole) {
+    z.object({ project_id: z.literal(projectId), member_id: z.literal(memberId), role: z.literal(role) }).parse(
+      await this.rpc("change_member_role", {
+        project_id: projectId, member_id: memberId, previous_role: previous, invited_at: invitedAt, member_role: role,
+      }),
+    )
+  }
+
   async shareProject(projectId: string, memberId: string, role: MemberRole | null) {
     z.object({ project_id: z.uuid(), member_id: z.uuid() }).parse(
       await this.rpc("share_project", { project_id: projectId, member_id: memberId, member_role: role }),
@@ -342,7 +355,7 @@ export class SupabaseProjectRemote implements ProjectRemote {
     } catch (error) {
       throw new RemoteError("network", error instanceof Error ? error.message : String(error))
     }
-    if (response.error) throw await classifyFunctionError(response.error)
+    if (response.error) throw await classifyFunctionError(response.error, "share")
     z.object({ projectId: z.uuid(), email: z.string() }).parse(response.data)
   }
 

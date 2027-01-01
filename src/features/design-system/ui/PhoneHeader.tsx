@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import type { ReactNode, Ref } from "react"
 import { cn } from "@/lib/utils"
 
 // No shadcn primitive fits: this only places the phone's round buttons.
@@ -11,10 +11,11 @@ import { cn } from "@/lib/utils"
  * file leaves room for it. Put it in a positioned parent, or pass `relative`
  * to keep it in the flow.
  */
-export function PhoneHeader({ back, title, children, className }: { back?: ReactNode; title?: ReactNode; children?: ReactNode; className?: string }) {
+export function PhoneHeader({ back, title, children, className, ref }: { back?: ReactNode; title?: ReactNode; children?: ReactNode; className?: string; ref?: Ref<HTMLDivElement> }) {
   return (
     <div
       data-slot="phone-header"
+      ref={ref}
       className={cn("pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center gap-2 p-3.5 *:pointer-events-auto", className)}
     >
       {back}

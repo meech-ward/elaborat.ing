@@ -4,6 +4,7 @@ import { classifyLink } from "./links"
 
 const page: z.ZodMiniType<LibraryPage> = z.object({
   scope: z.uuid(), kind: z.enum(["account", "guest"]), loaded: z.boolean(), offline: z.boolean(),
+  identity: z.optional(z.uuid()),
   invitations: z.int().check(z.nonnegative()), deleted: z.int().check(z.nonnegative()),
   query: z.string().check(z.maxLength(200)), offset: z.int().check(z.nonnegative()), total: z.int().check(z.nonnegative()),
   error: z.nullable(z.string()),

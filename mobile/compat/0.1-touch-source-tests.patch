@@ -6,8 +6,8 @@
 @@ -127,2 +129,3 @@
 -  await area.focus()
 -  await area.evaluate(element => { const input = element as HTMLTextAreaElement; input.setSelectionRange(input.value.length, input.value.length) })
-+  await expect(area).toHaveAttribute("contenteditable", "false")
-+  await page.getByRole("button", { name: "Edit source", exact: true }).click()
++  await expect(area).toHaveAttribute("contenteditable", "true")
++  await area.click()
 +  await area.press(`${modifier}+End`)
 @@ -132 +135 @@
 -  expect(await area.inputValue()).toBe(source.replace(/\r\n?/g,"\n"))
@@ -26,10 +26,10 @@
 +  await area.press("ArrowDown")
 +  await area.press("ArrowDown")
 +  await area.press("End")
-+  await page.getByRole("button",{name:"More tools",exact:true}).click()
++  await page.getByRole("button",{name:"More source tools",exact:true}).click()
 @@ -162 +164,2 @@
 -  expect(await area.inputValue()).toBe(final.replace(/\r\n?/g,"\n"))
-+  await expect(area).toHaveAttribute("contenteditable", "false")
++  await expect(area).toHaveAttribute("contenteditable", "true")
 +  expect(fake.server.content(id,path)).toBe(final)
 @@ -175 +178 @@
 -  await expect(page.locator(".monaco-editor .view-lines").first()).toBeVisible()

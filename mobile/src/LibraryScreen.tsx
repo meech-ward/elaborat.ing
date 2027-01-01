@@ -1,6 +1,6 @@
 import { randomUUID } from "expo-crypto"
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react"
-import { ActivityIndicator, FlatList, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View, ScrollView } from "react-native"
+import { ActivityIndicator, FlatList, Keyboard, Platform, Pressable, StyleSheet, Text, View, ScrollView } from "react-native"
 import { type LibraryPage, type LibraryRow } from "../../shared/libraryContract"
 import { libraryInstallScript } from "./libraryBridge"
 import { createLibrarySession } from "./librarySession"
@@ -12,7 +12,7 @@ export function useLibrary(origin: string, capability: string, currentUrl: strin
   const view = useSyncExternalStore(session.subscribe, session.snapshot)
   const script = useMemo(() => Platform.OS === "ios" ? libraryInstallScript(origin, capability) : "", [origin, capability])
   useEffect(() => () => session.reset(), [session])
-  const available = Platform.OS === "ios" && !!view.page && currentUrl === origin + "/"
+  const available = Platform.OS === "ios" && view.active && !!view.page && currentUrl === origin + "/"
   return { ...session, ...view, available, visible: available && !view.hidden, script }
 }
 
@@ -30,35 +30,23 @@ function ProjectRow({ row, disabled, open }: { row: LibraryRow; disabled: boolea
   </Pressable>
 }
 
-function Home({ controller, page }: { controller: Controller; page: LibraryPage }) {
-  const [query, setQuery] = useState(page.query)
-  const [creating, setCreating] = useState(false)
-  const [title, setTitle] = useState("")
-  const [category, setCategory] = useState<string | null>(page.category ?? null)
+function ProjectLibrary({ controller, page }: { controller: Controller; page: LibraryPage }) {
+  const query = page.query
+  const category = page.category ?? null
   const [pages, setPages] = useState(() => appendLibraryPage(null, page))
-  const [requestedOffset, setRequestedOffset] = useState(0)
+  const [request, setRequest] = useState({ query, category, offset: 0 })
+  const requestedOffset = request.query === query && request.category === category ? request.offset : 0
   if (pages.page !== page) setPages(appendLibraryPage(pages, page))
-  if (category && page.categories && !page.categories.some(item => item.id === category)) setCategory(null)
-  const inputLocked = controller.busy || controller.uncertain
+  const inputLocked = !controller.active || controller.busy || controller.uncertain
   const full = () => { Keyboard.dismiss(); controller.fullLibrary() }
   const search = (value: string, offset = 0, nextCategory = category) => {
-    setQuery(value)
-    setCategory(nextCategory)
-    setRequestedOffset(offset)
+    setRequest({ query: value, category: nextCategory, offset })
     controller.action(page.scope, { action: "search", query: value, offset, category: nextCategory })
-  }
-  const create = () => {
-    Keyboard.dismiss()
-    controller.action(page.scope, { action: "create", title })
   }
   const failure = controller.error ?? page.error
   const account = page.kind === "account"
   return <View style={s.screen} accessibilityViewIsModal>
     <View style={s.panel}>
-      {account && <View style={s.header}>
-        <Text accessibilityRole="header" style={s.title}>Projects</Text>
-        <Button label="Manage" variant="quiet" onPress={full} />
-      </View>}
       {failure && <View style={s.notice}>
         <Text accessibilityRole="alert" style={s.error}>{failure}</Text>
         {controller.uncertain && <Button label="Check request" variant="secondary" onPress={controller.retry} />}
@@ -69,31 +57,9 @@ function Home({ controller, page }: { controller: Controller; page: LibraryPage 
           {page.invitations > 0 && <Button label={`Review invitations (${page.invitations})`} variant="secondary" onPress={full} />}
           {page.deleted > 0 && <Button label={`Review deleted projects (${page.deleted})`} variant="secondary" onPress={full} />}
         </View>}
-        <View style={s.actions}>
-          <TextInput accessibilityLabel="Search projects" placeholder="Search projects" placeholderTextColor={colors.muted}
-            editable={!inputLocked} autoCorrect={false} autoCapitalize="none" clearButtonMode="while-editing" maxLength={200}
-            returnKeyType="search" value={query} onChangeText={value => search(value)} style={[s.input, s.search]} />
-          {!creating && <Button label="New project" onPress={() => { Keyboard.dismiss(); setCreating(true) }} disabled={inputLocked} />}
-        </View>
-        {creating && <View style={s.create}>
-          <TextInput accessibilityLabel="Project title" autoFocus placeholder="Project title" placeholderTextColor={colors.muted}
-            editable={!inputLocked} value={title} onChangeText={setTitle} onSubmitEditing={create} returnKeyType="done"
-            style={s.input} />
-          <View style={s.actions}>
-            <Button label="Create project" onPress={create} disabled={inputLocked || Array.from(title).length > 160} />
-            <Button label="Cancel" variant="quiet" disabled={inputLocked} onPress={() => { Keyboard.dismiss(); setCreating(false); setTitle("") }} />
-          </View>
-          {Array.from(title).length > 160 && <Text style={s.error}>Use a title with up to 160 characters.</Text>}
-        </View>}
-        {!!page.categories?.length && <View><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.categories}>
-          {[{ id: "", name: "All projects" }, ...page.categories].map(item => <Pressable key={item.id} accessibilityRole="button"
-            accessibilityState={{ selected: (category ?? "") === item.id }} onPress={() => search(query, 0, item.id || null)}
-            style={[s.category, (category ?? "") === item.id && s.categorySelected]}>
-            <Text style={s.categoryText}>{item.name}</Text>
-          </Pressable>)}
-        </ScrollView></View>}
-        {!page.loaded || page.query !== query || (page.category ?? null) !== category ? <ActivityIndicator style={s.loading} color={colors.accent} accessibilityLabel="Loading projects" /> :
-          <FlatList keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" data={pages.rows} keyExtractor={row => row.id}
+        {!page.loaded ? <ActivityIndicator style={s.loading} color={colors.accent} accessibilityLabel="Loading projects" /> :
+          <FlatList automaticallyAdjustContentInsets={false} contentInsetAdjustmentBehavior="never"
+            keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" data={pages.rows} keyExtractor={row => row.id}
             contentContainerStyle={{ paddingRight: 12, paddingBottom: 24 }} scrollIndicatorInsets={{ right: -6 }}
             onEndReachedThreshold={0.4} onEndReached={() => {
               const next = page.offset + page.rows.length
@@ -128,14 +94,12 @@ function Home({ controller, page }: { controller: Controller; page: LibraryPage 
 }
 
 export function LibraryScreen({ controller }: { controller: Controller }) {
-  return controller.visible && controller.page ? <Home key={controller.page.scope} controller={controller} page={controller.page} /> : null
+  return controller.visible && controller.page ? <ProjectLibrary key={controller.page.identity ?? controller.page.scope} controller={controller} page={controller.page} /> : null
 }
 
 const s = StyleSheet.create({
   screen: { ...StyleSheet.absoluteFill, backgroundColor: colors.paper },
   panel: { flex: 1, width: "100%", maxWidth: 700, alignSelf: "center", paddingHorizontal: 18 },
-  header: { minHeight: 54, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
-  title: { color: colors.ink, fontSize: 29, fontWeight: "700", letterSpacing: -0.8, flexShrink: 1 },
   guest: { flexGrow: 1, paddingVertical: 24, paddingHorizontal: 6, justifyContent: "center", gap: 20 },
   welcomeTitle: { color: colors.ink, fontSize: 32, lineHeight: 37, fontWeight: "700", letterSpacing: -1 },
   welcomeBody: { color: colors.muted, fontSize: 17, lineHeight: 25 },
@@ -147,14 +111,6 @@ const s = StyleSheet.create({
   sampleDiagram: { flexDirection: "row", alignItems: "center", paddingVertical: 10 },
   sampleNode: { width: 62, height: 32, borderColor: colors.accent, borderWidth: 1.5, borderRadius: 8 },
   sampleConnector: { width: 36, height: 1.5, backgroundColor: colors.accent },
-  categories: { gap: 8, paddingVertical: 10, paddingRight: 12 },
-  category: { minHeight: 44, paddingHorizontal: 14, justifyContent: "center", borderRadius: 22, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
-  categorySelected: { backgroundColor: colors.surface, borderColor: colors.accent },
-  categoryText: { color: colors.ink, fontSize: 15 },
-  actions: { flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center", marginVertical: 4 },
-  input: { minHeight: 48, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 8, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface, color: colors.ink, fontSize: 17 },
-  search: { minWidth: 130, flex: 1 },
-  create: { marginVertical: 10, gap: 4 },
   loading: { padding: 28 },
   notice: { paddingVertical: 6, gap: 8, alignItems: "flex-start" },
   noticeText: { color: colors.muted, fontSize: 16, marginVertical: 8 },

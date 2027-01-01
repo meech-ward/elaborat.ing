@@ -1,8 +1,11 @@
+import { Undo2, Redo2, Keyboard, Wrench, Bold, Italic, Code, Heading2, List, Quote } from "lucide-react"
+import { useWorkbenchPresentation } from "../workbench/WorkbenchPresentation"
+import { formatSelection, type SelectionFormat } from "./formatSelection"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Annotation, Compartment, EditorState, StateEffect, StateField, Transaction } from "@codemirror/state"
 import { Decoration, EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers, type DecorationSet } from "@codemirror/view"
-import { bracketMatching, HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language"
-import { tags } from "@lezer/highlight"
+import { bracketMatching, syntaxHighlighting } from "@codemirror/language"
+import { d2, highlighting, theme } from "./touchTheme"
 import { defaultKeymap, indentWithTab } from "@codemirror/commands"
 import { markdown } from "@codemirror/lang-markdown"
 import { javascript } from "@codemirror/lang-javascript"
@@ -12,6 +15,7 @@ import type { SourceHandoff, SourceSurface } from "./sourceBuffer"
 import { displayOffset, displayText, sourceOffset, touchEdit } from "./touchText"
 import type { SourceSelection } from "./renderedHistory"
 import { sourceReplacement } from "../../../shared/sourceText"
+import { readingScroll } from "@/lib/readingScroll"
 import { mapReadingOffset, mapSourceSelection } from "./readingOffset"
 import { movedOffset, movedSelection } from "./movedOffset"
 import { watchComposition } from "./composition"
@@ -24,6 +28,7 @@ import { commentHighlightClass, OUTSIDE_CHANGE, OUTSIDE_CHANGE_MS } from "@/feat
 const COMPOSED_READ_MS = 60
 
 const external = Annotation.define<boolean>()
+const documentEditing = (preserveTop = false) => window.dispatchEvent(new CustomEvent("elaborating:document-interaction:v1", { detail: { editing: true, preserveTop } }))
 const replaceMarks = StateEffect.define<DecorationSet>()
 const commentMarks = StateField.define<DecorationSet>({
   create: () => Decoration.none,
@@ -34,6 +39,33 @@ const commentMarks = StateField.define<DecorationSet>({
   },
   provide: field => EditorView.decorations.from(field),
 })
+
+// CodeMirror measures a start-aligned scroll from the uncovered viewport.
+// Use the same origin for the anchor so a remote edit doesn't add the header twice.
+function sourceViewportTop(view: EditorView) {
+  const scroller = view.scrollDOM
+  const inset = Number.parseFloat(getComputedStyle(scroller).getPropertyValue("--source-top-inset")) || 0
+  return Math.max(scroller.getBoundingClientRect().top, inset)
+}
+
+// CodeMirror hides its gutter from assistive technology. Describe the active
+// line once, without reading every number before the editable text.
+function describeLineNumbers(view: EditorView) {
+  const gutter = view.scrollDOM.querySelector(".cm-gutters")
+  if (!gutter) return
+  const { doc, selection } = view.state
+  const line = doc.lineAt(selection.main.head).number
+  const label = `Line numbers, line ${line} of ${doc.lines}`
+  if (gutter.getAttribute("aria-label") === label) return
+  gutter.setAttribute("role", "img")
+  gutter.setAttribute("aria-label", label)
+  gutter.removeAttribute("aria-hidden")
+}
+
+function supportsMarkdown(language: SourceEditorProps["editorLanguage"]) {
+  return language === undefined || language === "markdown" || language === "mdx"
+}
+
 /** Words marked for a moment: someone else just wrote them, or they are being shown. `batch` says which leave together. */
 type Moment = { batch: object; name: string; ranges?: { from: number; to: number }[] }
 const changeOutside = StateEffect.define<Moment>()
@@ -69,37 +101,12 @@ function markMoment(editor: EditorView, ranges: { from: number; to: number }[], 
     if (editor.dom.isConnected) editor.dispatch({ effects: changeOutside.of({ batch, name }) })
   }, OUTSIDE_CHANGE_MS)
 }
-const highlighting = HighlightStyle.define([
-  { tag: [tags.heading, tags.keyword, tags.tagName], color: "var(--accent)", fontWeight: "600" },
-  { tag: [tags.string, tags.url], color: "var(--accent)" },
-  { tag: [tags.comment, tags.meta], color: "var(--muted)", fontStyle: "italic" },
-  { tag: [tags.number, tags.bool, tags.propertyName, tags.attributeName], color: "var(--text)", textDecoration: "underline dotted" },
-  { tag: tags.strong, fontWeight: "700" }, { tag: tags.emphasis, fontStyle: "italic" },
-  { tag: [tags.link, tags.monospace], color: "var(--accent)" },
-])
-const d2 = StreamLanguage.define({ token(stream) {
-  if (stream.eatSpace()) return null
-  if (stream.match(/^#.*/)) return "comment"
-  if (stream.match(/^"(?:[^"\\]|\\.)*"/)) return "string"
-  if (stream.match(/^(?:<->|->|<-|--|[{}:;])/)) return "keyword"
-  if (stream.match(/^(?:true|false)\b/)) return "bool"
-  if (stream.match(/^-?\d+(?:\.\d+)?\b/)) return "number"
-  stream.next(); return null
-} })
-const theme = EditorView.theme({
-  "&": { height: "100%", backgroundColor: "var(--panel)", color: "var(--text)", fontSize: "16px" },
-  ".cm-scroller": { overflow: "auto", fontFamily: "var(--font-mono, Menlo, monospace)", lineHeight: "1.6", overscrollBehavior: "contain" },
-  ".cm-content": { padding: "12px 0 80px", caretColor: "var(--text)" },
-  ".cm-line": { padding: "0 12px" },
-  ".cm-gutters": { backgroundColor: "var(--panel)", color: "var(--muted)", border: "none", fontSize: "12px" },
-  ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "color-mix(in srgb, var(--accent) 7%, transparent)" },
-  "&.cm-focused": { outline: "none" },
-  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": { backgroundColor: "color-mix(in srgb, var(--accent) 24%, transparent)" },
-})
 
 /** Touch-capable code view. The shared buffer still owns patches, history and saves. */
 export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHandoff; onFull(): void }) {
   const { handoff, documentId, documentText, visible, readOnly, onShown } = props
+  const presentation = useWorkbenchPresentation()
+  const { installed } = presentation
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const current = useRef(props)
@@ -177,6 +184,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
     }
     const history = (direction: "undo" | "redo") => {
       typing.current = null
+      documentEditing()
       // Undo kept elsewhere has shown its result already (`applyOutside`).
       if (!current.current.readOnly && !handoff.owned(direction)) sync(handoff.api.history(direction).selection)
       return true
@@ -185,6 +193,8 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
     const composed = { compositionstart: composition.active, compositionupdate: composition.active, compositionend: composition.ended, focusout: composition.ended }
     let keyboard: EventTarget | null = null
     const updated = () => { if (editor.compositionStarted) composition.active() }
+    let scrollingUntil = 0
+    const manualScroll = () => { used.current = true; scrollingUntil = performance.now() + 1_000 }
     const editor = new EditorView({
       parent: host.current,
       state: EditorState.create({ doc: displayText(handoff.buffer.getValue()), extensions: [
@@ -195,13 +205,24 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
           if (info === "json") return json().language
           return null
         }}),
-        editable.current.of([EditorState.readOnly.of(true), EditorView.editable.of(false)]),
+        editable.current.of([EditorState.readOnly.of(!installed || Boolean(readOnly)), EditorView.editable.of(installed && !readOnly)]),
+        EditorView.coveredMargins.of(editor => {
+          const owner = editor.dom.closest<HTMLElement>(".touch-source")
+          if (!owner) return null
+          const toolbar = owner.querySelector<HTMLElement>(".touch-source-tools")
+          const tools = toolbar?.getBoundingClientRect()
+          return { elt: toolbar ?? owner, top: sourceViewportTop(editor),
+            ...(tools?.height ? { bottom: tools.top } : {}) }
+        }),
         EditorView.contentAttributes.of({ "aria-label": "Source text", autocapitalize: "off", autocorrect: "off", spellcheck: "false", tabindex: "0" }),
         keymap.of([
           { key: "Mod-z", run: () => history("undo"), shift: () => history("redo") },
           { key: "Mod-y", run: () => history("redo") },
-          { key: "Mod-s", run: () => { if (!current.current.readOnly) current.current.onSave(); return true } },
+          { key: "Mod-s", stopPropagation: true, run: () => { if (!current.current.readOnly) current.current.onSave(); return true } },
           { key: "Mod-Alt-m", run: commentOnSelection },
+          { key: "Mod-b", run: () => format("bold") },
+          { key: "Mod-i", run: () => format("italic") },
+          { key: "Mod-`", run: () => format("code") },
           indentWithTab, ...defaultKeymap,
         ]),
         EditorView.domEventHandlers({
@@ -225,13 +246,35 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
             return false
           },
           beforeinput(event) {
+            // WebKit can send editing commands directly from the selection menu.
+            if (event.inputType === "formatBold") return format("bold")
+            if (event.inputType === "formatItalic") return format("italic")
             if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return false
             event.preventDefault()
             return history(event.inputType === "historyUndo" ? "undo" : "redo")
           },
-          focus() { used.current = true },
-          wheel() { used.current = true },
-          touchstart() { used.current = true },
+          focus() {
+            if (!installed) { used.current = true; return }
+            scrollingUntil = 0
+            used.current = true
+            if (current.current.readOnly) return
+            setEditing(true)
+            // Do not place the returning header over the second tap of a
+            // word-selection gesture. Actual edits reveal Save below.
+            documentEditing(true)
+          },
+          blur() { scrollingUntil = 0; if (installed) setEditing(false) },
+          scroll() {
+            // Caret reveal, undo and keyboard resizing also scroll this element.
+            // Only the person's scroll (including its momentum) hides chrome.
+            if (!editor.hasFocus && performance.now() < scrollingUntil) {
+              scrollingUntil = performance.now() + 1_000
+              window.dispatchEvent(new CustomEvent("elaborating:document-interaction:v1", { detail: { scroll: readingScroll(editor.scrollDOM) } }))
+            }
+          },
+          wheel: manualScroll,
+          touchstart: manualScroll,
+          touchmove: manualScroll,
           pointerdown() { used.current = true },
         }),
         EditorView.updateListener.of(update => {
@@ -247,10 +290,12 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
             current.current.onCursor(line.number, head - line.from + 1)
           }
           if (update.selectionSet || update.docChanged) {
+            describeLineNumbers(update.view)
             setHasSelection(!update.state.selection.main.empty)
           }
           if (!update.docChanged) { if (update.selectionSet) typing.current = null; return }
           if (update.transactions.some(t => t.annotation(external))) return
+          documentEditing()
           const before = update.startState.selection.main
           const after = update.state.selection.main
           const change = touchEdit(handoff.buffer.getValue(), update.state.doc.toString(), before, after)
@@ -267,6 +312,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
       ] }),
     })
     view.current = editor
+    describeLineNumbers(editor)
     const reveal = (selection: SourceSelection, focus = false, edit = false) => {
       sync(selection)
       if (focus) {
@@ -317,7 +363,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
       // Blank separators are ambiguous when a save changes both ends. Anchor
       // the first actual source line, like the desktop editor does.
       while ((!before.slice(first.from, first.to).trim() || first.top + editor.documentPadding.top < editor.scrollDOM.scrollTop) && first.to < before.length) first = editor.lineBlockAt(first.to + 1)
-      const inset = (editor.coordsAtPos(first.from)?.top ?? editor.documentTop + first.top) - editor.scrollDOM.getBoundingClientRect().top
+      const inset = (editor.coordsAtPos(first.from)?.top ?? editor.documentTop + first.top) - sourceViewportTop(editor)
       const top = mapReadingOffset(before, text, first.from)
       editor.dispatch({
         changes: sourceReplacement(before, text),
@@ -343,20 +389,59 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
   }, [handoff, props.comments, documentText])
   useLayoutEffect(() => {
     view.current?.dispatch({ effects: editable.current.reconfigure([
-      EditorState.readOnly.of(Boolean(readOnly) || !editing), EditorView.editable.of(!readOnly && editing),
+      EditorState.readOnly.of(Boolean(readOnly) || (!installed && !editing)), EditorView.editable.of(!readOnly && (installed || editing)),
     ]) })
-  }, [editing, readOnly])
+  }, [installed, editing, readOnly])
+  // Fullscreen and window controls can change the first line's padding
+  // without resizing the editor. CodeMirror needs to realign its gutter.
+  useLayoutEffect(() => {
+    if (visible) view.current?.requestMeasure()
+  }, [visible, presentation.topInset])
   useEffect(() => {
-    if (visible) { view.current?.requestMeasure(); onShown?.() }
+    if (visible) onShown?.()
     else used.current = false
   }, [visible, onShown])
+  useEffect(() => {
+    if (!visible || !editing) return
+    let frame = 0
+    const reveal = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        const editor = view.current
+        if (editor?.hasFocus) editor.dispatch({ effects: EditorView.scrollIntoView(editor.state.selection.main.head, { y: "nearest" }) })
+      })
+    }
+    // Focus can land between the two taps of a word selection. Scrolling
+    // here would put a different line under the second tap. CodeMirror
+    // handles edits. Reveal the caret when the keyboard changes the viewport.
+    window.visualViewport?.addEventListener("resize", reveal)
+    window.addEventListener("resize", reveal)
+    return () => { cancelAnimationFrame(frame); window.visualViewport?.removeEventListener("resize", reveal); window.removeEventListener("resize", reveal) }
+  }, [visible, editing])
 
   function history(direction: "undo" | "redo") {
     typing.current = null
     if (readOnly || handoff.owned(direction)) return
+    documentEditing()
     const result = handoff.api.history(direction)
     view.current?.dispatch({ changes: { from: 0, to: view.current.state.doc.length, insert: displayText(result.text) },
       selection: { anchor: displayOffset(result.text, result.selection.anchor), head: displayOffset(result.text, result.selection.head) }, annotations: external.of(true) })
+  }
+  function format(kind: SelectionFormat) {
+    const editor = view.current
+    // The keymap outlives individual renders. Consume rich-text shortcuts
+    // even when unavailable so WebKit cannot style the contenteditable DOM.
+    if (!editor || current.current.readOnly || !supportsMarkdown(current.current.editorLanguage)) return true
+    const result = formatSelection(handoff.buffer.getValue(), editor.state, kind)
+    if (!result) return true
+    documentEditing()
+    typing.current = null
+    handoff.api.applyExternalPatches([result.patch], { before: result.before, after: result.after, group: crypto.randomUUID() })
+    const text = handoff.buffer.getValue()
+    editor.dispatch({ changes: sourceReplacement(editor.state.doc.toString(), displayText(text)),
+      selection: { anchor: displayOffset(text, result.after.anchor), head: displayOffset(text, result.after.head) }, annotations: external.of(true) })
+    editor.focus()
+    return true
   }
   function toggleEditing() {
     const editor = view.current
@@ -368,14 +453,26 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
       startEditing(editor)
     }
   }
-  return <div hidden={!visible} className="touch-source flex h-full min-h-0 flex-col" data-editing={editing}>
-    <div className="flex min-h-11 shrink-0 items-center gap-1 border-b border-[var(--panel-border)] px-2 text-sm" role="toolbar" aria-label="Source tools">
+  return <div hidden={!visible} className="touch-source relative flex h-full min-h-0 flex-col" data-editing={editing}
+    style={{ "--source-top-inset": `${presentation.topInset}px` } as React.CSSProperties}>
+    {installed ? <div className="touch-source-tools" role="toolbar" aria-label="Source tools" hidden={Boolean(readOnly) || !editing || presentation.focus}
+      onMouseDown={event => event.preventDefault()}>
+      <button type="button" aria-label="Undo" disabled={Boolean(readOnly)} onClick={() => history("undo")}><Undo2 /></button>
+      <button type="button" aria-label="Redo" disabled={Boolean(readOnly)} onClick={() => history("redo")}><Redo2 /></button>
+      <div className="touch-source-formats" role="group" aria-label="Formatting">
+      {supportsMarkdown(props.editorLanguage) && ([["bold", Bold, "Bold"], ["italic", Italic, "Italic"], ["code", Code, "Inline code"],
+        ["heading", Heading2, "Heading"], ["list", List, "Bullet list"], ["quote", Quote, "Quote"]] as const).map(([kind, Icon, label]) =>
+        <button key={kind} type="button" aria-label={label} disabled={Boolean(readOnly)} onClick={() => format(kind)}><Icon /></button>)}
+      </div>
+      <button type="button" aria-label="More source tools" onClick={props.onFull}><Wrench /></button>
+      <button type="button" aria-label="Hide keyboard" onClick={() => view.current?.contentDOM.blur()}><Keyboard /></button>
+    </div> : <div className="flex min-h-11 shrink-0 items-center gap-1 border-b border-[var(--panel-border)] px-2 text-sm" role="toolbar" aria-label="Source tools">
       <button type="button" className="min-h-11 px-3" disabled={Boolean(readOnly)} onClick={() => history("undo")}>Undo</button>
       <button type="button" className="min-h-11 px-3" disabled={Boolean(readOnly)} onClick={() => history("redo")}>Redo</button>
       <button type="button" className="ml-auto min-h-11 px-3 font-semibold" disabled={Boolean(readOnly)} onClick={toggleEditing}>{editing ? "Done editing" : "Edit source"}</button>
       <button type="button" className="min-h-11 px-3" onClick={() => { view.current?.contentDOM.blur(); props.onFull() }}>More tools</button>
-    </div>
-    {hasSelection && (props.comments?.canComment || props.comments?.offline) && <div className="shrink-0 border-b border-[var(--panel-border)] px-3 py-1">
+    </div>}
+    {hasSelection && (props.comments?.canComment || props.comments?.offline) && <div data-selection-actions className={installed ? "absolute right-4 top-28 z-20" : "shrink-0 border-b border-[var(--panel-border)] px-3 py-1"}>
       <CommentActionButton size="touch" attach={props.comments.attaching} disabled={!props.comments.canComment}
         title={props.comments.offline ? "Connect to comment" : undefined} onPointerDown={event => event.preventDefault()} onClick={commentOnSelection} />
     </div>}

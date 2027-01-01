@@ -1,4 +1,4 @@
-import { DynamicColorIOS, Platform, Pressable, StyleSheet, Text, View, type ColorValue } from "react-native"
+import { DynamicColorIOS, Platform, Pressable, StyleSheet, Text, useColorScheme, View, type ColorValue } from "react-native"
 
 function tone(light: string, dark: string): ColorValue {
   return Platform.OS === "ios" ? DynamicColorIOS({ light, dark }) : light
@@ -15,27 +15,43 @@ export const colors = {
   green: "#3ECF8E",
 }
 
+const androidDark: typeof colors = {
+  paper: "#131815", surface: "#1D2520", ink: "#EFF6F0", muted: "#ACBCB2",
+  line: "#47574D", accent: "#86DCAB", danger: "#FFACA0", green: "#3ECF8E",
+}
+
+export function useColors() {
+  const scheme = useColorScheme()
+  return Platform.OS === "android" && scheme === "dark" ? androidDark : colors
+}
+
 export const fonts = {
   mono: Platform.select({ ios: "Menlo", default: "monospace" }),
 }
 
-export function Button({ label, onPress, variant = "primary", disabled = false }: {
+export function Button({ label, accessibilityLabel, onPress, variant = "primary", disabled = false, palette = colors }: {
   label: string
+  accessibilityLabel?: string
   onPress: () => void
   variant?: "primary" | "secondary" | "quiet"
   disabled?: boolean
+  palette?: typeof colors
 }) {
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [
-        s.button, s[variant], pressed && s.pressed, disabled && s.disabled,
+        s.button, s[variant],
+        variant === "primary" && { backgroundColor: palette.accent, borderColor: palette.accent },
+        variant === "secondary" && { backgroundColor: palette.surface, borderColor: palette.line },
+        pressed && s.pressed, disabled && s.disabled,
       ]}
     >
-      <Text style={[s.buttonLabel, variant === "primary" && s.primaryLabel]}>{label}</Text>
+      <Text style={[s.buttonLabel, { color: variant === "primary" ? palette.surface : palette.accent }]}>{label}</Text>
     </Pressable>
   )
 }
@@ -54,14 +70,13 @@ export function Brand() {
 }
 
 const s = StyleSheet.create({
-  button: { minHeight: 44, paddingHorizontal: 17, paddingVertical: 11, alignItems: "center", justifyContent: "center", borderWidth: 1, borderRadius: 7 },
+  button: { maxWidth: "100%", minHeight: Platform.OS === "android" ? 48 : 44, paddingHorizontal: 17, paddingVertical: 11, alignItems: "center", justifyContent: "center", borderWidth: 1, borderRadius: 7 },
   primary: { backgroundColor: colors.accent, borderColor: colors.accent },
   secondary: { backgroundColor: colors.surface, borderColor: colors.line },
   quiet: { borderColor: "transparent" },
   pressed: { opacity: 0.7 },
   disabled: { opacity: 0.5 },
   buttonLabel: { color: colors.accent, fontSize: 15, fontWeight: "600", flexShrink: 1 },
-  primaryLabel: { color: colors.surface },
   chevron: { width: 8, height: 8, borderTopWidth: 1.7, borderRightWidth: 1.7 },
   brand: { flexDirection: "row", alignItems: "center", gap: 9, flexShrink: 1 },
   brandBlock: { width: 26, height: 26, alignItems: "center", justifyContent: "center", borderRadius: 5, backgroundColor: "#131413" },

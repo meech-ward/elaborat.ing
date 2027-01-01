@@ -2,8 +2,8 @@ import type { LibraryCommand, LibraryPage } from "../../shared/libraryContract"
 import { libraryCommandScript, readLibraryReport } from "./libraryBridge"
 
 type Action = LibraryCommand extends infer C ? C extends LibraryCommand ? Omit<C, "scope" | "id"> : never : never
-type View = { page: LibraryPage | null; hidden: boolean; busy: boolean; uncertain: boolean; error: string | null }
-const empty: View = { page: null, hidden: false, busy: false, uncertain: false, error: null }
+type View = { page: LibraryPage | null; active: boolean; hidden: boolean; busy: boolean; uncertain: boolean; error: string | null }
+const empty: View = { page: null, active: false, hidden: false, busy: false, uncertain: false, error: null }
 
 export function createLibrarySession(origin: string, capability: string, inject: (js: string) => void, uuid: () => string) {
   const listeners = new Set<() => void>()
@@ -37,7 +37,7 @@ export function createLibrarySession(origin: string, capability: string, inject:
     fullLibrary() { publish({ ...view, hidden: true }) },
     open() { if (view.page) publish({ ...view, hidden: false }) },
     action(scope: string, action: Action) {
-      if (view.page?.scope !== scope || pending || view.hidden) return
+      if (!view.active || view.page?.scope !== scope || pending || view.hidden) return
       dispatch({ ...action, scope, id: uuid() })
     },
     retry() { if (pending && view.uncertain) dispatch(pending) },
@@ -45,12 +45,19 @@ export function createLibrarySession(origin: string, capability: string, inject:
       const data = readLibraryReport(origin, capability, url, raw)
       if (!data) return false
       if (data.type === "library-state") {
-        if (!data.page) reset()
-        else if (data.page.scope === view.page?.scope) publish({ ...view, page: data.page })
+        if (!data.page) {
+          const path = new URL(url).pathname
+          if (view.page?.identity && (path.startsWith("/projects/") || path === "/search")) {
+            clearTimeout(timer)
+            pending = null
+            publish({ ...view, active: false, busy: false, uncertain: false, error: null })
+          } else reset()
+        }
+        else if (data.page.scope === view.page?.scope) publish({ ...view, page: data.page, active: true })
         else {
           clearTimeout(timer)
           pending = null
-          publish({ ...empty, page: data.page })
+          publish({ ...empty, page: data.page, active: true })
         }
       } else if (pending?.scope === data.scope && pending.id === data.id) {
         pending = null

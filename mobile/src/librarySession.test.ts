@@ -33,3 +33,27 @@ test("a live library needs an authorized root session and old actions cannot cro
   expect(session.snapshot().busy).toBe(false)
   session.reset()
 })
+
+test("a document return retains the Home presentation but expires its commands", () => {
+  const scripts: string[] = []
+  const session = createLibrarySession(origin, capability, js => scripts.push(js), () => crypto.randomUUID())
+  const first = { ...home(), identity: crypto.randomUUID(), query: "research", offset: 24 }
+  session.receive(origin, report(first))
+  session.receive(origin + "/projects/a/note.md", report(null))
+  expect(session.snapshot()).toMatchObject({ page: first, active: false, busy: false })
+  session.action(first.scope, { action: "create", title: "Hidden" })
+  expect(scripts).toHaveLength(0)
+  const returned = { ...first, scope: crypto.randomUUID() }
+  session.receive(origin, report(returned))
+  expect(session.snapshot()).toMatchObject({ page: returned, active: true })
+  session.action(first.scope, { action: "open", projectId: crypto.randomUUID() })
+  expect(scripts).toHaveLength(0)
+  session.receive(origin + "/search", report(null))
+  expect(session.snapshot().page).toEqual(returned)
+  session.receive(origin + "/sign-in", report(null))
+  expect(session.snapshot().page).toBeNull()
+  session.receive(origin, report(first))
+  session.receive(origin, report(null))
+  expect(session.snapshot().page).toBeNull()
+  session.reset()
+})

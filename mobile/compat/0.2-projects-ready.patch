@@ -1,0 +1,21 @@
+--- a/tests/mobile/chrome.spec.ts
++++ b/tests/mobile/chrome.spec.ts
+@@ -2 +2 @@
+-import { fakeSupabase, person, signedIn } from "../browser/fake-supabase.ts"
++import { fakeSupabase, person, quiet, signedIn } from "../browser/fake-supabase.ts"
+@@ -81,0 +82,6 @@
++    if (route === "/") {
++      // The bar renders before the library. Leaving on that first paint
++      // aborts its two intercepted requests while WebKit is changing pages.
++      await expect(page.getByText("Native controls", { exact: true }).first()).toBeVisible()
++      await quiet(fake)
++    }
+--- a/tests/mobile/polish.spec.ts
++++ b/tests/mobile/polish.spec.ts
+@@ -2 +2 @@
+-import { fakeSupabase, person, signedIn } from "../browser/fake-supabase.ts"
++import { fakeSupabase, person, quiet, signedIn } from "../browser/fake-supabase.ts"
+@@ -37,0 +38,3 @@
++  // The local project match arrives before the server's file search.
++  // Allow that search to finish before WebKit tears down the page.
++  await quiet(fake)

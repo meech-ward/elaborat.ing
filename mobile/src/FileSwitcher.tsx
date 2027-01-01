@@ -13,11 +13,12 @@ export function useFileSwitcher(origin: string, capability: string, currentUrl: 
   const [scope, setScope] = useState<FileScope | null>(null)
   const [panel, setPanel] = useState<Page | null>(null)
   const available = !!scope && origin + scope.route === currentUrl
-  const script = useMemo(() => fileStatusScript(origin, capability), [origin, capability])
+  const script = useMemo(() => fileStatusScript(origin, capability, Platform.OS === "ios"), [origin, capability])
   function reset() { setScope(null); setPanel(null) }
   function receive(url: string, raw: string) {
     const data = readFileReport(origin, capability, url, raw)
     if (!data) return false
+    if (data.type === "project-status") return true
     if (data.type === "file-status") {
       setScope(data.scope)
       setPanel(previous => previous && data.scope?.key === previous.key ? previous : null)

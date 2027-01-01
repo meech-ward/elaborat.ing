@@ -73,8 +73,8 @@ export const toolButtonVariants = cva(
   {
     variants: {
       size: {
-        default: "size-[34px] rounded-tool pointer-coarse:size-10 [&_svg:not([class*='size-'])]:size-4",
-        touch: "size-10 rounded-button [&_svg:not([class*='size-'])]:size-5",
+        default: "size-[34px] rounded-tool pointer-coarse:size-10 pointer-coarse:[[data-mobile-workbench]_&]:size-[48px] [&_svg:not([class*='size-'])]:size-4",
+        touch: "size-10 [[data-mobile-workbench]_&]:size-[48px] rounded-button [&_svg:not([class*='size-'])]:size-5",
       },
     },
     defaultVariants: { size: "default" },
