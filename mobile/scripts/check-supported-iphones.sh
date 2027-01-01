@@ -21,6 +21,9 @@ while IFS= read -r revision; do
   # A candidate web build calls the candidate backend API, including newer RPCs.
   # Resolve the mock's imports from the candidate checkout alongside its fixtures.
   ln -sf "$root/tests/browser/fake-supabase.ts" "$release_dir/tests/browser/fake-supabase.ts"
+  # What counts as an error of the page depends on this web build and the browser,
+  # not on the shipped app. A copy, so that it imports the release's own Playwright.
+  cp "$root/tests/browser/fixtures.ts" "$release_dir/tests/browser/fixtures.ts"
   if [[ "$revision" == 6c820cb7dbcd4a6de9c8313aef6ddfe12c941dd7 ]]; then
     # Build 1 predates Playwright's ESM marker and the wait for the review read
     # after saving. The latter patch changes only test timing and its import.
