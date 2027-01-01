@@ -1,4 +1,4 @@
-import { z } from 'npm:zod@4.4.3'
+import { z } from 'npm:zod@4.6.7'
 
 // Delete the caller's own account, for a signed-in person who has typed their
 // email to confirm. Only people delete accounts: a token issued to an OAuth

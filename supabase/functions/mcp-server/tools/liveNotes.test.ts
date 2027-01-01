@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1.0.19'
-import { Client } from 'npm:@modelcontextprotocol/client@2.0.0'
-import { type CallToolResult, InMemoryTransport, McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
+import { Client } from 'npm:@modelcontextprotocol/client@2.3.1'
+import { type CallToolResult, InMemoryTransport, McpServer } from 'npm:@modelcontextprotocol/server@2.3.1'
 
 import { registerLiveNotes } from './liveNotes.ts'
 import { idFor } from './saveMerging.ts'

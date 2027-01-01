@@ -1,4 +1,4 @@
-import type { CallToolResult } from 'npm:@modelcontextprotocol/server@2.0.0'
+import type { CallToolResult } from 'npm:@modelcontextprotocol/server@2.3.1'
 
 import { mdx } from '../../_shared/passages.ts'
 

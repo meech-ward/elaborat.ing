@@ -1,5 +1,5 @@
 import { assert, assertEquals, assertMatch } from 'jsr:@std/assert@1.0.19'
-import { createMcpHandler, McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
+import { createMcpHandler, McpServer } from 'npm:@modelcontextprotocol/server@2.3.1'
 import { Webhook } from 'npm:standardwebhooks@1.1.1'
 
 import { type CallbackResponse, CallbackError } from '../_shared/callbacks.ts'

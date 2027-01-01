@@ -22,7 +22,7 @@
     "npm:standardwebhooks@1.1.1": "1.1.1",
     "npm:unified@11.0.5": "11.0.5",
     "npm:yjs@13.6.33": "13.6.33",
-    "npm:zod@4.5.4": "4.5.4"
+    "npm:zod@4.6.7": "4.6.7"
   },
   "jsr": {
     "@std/assert@1.0.19": {
@@ -896,8 +896,8 @@
         "lib0"
       ]
     },
-    "zod@4.5.4": {
-      "integrity": "sha512-sC95tT5iHHH9gtpj6A81kh+NEaRAUFN+qlUPDUbRfOMvNf5QCBqsb3WgvnpVtK5Y+4UfA6KqufotuTvMGiTlsA=="
+    "zod@4.6.7": {
+      "integrity": "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="
     },
     "zwitch@2.0.4": {
       "integrity": "sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A=="
@@ -908,7 +908,7 @@
       "npm:@xmldom/xmldom@0.9.12",
       "npm:image-size@2.0.4",
       "npm:yjs@13.6.33",
-      "npm:zod@4.5.4"
+      "npm:zod@4.6.7"
     ]
   }
 }

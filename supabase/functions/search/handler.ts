@@ -1,4 +1,4 @@
-import { z } from 'npm:zod@4.4.3'
+import { z } from 'npm:zod@4.6.7'
 
 // Search a signed-in person's projects, or one of them: embed the query with
 // the model that embedded the passages, then run public.hybrid_search as that
