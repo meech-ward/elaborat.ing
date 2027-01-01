@@ -11,6 +11,7 @@ test('the card policy ignores grammar strings, regular expressions and comments'
     const keys = { 'fetch': 'token', 'XMLHttpRequest': 'token' };
     // eval('code'); fetch('/'); new Function('code'); new XMLHttpRequest();
     /* globalThis.fetch('/'); */
+    /* 😀😀😀😀 */ const after = 'fetch(';
   `.replaceAll('\\`', '`')
   expect(() => assertCardModulePolicy('highlight.js', code)).not.toThrow()
 })
@@ -27,6 +28,10 @@ for (const code of [
   "`result: ${eval('code')}`",
   "`outer ${`inner ${fetch('/image')}`}`",
   'const pattern = /[/][/]/; const ratio = value / other; fetch("/image")',
+  '/* 😀 */ const label = "é"; fetch("/image")',
+  // Only a module runs the first call, and only a classic script the second.
+  'value <!--other; fetch("/image")',
+  'await / fetch(1) /g',
 ]) {
   test(`the card policy rejects executable APIs: ${code}`, () => {
     expect(() => assertCardModulePolicy('unsafe.js', code)).toThrow('evaluates strings or makes requests')
