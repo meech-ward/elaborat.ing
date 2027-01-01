@@ -175,6 +175,10 @@ Realtime's own source in `supabase/realtime`.
 - **Hybrid search** runs full-text and pgvector searches separately and fuses
   them with Reciprocal Rank Fusion. The documented function caps results at 30.
   [Hybrid search](https://supabase.com/docs/guides/ai/hybrid-search)
+- **Under RLS a full-text search cannot use its GIN index.** Postgres checks the
+  policy before any condition of the query, except leakproof ones, and `@@` is
+  not leakproof. So each search read every passage the person had.
+  [Row security](https://www.postgresql.org/docs/17/ddl-rowsecurity.html)
 - **Automatic embeddings** use pgvector, pgmq, pg_net, pg_cron (hstore is
   optional), a queueing trigger, a cron job every 10 seconds and an `embed` Edge
   Function. The guide assumes an integer `id` key; adapt the payload for uuids.

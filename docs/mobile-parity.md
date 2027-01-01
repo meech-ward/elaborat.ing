@@ -322,7 +322,9 @@ configuration and a registration and sign-in on a supported Android device.
    The build 3 and 4 test copies open More tools to reach Fit after leaving
    fullscreen. They also wait for the library and search requests to
    settle before a full navigation tears down their WebKit pages. Their
-   bridges, error reporting and zoom assertions stay unchanged.
+   bridges and zoom assertions stay unchanged. Every test copy takes the
+   stand-in backend and the error check (`tests/browser/fixtures.ts`) from
+   the candidate web revision, because both belong to the web build.
    CI runs each recorded revision’s bridge controllers and iPhone WebKit
    journeys against the candidate web assets and mock backend. Build 1’s
    test checkout adds the module marker Playwright needs for the bridge

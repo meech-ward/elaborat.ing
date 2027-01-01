@@ -63,9 +63,12 @@ export const test = base.extend<{ appErrors: AppErrors }>({
  * this script as web-inspector bootstrap code and may append the stack that
  * mounted the frame. WebKit also reports a request that leaving the page cut
  * short as one that access control refused, though it was to the page's own
- * origin, which access control never refuses.
+ * origin, which access control never refuses. And WebKit alone reports that a
+ * ResizeObserver is told of a size a frame later. Nothing failed then, and it
+ * can happen whenever one reads a size while a stylesheet is on its way.
  */
 function notTheApps(error: Error, page?: string) {
+  if (error.message.startsWith("ResizeObserver loop completed with undelivered notifications")) return true
   const refused = /^Fetch API cannot load (https?:\/\/\S+) due to access control checks\.$/.exec(error.message)?.[1]
   if (refused && page && URL.canParse(page) && new URL(refused).origin === new URL(page).origin) return true
   const frames = (error.stack ?? "").split("\n").filter((line) => /^\s+at /.test(line))

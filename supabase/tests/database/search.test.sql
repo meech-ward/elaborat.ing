@@ -6,7 +6,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(35);
+select plan(44);
 
 select table_privs_are('public', 'file_passages', 'anon', array[]::text[], 'Anonymous users cannot touch passages');
 select table_privs_are('public', 'file_passages', 'authenticated', array['SELECT'], 'Signed-in users can only read passages');
@@ -16,6 +16,10 @@ select policies_are('public', 'file_passages', array['People can read passages i
 select function_privs_are(
   'public', 'hybrid_search', array['text', 'extensions.vector', 'integer', 'double precision', 'double precision', 'integer', 'uuid'],
   'anon', array[]::text[], 'Anonymous users cannot search'
+);
+select function_privs_are(
+  'private', 'search_passages', array['text', 'extensions.vector', 'integer', 'uuid', 'integer'],
+  'anon', array[]::text[], 'Anonymous users cannot rank passages'
 );
 select function_privs_are(
   'private', 'process_file_passages', array['integer', 'integer', 'integer'], 'authenticated', array[]::text[],
@@ -268,6 +272,78 @@ select results_eq(
 select is_empty(
   $$select * from public.hybrid_search('tomato sauce', pg_temp.unit(1), 10, filter_project_id => 'cccccccc-0000-4000-8000-000000000001')$$,
   'Naming a project she cannot read finds nothing'
+);
+reset role;
+
+-- private.search_passages reads past RLS, so it must leave out other people's
+-- passages itself, whether it compares Alice's four or asks the vector index.
+create temporary table carols as
+select id from public.file_passages where project_id = 'cccccccc-0000-4000-8000-000000000001';
+grant select on carols to authenticated;
+set local role authenticated;
+select results_eq(
+  $$select count(*), count(*) filter (where id in (select id from carols))
+    from private.search_passages('tomato sauce', pg_temp.unit(1), 60)$$,
+  $$values (4::bigint, 0::bigint)$$,
+  'Comparing passages ranks Alice''s four and none of Carol''s'
+);
+select results_eq(
+  $$select * from private.search_passages('tomato sauce', pg_temp.unit(1), 60, compare_up_to => 0) order by id$$,
+  $$select * from private.search_passages('tomato sauce', pg_temp.unit(1), 60) order by id$$,
+  'The vector index ranks the same passages in the same order'
+);
+select is_empty(
+  $$select * from private.search_passages('tomato sauce', pg_temp.unit(1), 60, 'cccccccc-0000-4000-8000-000000000001')$$,
+  'Naming a project she cannot read ranks nothing'
+);
+select is_empty(
+  $$select * from private.search_passages('tomato sauce', pg_temp.unit(1), 60, 'cccccccc-0000-4000-8000-000000000001', compare_up_to => 0)$$,
+  'nor does it through the vector index'
+);
+
+-- Each half uses its index where it should. So few rows are read whole unless
+-- that is off, and with the projects' index gone too only the halves' own are left.
+reset role;
+set local enable_seqscan = off;
+set local enable_sort = off;
+drop index public.file_passages_project_id_idx;
+create temporary table scans (step text, words bigint, meaning bigint);
+grant select, insert on scans to authenticated;
+create function pg_temp.note_scans(step text)
+returns void
+language sql
+as $$
+  insert into scans values (
+    step,
+    pg_stat_get_xact_numscans('public.file_passages_fts_idx'::regclass),
+    pg_stat_get_xact_numscans('public.file_passages_embedding_idx'::regclass)
+  )
+$$;
+set local role authenticated;
+select pg_temp.note_scans('before');
+select is(
+  (select count(*) from public.hybrid_search('tomato sauce', pg_temp.unit(1), 10)),
+  4::bigint,
+  'A signed-in person''s search still finds all four'
+);
+select pg_temp.note_scans('searched');
+select is(
+  (select count(*) from private.search_passages('tomato sauce', pg_temp.unit(1), 60, compare_up_to => 4)),
+  4::bigint,
+  'Four passages are compared when up to four may be'
+);
+select pg_temp.note_scans('compared');
+select is(
+  (select count(*) from private.search_passages('tomato sauce', pg_temp.unit(1), 60, compare_up_to => 3)),
+  4::bigint,
+  'and found through the index when only three may be'
+);
+select pg_temp.note_scans('indexed');
+select results_eq(
+  $$select s.step, s.words > b.words, s.meaning > b.meaning
+    from scans s, scans b where b.step = 'before' and s.step <> 'before' order by s.step$$,
+  $$values ('compared', true, false), ('indexed', true, true), ('searched', true, false)$$,
+  'Words come from the keyword index, and meaning from the vector index only for more passages than are compared'
 );
 reset role;
 

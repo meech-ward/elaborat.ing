@@ -422,6 +422,8 @@ test("a role that is lost makes the note read only with what was typed, and a ro
   note.fake.server.share(note.id, person.id, "editor")
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
   await expect.poll(() => shared(note), { timeout: 20_000 }).toBe(NOTE.replace("First paragraph.", "First paragraph. Too late."))
+  // The server has it before the page hears so, and until then the note takes no typing.
+  await expect(page.getByText("You cannot change this note any more.")).toHaveCount(0)
   await page.keyboard.press("End")
   await page.keyboard.type(" Again.")
   await expect.poll(() => shared(note), { timeout: 20_000 }).toContain("Too late. Again.")

@@ -155,14 +155,103 @@ select cron.schedule(
   $$select private.process_file_passages()$$
 );
 
+-- The best passages for a search by words and by meaning, each with its rank in
+-- the two lists (null where it is not in one), from the projects the caller can
+-- read or from one of them.
+--
+-- A definer, because Postgres does not use the keyword index under RLS: `@@` is
+-- not leakproof, so every search read every passage. It keeps to the caller's
+-- projects itself, and hybrid_search reads what it returns under RLS.
+--
+-- Meaning: up to `compare_up_to` passages are all compared, which is exact. In
+-- more than that the vector index finds them. It searches everyone's passages
+-- and drops the other projects', so for a few among many it would take longer
+-- than comparing them, and could come back short. With hnsw.ef_search at 400 it
+-- found 99% of the ten nearest among some 17,000 passages of public
+-- documentation, and 95% with the default 40, for a millisecond less.
+--
+-- Planned anew for each call, because the best plan for an account with two
+-- passages is not the one for thousands.
+create function private.search_passages(
+  query_text text,
+  query_embedding extensions.vector(384),
+  wanted integer,
+  filter_project_id uuid default null,
+  compare_up_to integer default 5000
+)
+returns table (id bigint, text_rank bigint, meaning_rank bigint)
+language plpgsql
+stable
+security definer
+rows 60
+set search_path = ''
+set plan_cache_mode = 'force_custom_plan'
+set hnsw.iterative_scan = 'relaxed_order'
+set hnsw.ef_search = 400
+as $$
+declare
+  words tsquery := websearch_to_tsquery('english', query_text);
+  project_ids uuid[] := array(
+    select readable.project_id
+    from private.readable_project_ids() as readable (project_id)
+    where filter_project_id is null or readable.project_id = filter_project_id
+  );
+  nearest bigint[];
+begin
+  if exists (
+    select from public.file_passages p where p.project_id = any (project_ids) offset compare_up_to
+  ) then
+    -- The index returns them slightly out of order.
+    nearest := array(
+      select found.id
+      from (
+        select p.id, p.embedding operator(extensions.<#>) query_embedding as distance
+        from public.file_passages p
+        where p.project_id = any (project_ids)
+        order by p.embedding operator(extensions.<#>) query_embedding
+        limit wanted
+      ) as found
+      order by found.distance, found.id
+    );
+  else
+    -- Materialized, so that every distance is worked out before they are put in
+    -- order, without the index.
+    nearest := array(
+      with compared as materialized (
+        select p.id, p.embedding operator(extensions.<#>) query_embedding as distance
+        from public.file_passages p
+        where p.project_id = any (project_ids)
+      )
+      select compared.id from compared order by compared.distance, compared.id limit wanted
+    );
+  end if;
+
+  return query
+  with full_text as (
+    select
+      p.id,
+      row_number() over (order by ts_rank_cd(p.fts, words) desc, p.id) as rank_ix
+    from public.file_passages p
+    where p.fts @@ words
+      and p.project_id = any (project_ids)
+    order by rank_ix
+    limit wanted
+  )
+  select coalesce(full_text.id, semantic.id), full_text.rank_ix, semantic.rank_ix
+  from full_text
+  full outer join unnest(nearest) with ordinality as semantic (id, rank_ix) on full_text.id = semantic.id;
+end;
+$$;
+
+revoke all on function private.search_passages(text, extensions.vector, integer, uuid, integer) from public, anon;
+grant execute on function private.search_passages(text, extensions.vector, integer, uuid, integer) to authenticated;
+
 -- Supabase's documented hybrid search over passages, returning up to 30. It
--- runs as the caller, so RLS keeps results to projects they can read.
--- Iterative index scans keep the vector half from coming back short when RLS
--- filters out most of the nearest passages (other people's). With
--- filter_project_id, both halves search that one project before they are
--- limited, so its matches are not crowded out by the caller's other projects.
--- Each call counts against the caller's searches a minute (limits.sql), which
--- is why the function is volatile.
+-- runs as the caller, so RLS keeps results to projects they can read, whatever
+-- private.search_passages returns. With filter_project_id, both halves search
+-- that one project before they are limited, so its matches are not crowded out
+-- by the caller's other projects. Each call counts against the caller's
+-- searches a minute (limits.sql), which is why the function is volatile.
 create function public.hybrid_search(
   query_text text,
   query_embedding extensions.vector(384),
@@ -186,29 +275,9 @@ returns table (
 language sql
 security invoker
 set search_path = ''
-set hnsw.iterative_scan = 'relaxed_order'
 as $$
   select private.check_limit('searches_per_minute');
 
-  with full_text as (
-    select
-      p.id,
-      row_number() over (order by ts_rank_cd(p.fts, websearch_to_tsquery('english', query_text)) desc) as rank_ix
-    from public.file_passages p
-    where p.fts @@ websearch_to_tsquery('english', query_text)
-      and (filter_project_id is null or p.project_id = filter_project_id)
-    order by rank_ix
-    limit least(match_count, 30) * 2
-  ),
-  semantic as (
-    select
-      p.id,
-      row_number() over (order by p.embedding operator(extensions.<#>) query_embedding) as rank_ix
-    from public.file_passages p
-    where filter_project_id is null or p.project_id = filter_project_id
-    order by rank_ix
-    limit least(match_count, 30) * 2
-  )
   select
     p.id,
     p.project_id,
@@ -218,13 +287,14 @@ as $$
     p.content,
     p.start_offset,
     p.end_offset,
-    coalesce(1.0 / (rrf_k + full_text.rank_ix), 0.0) * full_text_weight
-      + coalesce(1.0 / (rrf_k + semantic.rank_ix), 0.0) * semantic_weight as score
-  from full_text
-  full outer join semantic on full_text.id = semantic.id
-  join public.file_passages p on p.id = coalesce(full_text.id, semantic.id)
+    coalesce(1.0 / (rrf_k + ranked.text_rank), 0.0) * full_text_weight
+      + coalesce(1.0 / (rrf_k + ranked.meaning_rank), 0.0) * semantic_weight as score
+  from private.search_passages(
+    query_text, query_embedding, least(match_count, 30) * 2, filter_project_id
+  ) as ranked
+  join public.file_passages p on p.id = ranked.id
   join public.project_files f on f.id = p.file_id
-  order by score desc
+  order by score desc, p.id
   limit least(match_count, 30)
 $$;
 
