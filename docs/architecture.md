@@ -1096,9 +1096,11 @@ schema is `supabase/schemas/search.sql`.
 - **Keyword half:** a generated `tsvector` column (English) over the headings
   and text, with a GIN index.
 - **Semantic half:** a `vector(384)` column (gte-small, normalized, inner
-  product) with an HNSW index. `hybrid_search` turns on pgvector's iterative
-  index scans, so when RLS filters out the nearest passages (other people's),
-  the scan keeps going instead of coming back short.
+  product) with an HNSW index. Up to 5,000 passages in the projects searched
+  are all compared, which is exact and, for so few, quicker. In more than that
+  the index finds the nearest. It holds everyone's passages, so pgvector's
+  iterative index scans are on: when the nearest are other people's, the scan
+  keeps going instead of coming back short.
 - **Fusion:** the documented `hybrid_search` SQL function, Reciprocal Rank
   Fusion over both result lists, up to 30 passages with their file paths. It
   runs as the caller, so RLS limits results to projects the user can read:
@@ -1106,6 +1108,15 @@ schema is `supabase/schemas/search.sql`.
   second RLS check. Given a project, both halves search only that project
   before they are cut to size, so the files panel's search finds a project's
   matches however many other projects the person has.
+- **Ranked past RLS, unlike the documented function.** Postgres checks a policy
+  before any condition that is not leakproof, and a `tsquery` match is not. So
+  under RLS the keyword half cannot use its index: each search read every
+  passage the person had, and in a large account that took seconds.
+  `private.search_passages`, a security definer function, therefore ranks both
+  halves for `hybrid_search`. It looks only in the projects that
+  `private.readable_project_ids()`, which the policies use too, gives for the
+  caller, and it returns ids and ranks, no text. `hybrid_search` then reads
+  those passages as the caller, so RLS still checks every result.
 - **Automatic embeddings:** Supabase's documented pattern. A trigger on
   `project_files` queues a note, diagram or drawing in the `file_passages` pgmq
   queue when it is saved or renamed. A pg_cron job every 10 seconds sends batches to
@@ -3597,9 +3608,11 @@ pull request.
 Every spec takes `test` and `expect` from `tests/browser/fixtures.ts`, so a
 test fails when the app shows an error it did not expect, even one gone by the
 time the test ends: an uncaught exception in any page or frame, or an alert or
-a failed save or sync status on screen. A test that shows an error on purpose
-says so with `appErrors.expect("<part of its text>")`. Console errors are not
-checked: failed requests log them, and offline journeys make those on purpose.
+a failed save or sync status on screen. What the browser or Playwright reports
+by itself does not count (`notTheApps` there). A test that shows an error on
+purpose says so with `appErrors.expect("<part of its text>")`. Console errors
+are not checked: failed requests log them, and offline journeys make those on
+purpose.
 
 Database changes are verified on that throwaway stack, then auth and function
 changes on the hosted project after they deploy.
