@@ -1,5 +1,5 @@
-import type { McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
-import { z } from 'npm:zod@4.4.3'
+import type { McpServer } from 'npm:@modelcontextprotocol/server@2.3.1'
+import { z } from 'npm:zod@4.6.7'
 
 import { FILE_VIEW_META, MCP_APP_MIME_TYPE } from './fileView.ts'
 import { path, projectId } from './projects.ts'

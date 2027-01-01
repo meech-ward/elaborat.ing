@@ -1,4 +1,4 @@
-import { z } from 'npm:zod@4.4.3'
+import { z } from 'npm:zod@4.6.7'
 import { extractPassages } from '../_shared/passages.ts'
 
 // Turns queued files into passages with embeddings. The database queues a job

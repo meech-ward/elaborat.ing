@@ -1,4 +1,4 @@
-import { z } from 'npm:zod@4.5.4'
+import { z } from 'npm:zod@4.6.7'
 import { ImageAssetSchema, imageDataURL, imageDigest } from '../../../src/features/images/types.ts'
 import { inspectImage } from '../../../src/features/images/format.ts'
 import { parseReadingChoices } from '../../../src/features/appearance/reading.ts'

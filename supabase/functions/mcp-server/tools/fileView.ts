@@ -1,7 +1,7 @@
-import type { CallToolResult, McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
+import type { CallToolResult, McpServer } from 'npm:@modelcontextprotocol/server@2.3.1'
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.108.2'
 import LZString from 'npm:lz-string@1.5.0'
-import { z } from 'npm:zod@4.4.3'
+import { z } from 'npm:zod@4.6.7'
 
 import { noteSyntaxProblems, withSyntaxAdvice } from './noteSyntax.ts'
 import { COMPONENTS_META_KEY, componentEditors, componentSources, sharedWithUser } from './componentSources.ts'
@@ -38,9 +38,10 @@ import type { ToolContext } from './types.ts'
 // https://developers.openai.com/apps-sdk/mcp-apps-in-chatgpt
 
 /** Change the URI when the HTML changes: hosts cache the view by it. */
-export const FILE_VIEW_URI = 'ui://elaborating/file-view-v89.html'
+export const FILE_VIEW_URI = 'ui://elaborating/file-view-v90.html'
 /** Earlier URIs still served, with the current HTML, until hosts refresh the tool list. */
 const OLD_FILE_VIEW_URIS = [
+  'ui://elaborating/file-view-v89.html',
   'ui://elaborating/file-view-v88.html',
   'ui://elaborating/file-view-v87.html',
   'ui://elaborating/file-view-v86.html',

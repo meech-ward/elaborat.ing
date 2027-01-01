@@ -11,8 +11,8 @@
 // (supabase/schemas/events.sql), which check it all again. The database
 // queues matching comments and the send-events function delivers them.
 
-import { type McpServer, ProtocolError, type ServerCapabilities } from 'npm:@modelcontextprotocol/server@2.0.0'
-import { z } from 'npm:zod@4.4.3'
+import { type McpServer, ProtocolError, type ServerCapabilities } from 'npm:@modelcontextprotocol/server@2.3.1'
+import { z } from 'npm:zod@4.6.7'
 
 import { callbackProblem, type Post } from '../_shared/callbacks.ts'
 import {

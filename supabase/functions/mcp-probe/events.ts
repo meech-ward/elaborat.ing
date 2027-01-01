@@ -8,8 +8,8 @@
 // reaches the host. Each step writes one structured log line.
 // https://developers.openai.com/plugins/build/mcp-events
 
-import { ProtocolError } from 'npm:@modelcontextprotocol/server@2.0.0'
-import { z } from 'npm:zod@4.4.3'
+import { ProtocolError } from 'npm:@modelcontextprotocol/server@2.3.1'
+import { z } from 'npm:zod@4.6.7'
 
 import { CallbackError, callbackProblem, type Post } from '../_shared/callbacks.ts'
 import {

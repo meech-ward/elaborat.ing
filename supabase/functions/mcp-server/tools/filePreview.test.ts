@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1.0.19'
-import { Client } from 'npm:@modelcontextprotocol/client@2.0.0'
-import { type CallToolResult, InMemoryTransport, McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
+import { Client } from 'npm:@modelcontextprotocol/client@2.3.1'
+import { type CallToolResult, InMemoryTransport, McpServer } from 'npm:@modelcontextprotocol/server@2.3.1'
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.108.2'
 import { FULL_PREVIEW_REGION, MAX_PREVIEW_PNG_BYTES, PREVIEW_PROFILE } from '../../../../src/agent-preview/protocol.ts'
 import { filePreviewPayload, registerFilePreview } from './filePreview.ts'

@@ -1,5 +1,5 @@
-import type { McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
-import { z } from 'npm:zod@4.4.3'
+import type { McpServer } from 'npm:@modelcontextprotocol/server@2.3.1'
+import { z } from 'npm:zod@4.6.7'
 
 import { COMPONENTS_META_KEY, componentEditors, componentSources, sharedWithUser } from './componentSources.ts'
 import { FILE_VIEW_URI, MAX_META_CHARS, fileUrl, projectUrl } from './fileView.ts'
