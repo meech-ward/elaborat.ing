@@ -2,13 +2,12 @@
 
 ## Integration status
 
-The integration branch `codex/c6-ios` incorporates the website at
-`465d6f2e` from [#92](https://github.com/meech-ward/elaborat.ing/pull/92).
-The branch is ready for comparison with that revision. A commit on main
-does not establish what is serving traffic. Wait for confirmation that
-the web release is live and working, then have the website owner review
-the web diff before approving the pull request. A push to main releases
-the site. Keep publication and any later mobile preview update separate.
+The integration branch `codex/c6-ios` incorporates the web release from
+[#92](https://github.com/meech-ward/elaborat.ing/pull/92) and the package
+updates from [#95](https://github.com/meech-ward/elaborat.ing/pull/95)
+at `49d7df0b`. Review the branch against that revision. Keep
+[#94](https://github.com/meech-ward/elaborat.ing/pull/94) open until the
+maintainer approves merging. A merge into main releases the site.
 
 ### Database and functions
 
@@ -16,12 +15,15 @@ the site. Keep publication and any later mobile preview update separate.
   and `20261231032222`, schema definitions and matching `share` function.
   The old staging patches and migration instructions are obsolete. There
   is no SQL, permission or sharing service change to apply from this branch.
-- The only function file changed here is the generated
-  `supabase/functions/mcp-server/tools/cardEditorScript.ts`. It points the
-  chat card to the new editor modules. The matching `public/chat-card`
-  assets and retained build list come from `bun run build:chat-card`
-  with the web release's build history. Keep the script and assets together.
-  No change to MCP handlers, authentication or deployment targets.
+- In `supabase/functions/mcp-server/tools/`, `fileView.ts` advertises
+  `ui://elaborating/file-view-v91.html` so chat clients request the changed
+  page. It still serves v90 and earlier names to clients with cached tool
+  lists. The generated `cardEditorScript.ts` points to the editor modules
+  in `public/chat-card/`. Keep the script and assets together.
+- Commit the merge from main **before** running `bun run build:chat-card`.
+  The build reads the retained asset list from HEAD and removes unlisted
+  files. Check that every file from the first build in main's
+  `public/chat-card/builds.json` still exists with the same contents.
 - Database and function releases go through main only. Keep the existing
   release order. The insert-only recorder and conditional role writer must
   be available before clients depend on them. Verify service compatibility
@@ -33,9 +35,9 @@ Run these from the proposed integration head to review the exact web and
 server changes independently of later advances on main.
 
 ```sh
-git diff --stat 465d6f2e...HEAD -- index.html src shared public scripts package.json
-git diff 465d6f2e...HEAD -- src shared
-git diff --name-status 465d6f2e...HEAD -- supabase public/chat-card
+git diff --stat 49d7df0b...HEAD -- index.html src shared public scripts package.json
+git diff 49d7df0b...HEAD -- src shared
+git diff --name-status 49d7df0b...HEAD -- supabase public/chat-card
 ```
 
 | Area | Browser behavior and installed app differences |
@@ -57,12 +59,9 @@ device checks. Those reports describe their own revisions.
 ### First-paint cost
 
 The installed stylesheet, preferences and file bridge load separately.
-The remaining shared navigation, draft checks and workbench state add
-code to the initial browser load. The integration build measured 233.9 kB
-gzip on sign-in and 363.6 kB on a project. These exceed the previous 233
-and 356 kB limits. Only those two JavaScript limits use the new measurements
-plus the standard 5% allowance (246 and 382 kB). CSS and every other limit
-stay at the web release values. The heavy-library check still applies.
+Use the unchanged budgets from #95. The sign-in JavaScript limit is
+246 kB gzip and the project limit is 375 kB. Run `bun run build:visualize`
+and `bun run check:bundle` to check the entry sizes and heavy libraries.
 
 ## Website review checklist
 
