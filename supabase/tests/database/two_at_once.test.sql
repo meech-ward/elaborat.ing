@@ -87,6 +87,29 @@ select pg_temp.request('first', 'owner', pg_temp.save('[{"op":"put","path":"a.md
   {"op":"put","path":"c.md","content":"C\n"},{"op":"put","path":"d.md","content":"D\n"}]'));
 select is(pg_temp.answer('first'), 'OK', 'A project with four notes');
 
+-- Two saves that find a timer off: the second does not wait for the first to end.
+-- The check that runs once a minute would change the timer in between.
+select pg_temp.setup('select cron.alter_job(jobid, active => false)::text from cron.job where jobname = ''check-timers''');
+select pg_temp.setup('select cron.alter_job(jobid, active => false)::text from cron.job where jobname = ''process-file-passages''');
+select pg_temp.request('first', null, 'select private.start_timer(''process-file-passages'')::text');
+select ok(not pg_temp.waits('first'), 'A save turns the timer on');
+select pg_temp.request('second', null, 'select private.start_timer(''process-file-passages'')::text');
+select ok(not pg_temp.waits('second'), 'Another does not wait for it');
+select is(pg_temp.answer('second'), 'OK', 'and is done before the first');
+select is(pg_temp.answer('first'), 'OK', 'The first is done');
+select is((select active from cron.job where jobname = 'process-file-passages'), true, 'The timer is on');
+-- Something else holds the timer's row for longer than a save may wait.
+select pg_temp.setup('select cron.alter_job(jobid, active => false)::text from cron.job where jobname = ''process-file-passages''');
+select dblink_exec('holder', 'begin');
+select * from dblink('holder', 'select cron.alter_job(jobid, active => false)::text from cron.job where jobname = ''process-file-passages''') as t(x text);
+select dblink_exec('first', 'set lock_timeout = ''200ms''; set client_min_messages = error');
+select pg_temp.request('first', null, 'select private.start_timer(''process-file-passages'')::text');
+select ok(pg_temp.waits('first'), 'A save finds the timer locked');
+select is(pg_temp.answer('first'), 'OK', 'and goes on without it');
+select dblink_exec('holder', 'rollback');
+select dblink_exec('first', 'reset lock_timeout; reset client_min_messages');
+select pg_temp.setup('select cron.alter_job(jobid, active => true)::text from cron.job where jobname = ''check-timers''');
+
 -- One person, two tabs: whatever counts as a save takes the person's counter
 -- first and the project after it. Someone else holds the project for a moment.
 create function pg_temp.crossed(first_query text, second_query text, what text) returns setof text language plpgsql as $$

@@ -310,7 +310,7 @@ select ok((select status = 'pending' from public.drawing_previews where file_id 
 update public.project_files set path = 'sketch.txt', version = 5 where id = 'aaaaaaaa-1000-4000-8000-000000000004';
 select is((select count(*) from public.drawing_previews where file_id = 'aaaaaaaa-1000-4000-8000-000000000004'), 0::bigint, 'Renaming to unsupported content removes its derived artifact');
 
--- Backfill is performed by claim, not top-level DML in declarative schemas.
+-- Backfill is an hourly job, not top-level DML in declarative schemas.
 create temporary table preview_count_before_backfill as select count(*) as n from public.drawing_previews;
 alter table public.project_files disable trigger queue_changed_drawing_previews;
 insert into public.project_files(id, project_id, path, content, version) values
@@ -321,9 +321,12 @@ insert into public.project_files(id, project_id, path, content, version)
   from generate_series(1, 30) i;
 alter table public.project_files enable trigger queue_changed_drawing_previews;
 update private.drawing_preview_jobs set due_at = clock_timestamp() + interval '1 day';
+select function_privs_are('private', 'queue_missing_drawing_previews', array[]::text[], 'authenticated', array[]::text[], 'People cannot run the backfill');
+select isnt_empty($$select 1 from cron.job where jobname = 'queue-missing-drawing-previews' and schedule = '40 * * * *' and active$$, 'Existing files are looked for once an hour');
+select private.queue_missing_drawing_previews();
 select is(public.claim_drawing_preview_job(), null::jsonb, 'Backfill queues existing files but still honors quiet time');
 select is((select status from public.drawing_previews where file_id = 'aaaaaaaa-1000-4000-8000-000000000007'), 'pending', 'A preexisting root receives a bounded derived row');
-select is((select count(*) from public.drawing_previews) - (select n from preview_count_before_backfill), 25::bigint, 'One claim backfills at most twenty-five roots');
+select is((select count(*) from public.drawing_previews) - (select n from preview_count_before_backfill), 25::bigint, 'One run backfills at most twenty-five roots');
 
 insert into private.drawing_preview_global_usage(day, attempts) values ((clock_timestamp() at time zone 'UTC')::date - 3, 500);
 insert into private.drawing_preview_project_usage(project_id, day, attempts) values

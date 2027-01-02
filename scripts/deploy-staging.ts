@@ -2,7 +2,6 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { parseEnv } from "node:util"
-import { parseConfigFileTextToJson } from "typescript"
 import { provisionImageBucket } from "./provision-image-bucket"
 
 const PRODUCTION_PROJECT = "njxjkmtvconypwujbiur"
@@ -76,9 +75,10 @@ export function stagingDeploymentEnvironment(environment: Environment, settings?
 }
 
 export function validateStagingWorker(raw: string, settings: StagingSettings): void {
-  const parsed = parseConfigFileTextToJson("wrangler.jsonc", raw)
-  if (parsed.error) throw new Error("Could not read the staging Worker configuration.")
-  const config = parsed.config
+  // Typed loosely: the checks below are the point of this function.
+  // eslint-disable-next-line typescript/no-explicit-any
+  let config: any
+  try { config = Bun.JSONC.parse(raw) } catch { throw new Error("Could not read the staging Worker configuration.") }
   const staging = config?.env?.staging
   const routes = staging?.routes
   if (settings.appOrigin !== STAGING_APP_ORIGIN || !staging || staging.name !== STAGING_WORKER_NAME || staging.name === config.name ||

@@ -24,7 +24,7 @@ planned work: never describe something as working until it is built and tested.
 | Backend | Supabase: Postgres with RLS, Auth, Realtime, Edge Functions. Supabase CLI 3.6.0 (`bunx supabase@3.6.0`). |
 | Frontend hosting | Cloudflare Workers static assets, configured in `wrangler.jsonc` |
 | Offline | vite-plugin-pwa with Workbox's generated service worker |
-| Checks | ESLint, `tsc`, Bun tests; Playwright with axe in Chromium and Firefox against production builds |
+| Checks | Oxlint, `tsc` from TypeScript 7, Bun tests; Playwright with axe in Chromium and Firefox against production builds |
 
 ## Commands
 

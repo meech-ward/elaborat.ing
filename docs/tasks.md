@@ -102,6 +102,28 @@ cooperating host or a service that coordinates layout. The existing host
 policy declares no new frame or connection origins.
 [Diagram worker and isolation](architecture.md#agents-mcp)
 
+## T68: settle the 18 React findings that only Oxlint reports
+
+**Status:** Ready
+
+Lint moved from ESLint to Oxlint with the same rules. Oxlint's own React
+Compiler checks report 18 findings in three components where ESLint's plugin
+reported none, so `.oxlintrc.json` turns those rules off for those three files
+and they are checked as they were before. Nothing about the components changed.
+
+- `src/features/workbench/WorkspaceSession.tsx`: `react/refs` at lines 2228
+  (three), 2231 (two), 2326 and 2351; `react/set-state-in-effect` at 390, 536,
+  1279, 2004 and 2023; `react/immutability` at 876 and 1827;
+  `react/preserve-manual-memoization` at 832 and 866.
+- `src/features/file-history/FileHistoryView.tsx`: `react/immutability` at 101.
+- `src/features/host-probe/EmbedProbePage.tsx`: `react/purity` at 228, a
+  `new Date()` while rendering, which ESLint's rule did not count.
+
+The line numbers are from the change that added this task. To see the findings
+today, remove the three entries under `overrides` in `.oxlintrc.json` and run
+`bun run lint`. Fix each one, or disable that line with the reason it is safe.
+Done when the three entries are gone and lint passes.
+
 ## Done
 
 The [app-wide progressive loading requirement](progressive-loading.md) applies
@@ -748,7 +770,8 @@ See the scope for exact evidence and remaining host-specific checks.
 - A very long note (over about 500 kB of MDX or 1 MB of Markdown) never becomes
   searchable: splitting it into passages (`extractPassages`) uses up a worker's 2 s
   of CPU before anything is kept, and it is tried again every 5 minutes without an
-  end. Split it in parts over several requests, or set it aside after some tries.
+  end, which also keeps the search timer on. Split it in parts over several requests,
+  or set it aside after some tries.
 - During a large import a small edit is found after one to six minutes, since its
   job waits behind the import's (`docs/architecture.md`, Automatic embeddings).
   Edits could have a lane of their own: a mark in the queued message, which
@@ -1217,6 +1240,27 @@ matters.
   `tests/browser/rendered-undo.spec.ts`, "undo and redo show the place they
   changed" can find the page scrolled away again right after Undo brought the
   place into view (about 1 run in 50). That one may be the app's.
+- `escape-string-regexp` 4.0.0 is a devDependency only to keep the install layout
+  that ESLint left. Without it Bun installs one shared copy of version 5 for
+  `mdast-util-find-and-replace` and `mdast-util-frontmatter` in place of two, the
+  bundle carries that function once instead of twice, and the chat card has to
+  be built again as a new version. Remove the line with the next chat card build.
+- Oxlint runs only the rules ESLint had. For the two plugins in use, its
+  `correctness` category would add 36 findings: 28 `no-control-regex`, 5
+  `react/jsx-key`, and one each of `no-useless-escape`, `react/no-children-prop`
+  and `no-unsafe-optional-chaining`. Four type-aware rules, which need
+  `oxlint-tsgolint`, would add 55: `no-misused-promises` 29, `no-floating-promises`
+  11 (10 of them in tests), `switch-exhaustiveness-check` 9 and `only-throw-error`
+  6. Decide which to turn on. The Expo app in `mobile/` keeps ESLint and
+  TypeScript 6.
+- `third-party-notices.txt` lists the same entries in an order that can differ
+  between two builds of one commit, and `sw.js` changes with it, so a build can
+  ask browsers to update when nothing changed. Sort the entries that Vite's
+  `build.license` writes.
+- `bun run test` leaves `supabase/functions/mcp-server/tools/previewManifest.ts`
+  modified, because a test runs a build that rewrites it, until the next
+  `bun run build` puts it back. CI checks the file before the tests, so it only
+  shows locally. Keep test builds from writing into the repository.
 
 ## Earlier work
 

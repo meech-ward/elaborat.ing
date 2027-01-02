@@ -439,6 +439,7 @@ before that record is closed.
 `bun run lint` in `mobile/` (or `bun run lint:mobile` at the repository root)
 uses Expo SDK 58's ESLint configuration plus typed `no-floating-promises` and
 `no-misused-promises` against the app's strict TypeScript project. CI runs it
-in the mobile job after the pinned install. The web job retains its own
-configuration. ESLint 9.39.5 and typescript-eslint 8.69.0 match the repository
-toolchain; the latter declares support for TypeScript 6.0.3.
+in the mobile job after the pinned install. The web uses Oxlint and
+TypeScript 7 instead. ESLint 9.39.5 and typescript-eslint 8.69.0 are installed
+only for this app; the latter declares support for TypeScript 6.0.3, which the
+app keeps.
