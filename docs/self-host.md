@@ -292,11 +292,10 @@ whenever you change `config.toml`.
 Saving a note, diagram or drawing queues it. The database reads `project_url` and
 `embed_secret_key` from Vault and sends the file to the `embed` function, at once
 after a quiet while and otherwise every 10 seconds with the others that wait. The
-function splits files into passages and embeds them with
-Supabase's built-in `gte-small` model: no API key and no extra service. Nothing
-runs while no file waits. Until both Vault secrets exist,
-files wait in the queue and search finds nothing; they are indexed once the
-secrets are there.
+function splits files into passages and embeds them with Supabase's built-in
+`gte-small` model: no API key and no extra service. The function is not called
+while no file waits. Until both Vault secrets exist, files wait in the queue and
+search finds nothing; they are indexed once the secrets are there.
 
 ### Agents: the OAuth server
 

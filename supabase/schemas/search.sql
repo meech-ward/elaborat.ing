@@ -28,7 +28,8 @@ create table public.file_passages (
   fts tsvector generated always as (to_tsvector('english', headings || ' ' || content)) stored,
   -- gte-small: 384 dimensions, normalized, so inner product ranks like cosine.
   -- In half precision, 2 bytes a dimension and not 4: half the size here and in
-  -- the index, which keeps its own copy, for the same results.
+  -- the index, which keeps its own copy. The results hardly change
+  -- (docs/architecture.md, Semantic half).
   embedding extensions.halfvec(384) not null,
   constraint file_passages_file_ordinal_key unique (file_id, ordinal),
   constraint file_passages_span check (start_offset >= 0 and end_offset >= start_offset)
