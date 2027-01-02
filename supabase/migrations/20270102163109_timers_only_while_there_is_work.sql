@@ -113,6 +113,50 @@ begin
 end;
 $function$;
 
+CREATE OR REPLACE FUNCTION private.process_file_passages (
+  batch_size           integer DEFAULT 10,
+  max_requests         integer DEFAULT 10,
+  timeout_milliseconds integer DEFAULT 300000
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  project_url text := (select decrypted_secret from vault.decrypted_secrets where name = 'project_url');
+  secret_key text := (select decrypted_secret from vault.decrypted_secrets where name = 'embed_secret_key');
+  waiting pgmq.message_record[];
+  latest bigint[];
+  batch jsonb;
+begin
+  if project_url is null or secret_key is null then
+    return;
+  end if;
+  waiting := array(select job from pgmq.read('file_passages', timeout_milliseconds / 1000, max_requests * batch_size) as job);
+  -- A job is for the file as it is now. So of several for one file, as someone
+  -- typing leaves, the last one is enough.
+  latest := array(select max(job.msg_id) from unnest(waiting) as job group by job.message ->> 'fileId');
+  perform pgmq.delete('file_passages', job.msg_id) from unnest(waiting) as job where job.msg_id <> all (latest);
+  for batch in
+    select jsonb_agg(job.message || jsonb_build_object('jobId', job.msg_id))
+    from (
+      select message, msg_id, ntile(max_requests) over (order by msg_id) as batch_number
+      from unnest(waiting)
+      where msg_id = any (latest)
+    ) as job
+    group by job.batch_number
+  loop
+    perform net.http_post(
+      url => project_url || '/functions/v1/embed',
+      headers => jsonb_build_object('Content-Type', 'application/json', 'apikey', secret_key),
+      body => batch,
+      timeout_milliseconds => timeout_milliseconds
+    );
+  end loop;
+end;
+$function$;
+
 CREATE OR REPLACE FUNCTION private.queue_drawing_preview (
   target_file uuid
 )
