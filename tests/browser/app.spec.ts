@@ -51,6 +51,29 @@ test("the error check catches a planted error banner and exception", async ({ pa
   expect(appErrors.unexpected()).toEqual([])
 })
 
+// Every browser tells the page, but only WebKit tells Playwright too, so the phones run this as well.
+test("a size told a frame later is not an error, and an exception after it is", { tag: "@mobile-parity" }, async ({ page, appErrors }) => {
+  await page.goto(APP_URL)
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible()
+  const said = await page.evaluate(() => new Promise<string>((resolve) => {
+    window.addEventListener("error", (event) => {
+      resolve(event.message)
+      setTimeout(() => {
+        throw new Error("A planted exception.")
+      })
+    }, { once: true })
+    const box = document.createElement("div")
+    box.style.height = "10px"
+    document.body.append(box)
+    new ResizeObserver(() => {
+      if (box.offsetHeight < 30) box.style.height = "30px"
+    }).observe(box)
+  }))
+  expect(said).toContain("ResizeObserver loop")
+  await expect.poll(() => appErrors.unexpected().map((error) => error.text)).toEqual(["Error: A planted exception."])
+  appErrors.expect("A planted exception.")
+})
+
 // Page zoom is off on phones and tablets (docs/architecture.md).
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
