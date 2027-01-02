@@ -1095,8 +1095,12 @@ schema is `supabase/schemas/search.sql`.
   `public.file_passages` with their headings and their offsets in the file.
 - **Keyword half:** a generated `tsvector` column (English) over the headings
   and text, with a GIN index.
-- **Semantic half:** a `vector(384)` column (gte-small, normalized, inner
-  product) with an HNSW index. Up to 5,000 passages in the projects searched
+- **Semantic half:** a `halfvec(384)` column (gte-small, normalized, inner
+  product) with an HNSW index. Half precision halves the vectors, which are
+  stored twice, in the table and in the index, and hardly changes what is found:
+  for 200 questions to 17,000 passages of public documentation, 99.5% of the ten
+  results an exact search in full precision shows, and it was 99.6% before. Up to
+  5,000 passages in the projects searched
   are all compared, which is exact and, for so few, quicker. In more than that
   the index finds the nearest. It holds everyone's passages, so pgvector's
   iterative index scans are on: when the nearest are other people's, the scan
@@ -1119,8 +1123,10 @@ schema is `supabase/schemas/search.sql`.
   those passages as the caller, so RLS still checks every result.
 - **Automatic embeddings:** Supabase's documented pattern. A trigger on
   `project_files` queues a note, diagram or drawing in the `file_passages` pgmq
-  queue when it is saved or renamed. A pg_cron job every 10 seconds sends batches to
-  the `embed` Edge Function, which reads each file through a direct database
+  queue when it is saved or renamed. The first save in a while is sent to the
+  `embed` Edge Function at once, and a pg_cron job sends batches every 10 seconds
+  while files wait ([Background work](#background-work)). The function reads each
+  file through a direct database
   connection, embeds its passages, and in one transaction replaces the file's
   passages and deletes the job. If the file changed after it was read, it writes
   nothing, because a newer job is already queued. Jobs that fail come back when
@@ -1164,6 +1170,37 @@ Back and a reload keep it. It changes in place once typing pauses, because a
 browser limits how often a page may change its address. When a result opens,
 the place in the results is kept in that history entry. The router's own
 scroll restoration stays off: it would move the explorer off the open file.
+
+## Background work
+
+**Decision:** a timer runs only while there is work for it. The schema is
+`supabase/schemas/background_work.sql`.
+
+Search and drawing previews are prepared after a save, by Edge Functions that the
+database calls. Supabase's pattern for that is a pg_cron job that looks for work
+every few seconds, all day. Here that job is off until a save turns it on, in the
+save's own transaction (`private.start_timer`). Once a minute
+`private.check_timers` turns each timer on or off by whether work waits for it.
+That covers what no save starts: a retry whose time has come, or a save whose
+timer another save was turning on and then failed.
+
+- **Why there is a timer at all.** The obvious alternative is that each finished
+  request starts the next. But a worker that makes embeddings is often killed at
+  its CPU limit, and then starts nothing. A timer goes on however a worker ends.
+- **Why not every save starts a request.** Someone typing saves one note again and
+  again. The timer makes one request of those saves. Only the first save in a while
+  is sent at once, so a single change does not wait for the timer. A drawing's
+  picture waits until the drawing has been left alone for five seconds, so there
+  the timer is enough.
+- **A save never waits for this or fails over it.** Turning a timer on locks its
+  row until the save commits, so a save that finds another one doing that leaves
+  it to that one. An error here is a warning in the log, and the file stays queued.
+- **The log.** pg_cron adds a line to `cron.job_run_details` for every run and
+  deletes none. A daily job keeps a week of them, as Supabase's guide does.
+
+Work that needs no timer of seconds keeps a plain schedule: comment events are
+sent by the comment itself and swept once a minute, live notes are swept once a
+minute, images and missing drawing previews are looked for once an hour.
 
 ## Comments
 
@@ -1633,7 +1670,9 @@ The production server's tools are unchanged.
     build and profile. A valid stored PNG keeps its reported build and remains
     readable until relevant saved inputs change; bulk renderer refresh is a
     separate follow-up.
-  - **Scheduling:** the background `drawing-previews` Edge Function claims
+  - **Scheduling:** while a drawing is due, the database wakes the background
+    `drawing-previews` Edge Function every five seconds
+    ([Background work](#background-work)). The function claims
     the latest generation after five quiet seconds, with at least ten seconds
     between starts for a file and one per-file lease. Database claims enforce
     at most two active leased background jobs globally, 500 attempts per day

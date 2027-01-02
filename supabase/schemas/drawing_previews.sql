@@ -142,7 +142,7 @@ returns boolean language sql immutable set search_path = '' as $$
 $$;
 revoke all on function private.is_drawing_preview_path(text) from public, anon, authenticated;
 
--- Called only by the file trigger or bounded worker backfill. Keep an old
+-- Called only by the file trigger or the bounded hourly backfill. Keep an old
 -- in-flight lease reserved until acknowledgement/expiry, even after updates.
 create function private.queue_drawing_preview(target_file uuid)
 returns void language plpgsql security definer set search_path = '' as $$
@@ -177,6 +177,7 @@ begin
       project_id = excluded.project_id, file_version = excluded.file_version,
       generation = excluded.generation, status = 'pending', png = null, metadata = null,
       error_code = null, message = null, updated_at = clock_timestamp();
+  perform private.start_timer('process-drawing-previews');
 exception when foreign_key_violation then
   -- A root deleted concurrently with backfill needs no artifact or job.
   return;
@@ -266,15 +267,6 @@ begin
     (select day from private.drawing_preview_global_usage where day < today - 2 order by day limit 500);
   delete from private.drawing_preview_project_usage where (project_id, day) in
     (select project_id, day from private.drawing_preview_project_usage where day < today - 2 order by day, project_id limit 500);
-
-  -- Existing files are backfilled in bounded batches, without schema DML.
-  for candidate in
-    select f.id from public.project_files f
-    where f.kind = 'text' and private.is_drawing_preview_path(f.path)
-      and (not exists (select 1 from public.drawing_previews p where p.file_id = f.id)
-        or not exists (select 1 from private.drawing_preview_jobs j where j.file_id = f.id))
-    order by f.id limit 25
-  loop perform private.queue_drawing_preview(candidate.id); end loop;
 
   -- Abandoned work consumes an attempt. Superseded leases release their slot
   -- without changing the new generation's pending state or retry count.
@@ -475,6 +467,26 @@ $$;
 revoke all on function public.release_drawing_preview_lease(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.release_drawing_preview_lease(uuid, uuid) to service_role;
 
+-- Files older than this pipeline, or restored without their triggers, are
+-- backfilled in bounded batches, without schema DML. This reads every file, so
+-- it runs once an hour and not with each wake: 25 an hour are more than the
+-- daily attempts allow anyway.
+create function private.queue_missing_drawing_previews()
+returns void language plpgsql security definer set search_path = '' as $$
+declare candidate record;
+begin
+  for candidate in
+    select f.id from public.project_files f
+    where f.kind = 'text' and private.is_drawing_preview_path(f.path)
+      and (not exists (select 1 from public.drawing_previews p where p.file_id = f.id)
+        or not exists (select 1 from private.drawing_preview_jobs j where j.file_id = f.id))
+    order by f.id limit 25
+  loop perform private.queue_drawing_preview(candidate.id); end loop;
+end;
+$$;
+revoke all on function private.queue_missing_drawing_previews() from public, anon, authenticated;
+select cron.schedule('queue-missing-drawing-previews', '40 * * * *', $$select private.queue_missing_drawing_previews()$$);
+
 create function private.wake_drawing_previews()
 returns void language plpgsql security definer set search_path = '' as $$
 declare project_url text := (select decrypted_secret from vault.decrypted_secrets where name = 'project_url');
@@ -493,17 +505,12 @@ begin
   if not exists (select 1 from private.drawing_preview_jobs j
     left join private.drawing_preview_project_usage u on u.project_id = j.project_id and u.day = today
     where j.due_at <= stamp and (j.lease_token is null or j.lease_expires_at <= stamp)
-      and coalesce(u.attempts, 0) < settings.project_daily)
-    and not exists (select 1 from public.project_files f
-      left join private.drawing_preview_project_usage u on u.project_id = f.project_id and u.day = today
-      where f.kind = 'text' and private.is_drawing_preview_path(f.path)
-        and coalesce(u.attempts, 0) < settings.project_daily
-        and (not exists (select 1 from public.drawing_previews p where p.file_id = f.id)
-          or not exists (select 1 from private.drawing_preview_jobs j where j.file_id = f.id))) then return; end if;
+      and coalesce(u.attempts, 0) < settings.project_daily) then return; end if;
   perform net.http_post(url => project_url || '/functions/v1/drawing-previews',
     headers => jsonb_build_object('Content-Type', 'application/json', 'apikey', secret_key),
     body => '{}'::jsonb, timeout_milliseconds => 55000);
 end;
 $$;
 revoke all on function private.wake_drawing_previews() from public, anon, authenticated;
+-- On only while a drawing is due (background_work.sql).
 select cron.schedule('process-drawing-previews', '5 seconds', $$select private.wake_drawing_previews()$$);

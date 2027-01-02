@@ -167,6 +167,14 @@ Realtime's own source in `supabase/realtime`.
   optional), a queueing trigger, a cron job every 10 seconds and an `embed` Edge
   Function. The guide assumes an integer `id` key; adapt the payload for uuids.
   [Automatic embeddings](https://supabase.com/docs/guides/ai/automatic-embeddings)
+- **pg_cron logs every run** in `cron.job_run_details` and never deletes a line,
+  and the setting that turns this off needs a restart. Supabase's guide schedules a
+  daily job that keeps seven days. A run that turns off its own job can be logged
+  as failed ("job canceled"), so another job has to do that.
+  [Cron](https://supabase.com/docs/guides/cron/quickstart),
+  [pg_cron](https://github.com/citusdata/pg_cron)
+- **One statement may run for two minutes** as `postgres`, also in a migration.
+  [Timeouts](https://supabase.com/docs/guides/database/postgres/timeouts)
 - **Functions the database calls** (from pg_cron) use `verify_jwt = false`
   plus a secret key checked in the function, with the key stored in Vault.
   [Function auth](https://supabase.com/docs/guides/functions/auth),

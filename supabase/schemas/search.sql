@@ -27,14 +27,17 @@ create table public.file_passages (
   end_offset integer not null,
   fts tsvector generated always as (to_tsvector('english', headings || ' ' || content)) stored,
   -- gte-small: 384 dimensions, normalized, so inner product ranks like cosine.
-  embedding extensions.vector(384) not null,
+  -- In half precision, 2 bytes a dimension and not 4: half the size here and in
+  -- the index, which keeps its own copy. The results hardly change
+  -- (docs/architecture.md, Semantic half).
+  embedding extensions.halfvec(384) not null,
   constraint file_passages_file_ordinal_key unique (file_id, ordinal),
   constraint file_passages_span check (start_offset >= 0 and end_offset >= start_offset)
 );
 
 create index file_passages_project_id_idx on public.file_passages (project_id);
 create index file_passages_fts_idx on public.file_passages using gin (fts);
-create index file_passages_embedding_idx on public.file_passages using hnsw (embedding extensions.vector_ip_ops);
+create index file_passages_embedding_idx on public.file_passages using hnsw (embedding extensions.halfvec_ip_ops);
 
 alter table public.file_passages enable row level security;
 
@@ -55,7 +58,7 @@ create policy "People can read passages in their projects"
 create table private.passage_embeddings (
   file_id uuid not null references public.project_files (id) on delete cascade,
   input_hash text not null,
-  embedding extensions.vector(384) not null,
+  embedding extensions.halfvec(384) not null,
   primary key (file_id, input_hash)
 );
 
@@ -76,6 +79,16 @@ begin
   if (new.kind = 'text' and private.is_searchable_path(new.path))
     or (tg_op = 'UPDATE' and old.kind = 'text' and private.is_searchable_path(old.path)) then
     perform pgmq.send('file_passages', jsonb_build_object('fileId', new.id));
+    -- The first save in a while is sent at once. The timer sends those that
+    -- follow together, so someone typing does not cause a request per save.
+    if private.start_timer('process-file-passages') then
+      begin
+        perform private.process_file_passages();
+      exception when others then
+        -- The save goes on, and the timer tries again.
+        raise warning 'Sending saved files to the embed function failed: %', sqlerrm;
+      end;
+    end if;
   end if;
   return null;
 end;
@@ -107,10 +120,11 @@ select pgmq.create('file_passages');
 
 -- Sends queued files to the `embed` Edge Function in batches, spread over as
 -- many requests as may go at once: a worker makes about three embeddings
--- however many files it is sent. pg_cron runs it every 10 seconds. A job stays hidden while its batch is processed and comes
--- back if the function fails, so failed jobs retry. Until the project URL and
--- a secret key for the function are in Vault (see docs/architecture.md), jobs
--- wait in the queue.
+-- however many files it is sent. A save after a quiet while runs it, and then
+-- pg_cron every 10 seconds while files wait (background_work.sql). A job stays
+-- hidden while its batch is processed and comes back if the function fails, so
+-- failed jobs retry. Until the project URL and a secret key for the function are
+-- in Vault (see docs/architecture.md), jobs wait in the queue.
 create function private.process_file_passages(
   batch_size integer default 10,
   max_requests integer default 10,
@@ -124,16 +138,24 @@ as $$
 declare
   project_url text := (select decrypted_secret from vault.decrypted_secrets where name = 'project_url');
   secret_key text := (select decrypted_secret from vault.decrypted_secrets where name = 'embed_secret_key');
+  waiting pgmq.message_record[];
+  latest bigint[];
   batch jsonb;
 begin
   if project_url is null or secret_key is null then
     return;
   end if;
+  waiting := array(select job from pgmq.read('file_passages', timeout_milliseconds / 1000, max_requests * batch_size) as job);
+  -- A job is for the file as it is now. So of several for one file, as someone
+  -- typing leaves, the last one is enough.
+  latest := array(select max(job.msg_id) from unnest(waiting) as job group by job.message ->> 'fileId');
+  perform pgmq.delete('file_passages', job.msg_id) from unnest(waiting) as job where job.msg_id <> all (latest);
   for batch in
     select jsonb_agg(job.message || jsonb_build_object('jobId', job.msg_id))
     from (
       select message, msg_id, ntile(max_requests) over (order by msg_id) as batch_number
-      from pgmq.read('file_passages', timeout_milliseconds / 1000, max_requests * batch_size)
+      from unnest(waiting)
+      where msg_id = any (latest)
     ) as job
     group by job.batch_number
   loop
@@ -191,6 +213,7 @@ set hnsw.ef_search = 400
 as $$
 declare
   words tsquery := websearch_to_tsquery('english', query_text);
+  meaning extensions.halfvec(384) := query_embedding;
   project_ids uuid[] := array(
     select readable.project_id
     from private.readable_project_ids() as readable (project_id)
@@ -205,10 +228,10 @@ begin
     nearest := array(
       select found.id
       from (
-        select p.id, p.embedding operator(extensions.<#>) query_embedding as distance
+        select p.id, p.embedding operator(extensions.<#>) meaning as distance
         from public.file_passages p
         where p.project_id = any (project_ids)
-        order by p.embedding operator(extensions.<#>) query_embedding
+        order by p.embedding operator(extensions.<#>) meaning
         limit wanted
       ) as found
       order by found.distance, found.id
@@ -218,7 +241,7 @@ begin
     -- order, without the index.
     nearest := array(
       with compared as materialized (
-        select p.id, p.embedding operator(extensions.<#>) query_embedding as distance
+        select p.id, p.embedding operator(extensions.<#>) meaning as distance
         from public.file_passages p
         where p.project_id = any (project_ids)
       )

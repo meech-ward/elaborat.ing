@@ -252,8 +252,8 @@ bunx supabase@3.6.0 secrets set --yes --remote="$SUPABASE_PROJECT_ID" --env-file
 
 **The database.** `db push` applies `supabase/migrations/` (generated from the
 declarative schema in `supabase/schemas/`): tables, row-level security,
-grants, functions, per-user limits, the search index and its queue, and a
-`pg_cron` job. When it applies migrations it first writes `[db.vault]` to Vault
+grants, functions, per-user limits, the search index and its queue, and the
+`pg_cron` jobs. When it applies migrations it first writes `[db.vault]` to Vault
 from the two `ELABORATING_*` variables. It writes them **only when it applies
 a migration**, so on a project that is already up to date, add or change them
 in the dashboard's SQL editor instead:
@@ -289,13 +289,13 @@ whenever you change `config.toml`.
 
 ### Search and embeddings
 
-Saving a note, diagram or drawing queues it. Every 10 seconds the `pg_cron` job
-reads `project_url` and `embed_secret_key` from Vault and sends waiting files
-to the `embed` function, which splits them into passages and embeds them with
-Supabase's built-in `gte-small` model: no API key and no extra service. It
-calls the function only when files are waiting. Until both Vault secrets exist,
-files wait in the queue and search finds nothing; they are indexed once the
-secrets are there.
+Saving a note, diagram or drawing queues it. The database reads `project_url` and
+`embed_secret_key` from Vault and sends the file to the `embed` function, at once
+after a quiet while and otherwise every 10 seconds with the others that wait. The
+function splits files into passages and embeds them with Supabase's built-in
+`gte-small` model: no API key and no extra service. The function is not called
+while no file waits. Until both Vault secrets exist, files wait in the queue and
+search finds nothing; they are indexed once the secrets are there.
 
 ### Agents: the OAuth server
 
