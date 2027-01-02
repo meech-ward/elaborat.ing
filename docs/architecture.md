@@ -1216,11 +1216,11 @@ timer another save was turning on and then failed.
 - **Why there is a timer at all.** The obvious alternative is that each finished
   request starts the next. But a worker that makes embeddings is often killed at
   its CPU limit, and then starts nothing. A timer goes on however a worker ends.
-- **Why not every save starts a request.** Someone typing saves again and again.
-  The timer sends those saves together. Only the first save in a while is sent at
-  once, so a single change does not wait for the timer. A drawing's picture waits
-  until the drawing has been left alone for five seconds, so there the timer is
-  enough.
+- **Why not every save starts a request.** Someone typing saves one note again and
+  again. The timer makes one request of those saves. Only the first save in a while
+  is sent at once, so a single change does not wait for the timer. A drawing's
+  picture waits until the drawing has been left alone for five seconds, so there
+  the timer is enough.
 - **A save never waits for this or fails over it.** Turning a timer on locks its
   row until the save commits, so a save that finds another one doing that leaves
   it to that one. An error here is a warning in the log, and the file stays queued.

@@ -51,6 +51,26 @@ delete from pgmq.q_file_passages;
 select private.check_timers();
 select is(pg_temp.timers(), 'none', 'and goes off when no file is left');
 
+-- Someone typing saves one note again and again. One request does for all.
+savepoint typing;
+select private.start_timer('process-file-passages');
+delete from pgmq.q_file_passages;
+delete from net.http_request_queue;
+select pg_temp.add('draft.md', '# Draft');
+update public.project_files set content = content || ' more' where path = 'draft.md';
+update public.project_files set content = content || ' words' where path = 'draft.md';
+select pg_temp.add('other.md', '# Other');
+select private.process_file_passages();
+select is(
+  (select string_agg(f.path, ' and ' order by f.path) from net.http_request_queue r, jsonb_array_elements(convert_from(r.body, 'UTF8')::jsonb) job
+    join public.project_files f on f.id = (job ->> 'fileId')::uuid),
+  'draft.md and other.md', 'Three saves of a note are sent once, and another note too');
+select results_eq(
+  $$select msg_id from pgmq.q_file_passages order by 1$$,
+  $$select (job ->> 'jobId')::bigint from net.http_request_queue r, jsonb_array_elements(convert_from(r.body, 'UTF8')::jsonb) job order by 1$$,
+  'The jobs sent are the ones left in the queue');
+rollback to savepoint typing;
+
 -- A save does not fail when its file cannot be sent.
 savepoint sending_fails;
 set local client_min_messages = error;
