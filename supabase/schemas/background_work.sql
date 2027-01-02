@@ -6,7 +6,8 @@
 -- timers are on only while there is some: a save turns its timer on, and a
 -- check once a minute turns each on or off by whether work waits for it.
 
--- Turns a timer on for work in the same transaction. True when it was off.
+-- Turns a timer on for work in the same transaction. True when it was off. A
+-- save never fails or waits over this: the check finds its work within a minute.
 create function private.start_timer(job_name text)
 returns boolean
 language plpgsql
@@ -14,15 +15,20 @@ security definer
 set search_path = ''
 as $$
 declare
-  timer_id bigint := (select j.jobid from cron.job j where j.jobname = start_timer.job_name and not j.active);
+  timer_id bigint;
 begin
-  -- Turning it on locks its row until the save commits. Saves must not wait for
-  -- each other, so one that finds another doing this leaves it to that one.
-  -- Should that one fail, the check finds the work within a minute.
+  select j.jobid into timer_id from cron.job j where j.jobname = start_timer.job_name and not j.active;
+  -- Turning it on locks its row until the save commits. So a save that finds
+  -- another one doing that leaves it to that one.
   if timer_id is null or not pg_try_advisory_xact_lock(hashtextextended('timer ' || start_timer.job_name, 0)) then
     return false;
   end if;
-  perform cron.alter_job(timer_id, active => true);
+  begin
+    perform cron.alter_job(timer_id, active => true);
+  exception when others then
+    raise warning 'Turning on % failed: %', start_timer.job_name, sqlerrm;
+    return false;
+  end;
   return true;
 end;
 $$;

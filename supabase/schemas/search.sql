@@ -81,7 +81,12 @@ begin
     -- The first save in a while is sent at once. The timer sends those that
     -- follow together, so someone typing does not cause a request per save.
     if private.start_timer('process-file-passages') then
-      perform private.process_file_passages();
+      begin
+        perform private.process_file_passages();
+      exception when others then
+        -- The save goes on, and the timer tries again.
+        raise warning 'Sending saved files to the embed function failed: %', sqlerrm;
+      end;
     end if;
   end if;
   return null;

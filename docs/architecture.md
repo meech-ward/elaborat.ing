@@ -1099,8 +1099,8 @@ schema is `supabase/schemas/search.sql`.
   product) with an HNSW index. Half precision halves the vectors, which are
   stored twice, in the table and in the index, and hardly changes what is found:
   for 200 questions to 17,000 passages of public documentation, 99.5% of the ten
-  results an exact search in full precision shows, and it was 99.6% before.
-  Up to 5,000 passages in the projects searched
+  results an exact search in full precision shows, and it was 99.6% before. Up to
+  5,000 passages in the projects searched
   are all compared, which is exact and, for so few, quicker. In more than that
   the index finds the nearest. It holds everyone's passages, so pgvector's
   iterative index scans are on: when the nearest are other people's, the scan
@@ -1125,8 +1125,8 @@ schema is `supabase/schemas/search.sql`.
   `project_files` queues a note, diagram or drawing in the `file_passages` pgmq
   queue when it is saved or renamed. The first save in a while is sent to the
   `embed` Edge Function at once, and a pg_cron job sends batches every 10 seconds
-  while files wait ([Background work](#background-work)). The function
-  reads each file through a direct database
+  while files wait ([Background work](#background-work)). The function reads each
+  file through a direct database
   connection, embeds its passages, and in one transaction replaces the file's
   passages and deletes the job. If the file changed after it was read, it writes
   nothing, because a newer job is already queued. Jobs that fail come back when
@@ -1185,14 +1185,16 @@ That covers what no save starts: a retry whose time has come, or a save whose
 timer another save was turning on and then failed.
 
 - **Why there is a timer at all.** The obvious alternative is that each finished
-  request starts the next. But a worker that makes embeddings is often killed at its
-  CPU limit, and then starts nothing. A timer goes on however a worker ends.
+  request starts the next. But a worker that makes embeddings is often killed at
+  its CPU limit, and then starts nothing. A timer goes on however a worker ends.
 - **Why not every save starts a request.** Someone typing saves again and again.
-  The timer sends those saves together. Only the first save in a while is sent
-  at once, so a single change does not wait for the timer. A drawing's picture waits
-  until the drawing has been left alone for five seconds, so there the timer is enough.
-- **Saves do not wait for each other.** Turning a timer on locks its row until the
-  save commits. A save that finds another one doing that leaves it to that one.
+  The timer sends those saves together. Only the first save in a while is sent at
+  once, so a single change does not wait for the timer. A drawing's picture waits
+  until the drawing has been left alone for five seconds, so there the timer is
+  enough.
+- **A save never waits for this or fails over it.** Turning a timer on locks its
+  row until the save commits, so a save that finds another one doing that leaves
+  it to that one. An error here is a warning in the log, and the file stays queued.
 - **The log.** pg_cron adds a line to `cron.job_run_details` for every run and
   deletes none. A daily job keeps a week of them, as Supabase's guide does.
 

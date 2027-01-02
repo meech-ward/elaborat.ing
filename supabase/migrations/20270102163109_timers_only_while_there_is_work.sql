@@ -172,7 +172,12 @@ begin
     -- The first save in a while is sent at once. The timer sends those that
     -- follow together, so someone typing does not cause a request per save.
     if private.start_timer('process-file-passages') then
-      perform private.process_file_passages();
+      begin
+        perform private.process_file_passages();
+      exception when others then
+        -- The save goes on, and the timer tries again.
+        raise warning 'Sending saved files to the embed function failed: %', sqlerrm;
+      end;
     end if;
   end if;
   return null;
@@ -206,15 +211,20 @@ CREATE OR REPLACE FUNCTION private.start_timer (
   SET search_path TO ''
   AS $function$
 declare
-  timer_id bigint := (select j.jobid from cron.job j where j.jobname = start_timer.job_name and not j.active);
+  timer_id bigint;
 begin
-  -- Turning it on locks its row until the save commits. Saves must not wait for
-  -- each other, so one that finds another doing this leaves it to that one.
-  -- Should that one fail, the check finds the work within a minute.
+  select j.jobid into timer_id from cron.job j where j.jobname = start_timer.job_name and not j.active;
+  -- Turning it on locks its row until the save commits. So a save that finds
+  -- another one doing that leaves it to that one.
   if timer_id is null or not pg_try_advisory_xact_lock(hashtextextended('timer ' || start_timer.job_name, 0)) then
     return false;
   end if;
-  perform cron.alter_job(timer_id, active => true);
+  begin
+    perform cron.alter_job(timer_id, active => true);
+  exception when others then
+    raise warning 'Turning on % failed: %', start_timer.job_name, sqlerrm;
+    return false;
+  end;
   return true;
 end;
 $function$;

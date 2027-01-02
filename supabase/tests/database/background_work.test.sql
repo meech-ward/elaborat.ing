@@ -51,6 +51,16 @@ delete from pgmq.q_file_passages;
 select private.check_timers();
 select is(pg_temp.timers(), 'none', 'and goes off when no file is left');
 
+-- A save does not fail when its file cannot be sent.
+savepoint sending_fails;
+set local client_min_messages = error;
+create or replace function private.process_file_passages(batch_size integer default 10, max_requests integer default 10, timeout_milliseconds integer default 300000)
+returns void language plpgsql as $$ begin raise exception 'no key'; end $$;
+select lives_ok($$select pg_temp.add('soup.md', '# Soup')$$, 'A note is saved even if sending it fails');
+select is((select count(*) from pgmq.q_file_passages where vt <= clock_timestamp()), 1::bigint, 'and waits in the queue');
+select is(pg_temp.timers(), 'process-file-passages', 'with the timer on to try again');
+rollback to savepoint sending_fails;
+
 -- Drawing previews. A drawing is searchable too, so it turns both on.
 select pg_temp.add('sketch.excalidraw', '{"elements":[]}');
 select is(pg_temp.timers(), 'process-drawing-previews and process-file-passages', 'A saved drawing turns both on');
